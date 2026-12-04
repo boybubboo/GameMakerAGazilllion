@@ -62,6 +62,12 @@ import {
   type WorldInteractionMode,
 } from '../../utils/inGameWorldBuilder';
 import type { InGameWorldBuilderHudState } from '../../three/inGameWorldBuilderRuntime';
+import {
+  WorldBuilderHoverTooltip,
+  WorldBuilderToolArtwork,
+  getWorldBuilderTooltipCopy,
+  type WorldBuilderTooltipState,
+} from './WorldBuilderToolArtwork';
 
 interface InGameWorldBuilderStudioProps {
   state: InGameWorldBuilderHudState;
@@ -170,8 +176,41 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [fxCategory, setFxCategory] = useState<FxLibraryCategory>('all');
   const [fxQuery, setFxQuery] = useState('');
+  const [hoveredTooltip, setHoveredTooltip] = useState<WorldBuilderTooltipState | null>(null);
 
   const cat = state.activeCategory;
+
+  const showTooltip = (
+    el: HTMLElement,
+    info: {
+      title: string;
+      description: string;
+      tip?: string;
+      accentHex?: string;
+      secondaryHex?: string;
+      artId?: string;
+      fxTemplate?: FxLibraryTemplate;
+      placement: 'right' | 'left' | 'bottom';
+    }
+  ) => {
+    const rect = el.getBoundingClientRect();
+    // Anchor cleanly to the outer panel edge for left/right panels so the tooltip never overlaps sibling cards
+    const panel = el.closest('aside');
+    const panelRect = panel ? panel.getBoundingClientRect() : rect;
+    setHoveredTooltip({
+      ...info,
+      anchorRect: {
+        left: info.placement === 'left' ? panelRect.left : rect.left,
+        right: info.placement === 'right' ? panelRect.right : rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      },
+    });
+  };
+
+  const clearTooltip = () => setHoveredTooltip(null);
 
   const activeCategoryMeta = useMemo(
     () => WORLD_BUILDER_CATEGORIES.find((c) => c.id === cat) ?? WORLD_BUILDER_CATEGORIES[1],
@@ -276,17 +315,28 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
         <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-[#140a04] border border-[#5d341b]">
           {(
             [
-              { id: 'hero', label: 'Hero', Icon: Camera },
-              { id: 'birdEye', label: "Bird's-Eye", Icon: Compass },
-              { id: 'freeCam', label: 'Free-Cam', Icon: Orbit },
+              { id: 'hero', label: 'Hero', tipId: 'cam_hero', Icon: Camera },
+              { id: 'birdEye', label: "Bird's-Eye", tipId: 'cam_birdEye', Icon: Compass },
+              { id: 'freeCam', label: 'Free-Cam', tipId: 'cam_freeCam', Icon: Orbit },
             ] as const
-          ).map(({ id, label, Icon }) => {
+          ).map(({ id, label, tipId, Icon }) => {
             const active = state.cameraMode === id;
+            const copy = getWorldBuilderTooltipCopy(tipId, label);
             return (
               <button
                 key={id}
                 type="button"
                 onClick={() => onSetCameraMode(id)}
+                onMouseEnter={(e) =>
+                  showTooltip(e.currentTarget, {
+                    title: `${label} Camera`,
+                    description: copy.description,
+                    tip: copy.tip,
+                    accentHex: '#FF9F38',
+                    placement: 'bottom',
+                  })
+                }
+                onMouseLeave={clearTooltip}
                 className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   active
                     ? 'bg-[#e09f3e] text-[#1a0f07]'
@@ -304,12 +354,22 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
         <button
           type="button"
           onClick={onToggleWalkMode}
+          onMouseEnter={(e) => {
+            const copy = getWorldBuilderTooltipCopy('cam_walk', 'Walk Hero');
+            showTooltip(e.currentTarget, {
+              title: state.walkMode ? 'Return to Sculpting' : 'Walk & Explore',
+              description: copy.description,
+              tip: copy.tip,
+              accentHex: '#22C55E',
+              placement: 'bottom',
+            });
+          }}
+          onMouseLeave={clearTooltip}
           className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             state.walkMode
               ? 'bg-[#22C55E] text-[#07200e] border-[#86efac]'
               : 'bg-[#2a170c] text-[#faedd4] border-[#7d4e25] hover:bg-[#3d2212]'
           }`}
-          title="Toggle between walking around with your hero and sculpting/placing"
         >
           <Footprints className="w-3 h-3" />
           <span>{state.walkMode ? 'Walking' : 'Walk Hero'}</span>
@@ -394,7 +454,10 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
           </div>
           <button
             type="button"
-            onClick={() => setLeftCollapsed(true)}
+            onClick={() => {
+              clearTooltip();
+              setLeftCollapsed(true);
+            }}
             className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2b160b] border border-[#82542a] text-[10px] font-bold text-[#f6c166] hover:bg-[#432614] transition-colors shrink-0 cursor-pointer"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -402,7 +465,7 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3">
+        <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3" onScroll={clearTooltip}>
           {/* ---------------- TERRAIN LEFT CONTENT ---------------- */}
           {cat === 'terrain' && (
             <>
@@ -418,7 +481,10 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => onSetTerrainSubTab(t.id)}
+                    onClick={() => {
+                      clearTooltip();
+                      onSetTerrainSubTab(t.id);
+                    }}
                     className={`py-1.5 rounded-lg text-[10px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                       state.terrainSubTab === t.id
                         ? 'bg-[#e09f3e] text-[#1a0f07]'
@@ -431,42 +497,74 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
               </div>
 
               {state.terrainSubTab !== 'elements' ? (
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   {IN_GAME_TERRAIN_BRUSHES.filter((b) => b.group === state.terrainSubTab).map((b) => {
                     const active = state.activeTerrainBrush === b.id;
+                    const copy = getWorldBuilderTooltipCopy(b.id, b.label, b.blurb);
                     return (
                       <button
                         key={b.id}
                         type="button"
                         onClick={() => onSetTerrainBrush(b.id)}
-                        className={`p-2 rounded-xl border text-left transition-all cursor-pointer ${
+                        onMouseEnter={(e) =>
+                          showTooltip(e.currentTarget, {
+                            title: b.label,
+                            description: copy.description,
+                            tip: copy.tip,
+                            accentHex: '#FF9F38',
+                            artId: b.id,
+                            placement: 'right',
+                          })
+                        }
+                        onFocus={(e) =>
+                          showTooltip(e.currentTarget, {
+                            title: b.label,
+                            description: copy.description,
+                            tip: copy.tip,
+                            accentHex: '#FF9F38',
+                            artId: b.id,
+                            placement: 'right',
+                          })
+                        }
+                        onMouseLeave={clearTooltip}
+                        onBlur={clearTooltip}
+                        className={`group rounded-2xl border-2 overflow-hidden text-left transition-all duration-150 hover:-translate-y-0.5 cursor-pointer flex flex-col ${
                           active
-                            ? 'border-[#f6c166] bg-[#533017] text-[#faedd4]'
-                            : 'border-[#5d341b]/70 bg-[#28150a] text-[#d8c3a5] hover:border-[#a26835]'
+                            ? 'border-[#ff9f38] bg-[#4c2b14] text-[#fff6e0] shadow-[0_0_20px_rgba(255,159,56,0.28)]'
+                            : 'border-[#6b3d1e]/80 bg-[#251309] text-[#e6d2b5] hover:border-[#f6c166]/80 hover:bg-[#311b0d]'
                         }`}
                       >
-                        <div className="flex items-center gap-1.5 mb-1">
-                          <span
-                            className="w-3 h-3 rounded-sm border border-white/25 shrink-0"
-                            style={{ backgroundColor: b.swatch }}
+                        <div className="relative w-full h-[74px] overflow-hidden border-b border-[#6b3d1e]/60 shrink-0">
+                          <WorldBuilderToolArtwork
+                            id={b.id}
+                            swatch={b.swatch}
+                            className="w-full h-full transition-transform duration-200 group-hover:scale-105"
                           />
-                          <span className="text-[11px] font-bold truncate">{b.label}</span>
+                          {active && (
+                            <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-[#ff9f38] shadow-[0_0_10px_#ff9f38]" />
+                          )}
                         </div>
-                        <div className="text-[9.5px] text-[#bca280] leading-tight line-clamp-2">
-                          {b.blurb}
+                        <div className="px-2.5 py-2 flex-1 flex flex-col justify-center">
+                          <div className="text-[12px] font-extrabold leading-tight tracking-wide truncate">
+                            {b.label}
+                          </div>
+                          <div className="text-[10px] text-[#cbb08c] leading-snug line-clamp-2 mt-1">
+                            {b.blurb}
+                          </div>
                         </div>
                       </button>
                     );
                   })}
                 </div>
               ) : (
-                <div className="space-y-2">
-                  <div className="text-[10px] text-[#cfb692]">
+                <div className="space-y-2.5">
+                  <div className="text-[10.5px] text-[#cfb692]">
                     Drag any rock, stalagmite, or crystal onto the world — or click to stamp/paint.
                   </div>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-2 gap-2.5">
                     {IN_GAME_GEO_ELEMENTS.map((el) => {
                       const active = state.activeGeoElementId === el.id;
+                      const copy = getWorldBuilderTooltipCopy(el.id, el.label, el.blurb);
                       const payload: WorldBuilderDragPayload = {
                         category: 'terrain',
                         kind: el.elementSpecial ? 'element' : 'scatter',
@@ -481,25 +579,57 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                           key={el.id}
                           type="button"
                           draggable
-                          onDragStart={(e) => beginDrag(e, payload)}
+                          onDragStart={(e) => {
+                            clearTooltip();
+                            beginDrag(e, payload);
+                          }}
                           onDragEnd={onEndDragPayload}
                           onClick={() => onSetGeoElement(el.id)}
-                          className={`p-2 rounded-xl border text-left transition-all cursor-grab active:cursor-grabbing ${
+                          onMouseEnter={(e) =>
+                            showTooltip(e.currentTarget, {
+                              title: el.label,
+                              description: copy.description,
+                              tip: copy.tip,
+                              accentHex: el.swatch,
+                              artId: el.id,
+                              placement: 'right',
+                            })
+                          }
+                          onFocus={(e) =>
+                            showTooltip(e.currentTarget, {
+                              title: el.label,
+                              description: copy.description,
+                              tip: copy.tip,
+                              accentHex: el.swatch,
+                              artId: el.id,
+                              placement: 'right',
+                            })
+                          }
+                          onMouseLeave={clearTooltip}
+                          onBlur={clearTooltip}
+                          className={`group rounded-2xl border-2 overflow-hidden text-left transition-all duration-150 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing flex flex-col ${
                             active
-                              ? 'border-[#f6c166] bg-[#533017] text-[#faedd4]'
-                              : 'border-[#5d341b]/70 bg-[#28150a] text-[#d8c3a5] hover:border-[#a26835]'
+                              ? 'border-[#ff9f38] bg-[#4c2b14] text-[#fff6e0] shadow-[0_0_20px_rgba(255,159,56,0.28)]'
+                              : 'border-[#6b3d1e]/80 bg-[#251309] text-[#e6d2b5] hover:border-[#f6c166]/80 hover:bg-[#311b0d]'
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-1 mb-1">
-                            <span
-                              className="w-3.5 h-3.5 rounded border border-white/25"
-                              style={{ backgroundColor: el.swatch }}
+                          <div className="relative w-full h-[74px] overflow-hidden border-b border-[#6b3d1e]/60 shrink-0">
+                            <WorldBuilderToolArtwork
+                              id={el.id}
+                              swatch={el.swatch}
+                              className="w-full h-full transition-transform duration-200 group-hover:scale-105"
                             />
-                            <GripVertical className="w-3 h-3 text-[#bca280] opacity-70" />
+                            <span className="absolute top-1.5 right-1.5 p-0.5 rounded bg-[#140a04]/75 text-[#f6c166]">
+                              <GripVertical className="w-3 h-3" />
+                            </span>
                           </div>
-                          <div className="text-[11px] font-bold truncate">{el.label}</div>
-                          <div className="text-[9.5px] text-[#bca280] leading-tight line-clamp-2 mt-0.5">
-                            {el.blurb}
+                          <div className="px-2.5 py-2 flex-1 flex flex-col justify-center">
+                            <div className="text-[12px] font-extrabold leading-tight truncate">
+                              {el.label}
+                            </div>
+                            <div className="text-[10px] text-[#cbb08c] leading-snug line-clamp-2 mt-1">
+                              {el.blurb}
+                            </div>
                           </div>
                         </button>
                       );
@@ -558,9 +688,10 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                   <span className="text-[11px] font-bold text-[#faedd4]">Water Types</span>
                   <span className="text-[10px] text-[#cfb692]">Drag to create · Click to style</span>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   {WATER_ARCHETYPE_PRESETS.map((arch) => {
                     const active = state.activeWaterArchetypeId === arch.id;
+                    const copy = getWorldBuilderTooltipCopy(arch.id, arch.label, arch.blurb);
                     const payload: WorldBuilderDragPayload = {
                       category: 'water',
                       kind: 'waterArchetype',
@@ -573,31 +704,60 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                         key={arch.id}
                         type="button"
                         draggable
-                        onDragStart={(e) => beginDrag(e, payload)}
+                        onDragStart={(e) => {
+                          clearTooltip();
+                          beginDrag(e, payload);
+                        }}
                         onDragEnd={onEndDragPayload}
                         onClick={() => onSetWaterArchetype(arch.id, true)}
-                        className={`p-2 rounded-xl border text-left transition-all cursor-grab active:cursor-grabbing ${
+                        onMouseEnter={(e) =>
+                          showTooltip(e.currentTarget, {
+                            title: arch.label,
+                            description: copy.description,
+                            tip: copy.tip,
+                            accentHex: arch.waterColor,
+                            secondaryHex: arch.deepMurkColor,
+                            artId: arch.id,
+                            placement: 'right',
+                          })
+                        }
+                        onFocus={(e) =>
+                          showTooltip(e.currentTarget, {
+                            title: arch.label,
+                            description: copy.description,
+                            tip: copy.tip,
+                            accentHex: arch.waterColor,
+                            secondaryHex: arch.deepMurkColor,
+                            artId: arch.id,
+                            placement: 'right',
+                          })
+                        }
+                        onMouseLeave={clearTooltip}
+                        onBlur={clearTooltip}
+                        className={`group rounded-2xl border-2 overflow-hidden text-left transition-all duration-150 hover:-translate-y-0.5 cursor-grab active:cursor-grabbing flex flex-col ${
                           active
-                            ? 'border-[#38BDF8] bg-[#143042] text-[#f0f9ff]'
-                            : 'border-[#5d341b]/70 bg-[#28150a] text-[#d8c3a5] hover:border-[#0EA5E9]'
+                            ? 'border-[#38BDF8] bg-[#143042] text-[#f0f9ff] shadow-[0_0_20px_rgba(56,189,248,0.28)]'
+                            : 'border-[#5d341b]/80 bg-[#251309] text-[#e6d2b5] hover:border-[#38BDF8]/80 hover:bg-[#1a2936]'
                         }`}
                       >
-                        <div className="flex items-center justify-between mb-1.5">
-                          <div className="flex items-center gap-1">
-                            <span
-                              className="w-4 h-3 rounded-sm border border-white/30"
-                              style={{ backgroundColor: arch.waterColor }}
-                            />
-                            <span
-                              className="w-3 h-3 rounded-sm border border-white/20"
-                              style={{ backgroundColor: arch.deepMurkColor }}
-                            />
-                          </div>
-                          <GripVertical className="w-3 h-3 text-[#94a3b8] opacity-70" />
+                        <div className="relative w-full h-[68px] overflow-hidden border-b border-[#0EA5E9]/35 shrink-0">
+                          <WorldBuilderToolArtwork
+                            id={arch.id}
+                            swatch={arch.waterColor}
+                            secondarySwatch={arch.deepMurkColor}
+                            className="w-full h-full transition-transform duration-200 group-hover:scale-105"
+                          />
+                          <span className="absolute top-1.5 right-1.5 p-0.5 rounded bg-[#071822]/70 text-[#bae6fd]">
+                            <GripVertical className="w-3 h-3" />
+                          </span>
                         </div>
-                        <div className="text-[11px] font-bold truncate">{arch.label}</div>
-                        <div className="text-[9.5px] text-[#bca280] leading-tight line-clamp-2 mt-0.5">
-                          {arch.blurb}
+                        <div className="px-2.5 py-2 flex-1 flex flex-col justify-center">
+                          <div className="text-[12px] font-extrabold leading-tight truncate">
+                            {arch.label}
+                          </div>
+                          <div className="text-[10px] text-[#cbb08c] leading-snug line-clamp-2 mt-1">
+                            {arch.blurb}
+                          </div>
                         </div>
                       </button>
                     );
@@ -674,7 +834,10 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                   <button
                     key={t.id}
                     type="button"
-                    onClick={() => onSetFloraSubTab(t.id)}
+                    onClick={() => {
+                      clearTooltip();
+                      onSetFloraSubTab(t.id);
+                    }}
                     className={`py-1.5 rounded-lg text-[10px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                       state.floraSubTab === t.id
                         ? 'bg-[#22C55E] text-[#05210f]'
@@ -692,10 +855,11 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                 </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 {IN_GAME_FLORA_CATALOG.filter((item) => item.tab === state.floraSubTab).map((item) => {
                   const active = state.activeFloraItemId === item.id;
                   const canDrag = Boolean(item.scatterKind);
+                  const copy = getWorldBuilderTooltipCopy(item.id, item.label, item.blurb);
                   const payload: WorldBuilderDragPayload | null = item.scatterKind
                     ? {
                         category: 'flora',
@@ -711,27 +875,61 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                       key={item.id}
                       type="button"
                       draggable={canDrag}
-                      onDragStart={(e) => payload && beginDrag(e, payload)}
+                      onDragStart={(e) => {
+                        clearTooltip();
+                        if (payload) beginDrag(e, payload);
+                      }}
                       onDragEnd={onEndDragPayload}
                       onClick={() => onSetFloraItem(item.id)}
-                      className={`p-2 rounded-xl border text-left transition-all ${
+                      onMouseEnter={(e) =>
+                        showTooltip(e.currentTarget, {
+                          title: item.label,
+                          description: copy.description,
+                          tip: copy.tip,
+                          accentHex: item.swatch,
+                          artId: item.id,
+                          placement: 'right',
+                        })
+                      }
+                      onFocus={(e) =>
+                        showTooltip(e.currentTarget, {
+                          title: item.label,
+                          description: copy.description,
+                          tip: copy.tip,
+                          accentHex: item.swatch,
+                          artId: item.id,
+                          placement: 'right',
+                        })
+                      }
+                      onMouseLeave={clearTooltip}
+                      onBlur={clearTooltip}
+                      className={`group rounded-2xl border-2 overflow-hidden text-left transition-all duration-150 hover:-translate-y-0.5 flex flex-col ${
                         canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                       } ${
                         active
-                          ? 'border-[#4ade80] bg-[#1c3b20] text-[#f0fdf4]'
-                          : 'border-[#5d341b]/70 bg-[#28150a] text-[#d8c3a5] hover:border-[#22C55E]'
+                          ? 'border-[#4ade80] bg-[#19381d] text-[#f0fdf4] shadow-[0_0_20px_rgba(74,222,128,0.26)]'
+                          : 'border-[#5d341b]/80 bg-[#251309] text-[#e6d2b5] hover:border-[#4ade80]/80 hover:bg-[#222f18]'
                       }`}
                     >
-                      <div className="flex items-center justify-between mb-1">
-                        <span
-                          className="w-3.5 h-3.5 rounded-full border border-white/25"
-                          style={{ backgroundColor: item.swatch }}
+                      <div className="relative w-full h-[74px] overflow-hidden border-b border-[#3a5a2c]/60 shrink-0">
+                        <WorldBuilderToolArtwork
+                          id={item.id}
+                          swatch={item.swatch}
+                          className="w-full h-full transition-transform duration-200 group-hover:scale-105"
                         />
-                        {canDrag && <GripVertical className="w-3 h-3 text-[#86efac] opacity-70" />}
+                        {canDrag && (
+                          <span className="absolute top-1.5 right-1.5 p-0.5 rounded bg-[#0c1d10]/75 text-[#86efac]">
+                            <GripVertical className="w-3 h-3" />
+                          </span>
+                        )}
                       </div>
-                      <div className="text-[11px] font-bold truncate">{item.label}</div>
-                      <div className="text-[9.5px] text-[#bca280] leading-tight line-clamp-2 mt-0.5">
-                        {item.blurb}
+                      <div className="px-2.5 py-2 flex-1 flex flex-col justify-center">
+                        <div className="text-[12px] font-extrabold leading-tight truncate">
+                          {item.label}
+                        </div>
+                        <div className="text-[10px] text-[#cbb08c] leading-snug line-clamp-2 mt-1">
+                          {item.blurb}
+                        </div>
                       </div>
                     </button>
                   );
@@ -774,7 +972,7 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                 })}
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 {filteredFxTemplates.map((tpl) => {
                   const active = state.activeFxTemplateId === tpl.id;
                   const payload: WorldBuilderDragPayload = {
@@ -787,35 +985,53 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                     <div
                       key={tpl.id}
                       draggable
-                      onDragStart={(e) => beginDrag(e, payload)}
+                      onDragStart={(e) => {
+                        clearTooltip();
+                        beginDrag(e, payload);
+                      }}
                       onDragEnd={onEndDragPayload}
-                      className={`p-2 rounded-xl border transition-all flex items-center gap-2 cursor-grab active:cursor-grabbing ${
+                      onMouseEnter={(e) =>
+                        showTooltip(e.currentTarget, {
+                          title: tpl.name,
+                          description: tpl.summary,
+                          tip: 'Drag onto the world, click anywhere to place, or tap Drop to spawn in front of your hero!',
+                          accentHex: tpl.accentHex,
+                          fxTemplate: tpl,
+                          placement: 'right',
+                        })
+                      }
+                      onMouseLeave={clearTooltip}
+                      className={`group rounded-2xl border-2 overflow-hidden transition-all duration-150 hover:-translate-y-0.5 flex items-center gap-2.5 pr-2.5 cursor-grab active:cursor-grabbing ${
                         active
-                          ? 'border-[#f6c166] bg-[#4a2b13]'
-                          : 'border-[#5d341b]/70 bg-[#28150a] hover:border-[#F59E0B]'
+                          ? 'border-[#ff9f38] bg-[#4a2b13] shadow-[0_0_18px_rgba(255,159,56,0.26)]'
+                          : 'border-[#5d341b]/80 bg-[#251309] hover:border-[#F59E0B]'
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => onSetFxTemplate(tpl.id)}
-                        className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
+                        className="flex-1 min-w-0 text-left flex items-center gap-2.5 cursor-pointer"
                       >
-                        <span
-                          className="w-3.5 h-3.5 rounded-full shrink-0 border border-white/30"
-                          style={{ backgroundColor: tpl.accentHex }}
-                        />
-                        <div className="min-w-0">
-                          <div className="text-[11px] font-bold text-[#faedd4] truncate">
+                        <div className="w-20 h-14 shrink-0 overflow-hidden border-r border-[#6b3d1e]/60">
+                          <WorldBuilderToolArtwork
+                            id={tpl.id}
+                            fxTemplate={tpl}
+                            className="w-full h-full transition-transform duration-200 group-hover:scale-105"
+                          />
+                        </div>
+                        <div className="min-w-0 py-1.5">
+                          <div className="text-[12px] font-extrabold text-[#fff4dc] truncate">
                             {tpl.name}
                           </div>
-                          <div className="text-[9.5px] text-[#bca280] truncate">{tpl.summary}</div>
+                          <div className="text-[10px] text-[#cbb08c] line-clamp-2 leading-snug mt-0.5">
+                            {tpl.summary}
+                          </div>
                         </div>
                       </button>
                       <button
                         type="button"
                         onClick={() => onQuickSpawnFx(tpl)}
-                        className="px-2 py-1 rounded-lg bg-[#3a2010] border border-[#a26835] text-[10px] font-bold text-[#f6c166] hover:bg-[#e09f3e] hover:text-[#1a0f07] transition-colors shrink-0 cursor-pointer"
-                        title="Place directly in front of your character"
+                        className="px-2.5 py-1.5 rounded-xl bg-[#3a2010] border border-[#a26835] text-[10.5px] font-bold text-[#f6c166] hover:bg-[#e09f3e] hover:text-[#1a0f07] transition-colors shrink-0 cursor-pointer"
                       >
                         Drop
                       </button>
@@ -867,7 +1083,10 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
           </div>
           <button
             type="button"
-            onClick={() => setRightCollapsed(true)}
+            onClick={() => {
+              clearTooltip();
+              setRightCollapsed(true);
+            }}
             className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[#2b160b] border border-[#82542a] text-[10px] font-bold text-[#f6c166] hover:bg-[#432614] transition-colors shrink-0 cursor-pointer"
           >
             <span>Hide</span>
@@ -875,14 +1094,25 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3">
+        <div className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3" onScroll={clearTooltip}>
           {/* Shared Paint / Stamp Switcher (Terrain, Water, Flora) */}
           {cat !== 'fx' && (
             <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#1a0e06] border border-[#5d341b]">
               <button
                 type="button"
                 onClick={() => onSetInteractionMode('paint')}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                onMouseEnter={(e) => {
+                  const copy = getWorldBuilderTooltipCopy('mode_paint', 'Brush Paint');
+                  showTooltip(e.currentTarget, {
+                    title: 'Brush Paint Mode',
+                    description: copy.description,
+                    tip: copy.tip,
+                    accentHex: '#FF9F38',
+                    placement: 'left',
+                  });
+                }}
+                onMouseLeave={clearTooltip}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11.5px] font-bold transition-colors cursor-pointer ${
                   state.interactionMode === 'paint'
                     ? 'bg-[#e09f3e] text-[#1a0f07]'
                     : 'text-[#cfb692] hover:text-[#faedd4]'
@@ -894,7 +1124,18 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
               <button
                 type="button"
                 onClick={() => onSetInteractionMode('stamp')}
-                className={`flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                onMouseEnter={(e) => {
+                  const copy = getWorldBuilderTooltipCopy('mode_stamp', 'Single Stamp');
+                  showTooltip(e.currentTarget, {
+                    title: 'Single Stamp Mode',
+                    description: copy.description,
+                    tip: copy.tip,
+                    accentHex: '#FF9F38',
+                    placement: 'left',
+                  });
+                }}
+                onMouseLeave={clearTooltip}
+                className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11.5px] font-bold transition-colors cursor-pointer ${
                   state.interactionMode === 'stamp'
                     ? 'bg-[#e09f3e] text-[#1a0f07]'
                     : 'text-[#cfb692] hover:text-[#faedd4]'
@@ -950,20 +1191,33 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                 <div className="space-y-1">
                   <div className="text-[10px] font-semibold text-[#bca280]">Falloff Profile</div>
                   <div className="grid grid-cols-4 gap-1">
-                    {(['smooth', 'dome', 'peak', 'plateau'] as TerrainBrushFalloff[]).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => onSetBrushSettings({ falloff: f })}
-                        className={`py-1 rounded-lg text-[10px] font-bold capitalize cursor-pointer ${
-                          state.brushFalloff === f
-                            ? 'bg-[#e09f3e] text-[#1a0f07]'
-                            : 'bg-[#2b170c] text-[#cfb692] border border-[#5d341b]/60'
-                        }`}
-                      >
-                        {f}
-                      </button>
-                    ))}
+                    {(['smooth', 'dome', 'peak', 'plateau'] as TerrainBrushFalloff[]).map((f) => {
+                      const copy = getWorldBuilderTooltipCopy(`falloff_${f}`, f);
+                      return (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => onSetBrushSettings({ falloff: f })}
+                          onMouseEnter={(e) =>
+                            showTooltip(e.currentTarget, {
+                              title: `${f.charAt(0).toUpperCase() + f.slice(1)} Falloff`,
+                              description: copy.description,
+                              tip: copy.tip,
+                              accentHex: '#FF9F38',
+                              placement: 'left',
+                            })
+                          }
+                          onMouseLeave={clearTooltip}
+                          className={`py-1.5 rounded-lg text-[10px] font-bold capitalize cursor-pointer ${
+                            state.brushFalloff === f
+                              ? 'bg-[#e09f3e] text-[#1a0f07]'
+                              : 'bg-[#2b170c] text-[#cfb692] border border-[#5d341b]/60 hover:border-[#f6c166]/60'
+                          }`}
+                        >
+                          {f}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -979,7 +1233,18 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                   <button
                     type="button"
                     onClick={onToggleCaveXRay}
-                    className={`w-full flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                    onMouseEnter={(e) => {
+                      const copy = getWorldBuilderTooltipCopy('util_xray', 'Cave X-Ray');
+                      showTooltip(e.currentTarget, {
+                        title: 'Cave X-Ray View',
+                        description: copy.description,
+                        tip: copy.tip,
+                        accentHex: '#38BDF8',
+                        placement: 'left',
+                      });
+                    }}
+                    onMouseLeave={clearTooltip}
+                    className={`w-full flex items-center justify-center gap-1.5 py-2 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
                       state.caveXRay
                         ? 'bg-[#38BDF8] text-[#08202c] border-[#bae6fd]'
                         : 'bg-[#1a3342] text-[#e0f2fe] border-[#38BDF8]/50 hover:bg-[#234559]'
@@ -1158,14 +1423,36 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                 <button
                   type="button"
                   onClick={onRunAutoSlopeWeathering}
-                  className="py-1.5 px-2 rounded-lg bg-[#382010] border border-[#82542a] text-[10.5px] font-bold text-[#faedd4] hover:border-[#f6c166] cursor-pointer"
+                  onMouseEnter={(e) => {
+                    const copy = getWorldBuilderTooltipCopy('util_weather', 'Auto-Weather Cliffs');
+                    showTooltip(e.currentTarget, {
+                      title: 'Auto-Weather Cliffs',
+                      description: copy.description,
+                      tip: copy.tip,
+                      accentHex: '#FF9F38',
+                      placement: 'left',
+                    });
+                  }}
+                  onMouseLeave={clearTooltip}
+                  className="py-2 px-2 rounded-lg bg-[#382010] border border-[#82542a] text-[10.5px] font-bold text-[#faedd4] hover:border-[#f6c166] cursor-pointer"
                 >
                   Auto-Weather Cliffs
                 </button>
                 <button
                   type="button"
                   onClick={onToggleClayView}
-                  className={`py-1.5 px-2 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                  onMouseEnter={(e) => {
+                    const copy = getWorldBuilderTooltipCopy('util_clay', 'Clay View');
+                    showTooltip(e.currentTarget, {
+                      title: 'Clay View',
+                      description: copy.description,
+                      tip: copy.tip,
+                      accentHex: '#FF9F38',
+                      placement: 'left',
+                    });
+                  }}
+                  onMouseLeave={clearTooltip}
+                  className={`py-2 px-2 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
                     state.clayView
                       ? 'bg-[#e09f3e] text-[#1a0f07] border-[#f6c166]'
                       : 'bg-[#28150a] text-[#cfb692] border-[#5d341b] hover:text-[#faedd4]'
@@ -1184,10 +1471,21 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                 <button
                   type="button"
                   onClick={() => onSetWaterBrush('paintWaterLake')}
-                  className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  onMouseEnter={(e) => {
+                    const copy = getWorldBuilderTooltipCopy('water_carveLake', 'Carve Lake Basin');
+                    showTooltip(e.currentTarget, {
+                      title: 'Carve Lake Basin',
+                      description: copy.description,
+                      tip: copy.tip,
+                      accentHex: '#38BDF8',
+                      placement: 'left',
+                    });
+                  }}
+                  onMouseLeave={clearTooltip}
+                  className={`py-2 rounded-lg text-[11px] font-bold border cursor-pointer ${
                     state.activeWaterBrush === 'paintWaterLake' && state.interactionMode === 'paint'
                       ? 'bg-[#0EA5E9] border-[#7dd3fc] text-[#041824]'
-                      : 'bg-[#28150a] border-[#5d341b] text-[#d8c3a5]'
+                      : 'bg-[#28150a] border-[#5d341b] text-[#d8c3a5] hover:border-[#38BDF8]'
                   }`}
                 >
                   Carve Lake Basin
@@ -1195,10 +1493,21 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                 <button
                   type="button"
                   onClick={() => onSetWaterBrush('carveRiver')}
-                  className={`py-1.5 rounded-lg text-[11px] font-bold border cursor-pointer ${
+                  onMouseEnter={(e) => {
+                    const copy = getWorldBuilderTooltipCopy('water_carveRiver', 'Carve River Bed');
+                    showTooltip(e.currentTarget, {
+                      title: 'Carve River Bed',
+                      description: copy.description,
+                      tip: copy.tip,
+                      accentHex: '#38BDF8',
+                      placement: 'left',
+                    });
+                  }}
+                  onMouseLeave={clearTooltip}
+                  className={`py-2 rounded-lg text-[11px] font-bold border cursor-pointer ${
                     state.activeWaterBrush === 'carveRiver' && state.interactionMode === 'paint'
                       ? 'bg-[#0EA5E9] border-[#7dd3fc] text-[#041824]'
-                      : 'bg-[#28150a] border-[#5d341b] text-[#d8c3a5]'
+                      : 'bg-[#28150a] border-[#5d341b] text-[#d8c3a5] hover:border-[#38BDF8]'
                   }`}
                 >
                   Carve River Bed
@@ -1385,7 +1694,20 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                 </div>
 
                 {/* Natural Base Dressing toggle */}
-                <label className="flex items-start gap-2 pt-1.5 border-t border-[#5d341b]/60 cursor-pointer">
+                <label
+                  className="flex items-start gap-2 pt-1.5 border-t border-[#5d341b]/60 cursor-pointer"
+                  onMouseEnter={(e) => {
+                    const copy = getWorldBuilderTooltipCopy('util_baseDressing', 'Natural Base Dressing');
+                    showTooltip(e.currentTarget, {
+                      title: 'Natural Base Dressing',
+                      description: copy.description,
+                      tip: copy.tip,
+                      accentHex: '#4ade80',
+                      placement: 'left',
+                    });
+                  }}
+                  onMouseLeave={clearTooltip}
+                >
                   <input
                     type="checkbox"
                     checked={state.naturalBaseDressing}
@@ -1644,6 +1966,9 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
           Left-Drag / Click to {state.interactionMode === 'stamp' ? 'stamp' : 'paint'} · Right-Drag to orbit · B switch category · Esc exit
         </div>
       </div>
+
+      {/* Floating Non-Clipping Hover Tooltip */}
+      <WorldBuilderHoverTooltip tooltip={hoveredTooltip} />
     </div>
   );
 };

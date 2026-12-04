@@ -108,8 +108,8 @@ export interface InGameWorldBuilderRuntimeOptions {
   onSyncWorldLevel: (nextTerrain: TerrainData, nextFxEntities: LevelEntity[]) => void;
 }
 
-const RING_SEGMENTS = 48;
-const INNER_RING_SEGMENTS = 32;
+const RING_SEGMENTS = 64;
+const INNER_RING_SEGMENTS = 36;
 const _rayOrigin = new THREE.Vector3();
 const _rayDir = new THREE.Vector3();
 const _hitPoint = new THREE.Vector3();
@@ -130,8 +130,106 @@ function createConformedRingLine(segments: number, colorHex: number, opacity: nu
   });
   const line = new THREE.LineLoop(geo, mat);
   line.frustumCulled = false;
-  line.renderOrder = 15;
+  line.renderOrder = 18;
   return line;
+}
+
+/**
+ * Generates a soft 1D radial warm-orange glow strip texture (u = 0 inner edge -> 0.5 peak radius -> 1 outer edge).
+ * Works cleanly on bright sunlit grass/snow (normal blend) and dusk/forest shadows (additive bloom).
+ */
+function createSoftOrangeGlowTexture(isCoreBloom: boolean): THREE.CanvasTexture {
+  const w = 128;
+  const h = 4;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, w, 0);
+    if (isCoreBloom) {
+      // Luminous warm amber-orange core peak right at the brush radius outline (u = 0.5)
+      grad.addColorStop(0.0, 'rgba(255, 118, 20, 0.0)');
+      grad.addColorStop(0.24, 'rgba(255, 128, 28, 0.14)');
+      grad.addColorStop(0.42, 'rgba(255, 158, 52, 0.72)');
+      grad.addColorStop(0.5, 'rgba(255, 202, 118, 0.98)');
+      grad.addColorStop(0.58, 'rgba(255, 158, 52, 0.72)');
+      grad.addColorStop(0.76, 'rgba(255, 122, 24, 0.16)');
+      grad.addColorStop(1.0, 'rgba(255, 96, 12, 0.0)');
+    } else {
+      // Wide, velvety warm orange outer halo (readable even over bright snow/sand)
+      grad.addColorStop(0.0, 'rgba(255, 112, 22, 0.0)');
+      grad.addColorStop(0.18, 'rgba(255, 124, 28, 0.18)');
+      grad.addColorStop(0.38, 'rgba(255, 138, 36, 0.52)');
+      grad.addColorStop(0.5, 'rgba(255, 154, 48, 0.72)');
+      grad.addColorStop(0.62, 'rgba(255, 132, 30, 0.48)');
+      grad.addColorStop(0.84, 'rgba(255, 104, 18, 0.12)');
+      grad.addColorStop(1.0, 'rgba(255, 92, 12, 0.0)');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createConformedGlowRibbonMesh(
+  segments: number,
+  texture: THREE.CanvasTexture,
+  options: { colorHex: number; opacity: number; additive: boolean; renderOrder: number }
+): THREE.Mesh {
+  const ringVerts = segments + 1;
+  const positions = new Float32Array(ringVerts * 2 * 3);
+  const uvs = new Float32Array(ringVerts * 2 * 2);
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i++) {
+    const vCoord = i / segments;
+    const base = i * 2;
+    // Inner edge vertex (u = 0)
+    uvs[base * 2] = 0;
+    uvs[base * 2 + 1] = vCoord;
+    // Outer edge vertex (u = 1)
+    uvs[(base + 1) * 2] = 1;
+    uvs[(base + 1) * 2 + 1] = vCoord;
+
+    if (i < segments) {
+      const a = base;
+      const b = base + 1;
+      const c = base + 2;
+      const d = base + 3;
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+
+  const mat = new THREE.MeshBasicMaterial({
+    map: texture,
+    color: options.colorHex,
+    transparent: true,
+    opacity: options.opacity,
+    blending: options.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = options.renderOrder;
+  mesh.name = options.additive ? 'InGameWorldBuilderGlowCore' : 'InGameWorldBuilderGlowHalo';
+  return mesh;
 }
 
 function buildCompositeStampGhost(): THREE.Group {
@@ -264,10 +362,15 @@ export class InGameWorldBuilderRuntime {
   private readonly overlayGroup: THREE.Group;
   private readonly outerRing: THREE.LineLoop;
   private readonly innerRing: THREE.LineLoop;
+  private readonly outerGlowRibbon: THREE.Mesh;
+  private readonly outerHaloRibbon: THREE.Mesh;
+  private readonly glowCoreTexture: THREE.CanvasTexture;
+  private readonly glowHaloTexture: THREE.CanvasTexture;
   private readonly stampGhost: THREE.Group;
   private readonly cavePreviewGroup: THREE.Group;
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointerNdc = new THREE.Vector2(0, 0);
+  private glowPulseTime = 0;
 
   private activeCategory: Exclude<WorldBuilderCategory, 'buildings'> | null = null;
   private terrainSubTab: TerrainSubTab = 'sculpt';
@@ -374,14 +477,37 @@ export class InGameWorldBuilderRuntime {
 
     this.overlayGroup = new THREE.Group();
     this.overlayGroup.name = 'InGameWorldBuilderOverlays';
-    this.outerRing = createConformedRingLine(RING_SEGMENTS, 0xd97706, 0.92);
-    this.innerRing = createConformedRingLine(INNER_RING_SEGMENTS, 0xfef3c7, 0.55);
+    this.glowCoreTexture = createSoftOrangeGlowTexture(true);
+    this.glowHaloTexture = createSoftOrangeGlowTexture(false);
+    this.outerHaloRibbon = createConformedGlowRibbonMesh(RING_SEGMENTS, this.glowHaloTexture, {
+      colorHex: 0xff8524,
+      opacity: 0.62,
+      additive: false,
+      renderOrder: 15,
+    });
+    this.outerGlowRibbon = createConformedGlowRibbonMesh(RING_SEGMENTS, this.glowCoreTexture, {
+      colorHex: 0xffa63b,
+      opacity: 0.9,
+      additive: true,
+      renderOrder: 16,
+    });
+    this.outerRing = createConformedRingLine(RING_SEGMENTS, 0xffd08a, 0.58);
+    this.innerRing = createConformedRingLine(INNER_RING_SEGMENTS, 0xffb357, 0.36);
+    this.outerHaloRibbon.visible = false;
+    this.outerGlowRibbon.visible = false;
     this.outerRing.visible = false;
     this.innerRing.visible = false;
     this.stampGhost = buildCompositeStampGhost();
     this.cavePreviewGroup = new THREE.Group();
     this.cavePreviewGroup.name = 'InGameCavePreview';
-    this.overlayGroup.add(this.outerRing, this.innerRing, this.stampGhost, this.cavePreviewGroup);
+    this.overlayGroup.add(
+      this.outerHaloRibbon,
+      this.outerGlowRibbon,
+      this.outerRing,
+      this.innerRing,
+      this.stampGhost,
+      this.cavePreviewGroup
+    );
     this.scene.add(this.overlayGroup);
   }
 
@@ -438,6 +564,8 @@ export class InGameWorldBuilderRuntime {
     this.cancelActiveStroke();
 
     if (category === null) {
+      this.outerHaloRibbon.visible = false;
+      this.outerGlowRibbon.visible = false;
       this.outerRing.visible = false;
       this.innerRing.visible = false;
       this.stampGhost.visible = false;
@@ -678,6 +806,9 @@ export class InGameWorldBuilderRuntime {
     }
     if (patch.naturalBaseDressing !== undefined) {
       this.naturalBaseDressing = patch.naturalBaseDressing;
+    }
+    if (this.hoverWorldPos) {
+      this.update3DCursor(this.hoverWorldPos[0], this.hoverWorldPos[1], this.hoverWorldPos[2]);
     }
     this.emitState();
   }
@@ -1038,6 +1169,8 @@ export class InGameWorldBuilderRuntime {
 
     const hit = this.raycastWorld(camera, this.isWaterSurfaceTarget());
     if (!hit) {
+      this.outerHaloRibbon.visible = false;
+      this.outerGlowRibbon.visible = false;
       this.outerRing.visible = false;
       this.innerRing.visible = false;
       this.stampGhost.visible = false;
@@ -1107,7 +1240,24 @@ export class InGameWorldBuilderRuntime {
   }
 
   public tickContinuousPaint(dt: number, camera: THREE.Camera): void {
-    if (!this.isPainting || !this.activeCategory || this.walkMode) return;
+    if (!this.activeCategory) return;
+
+    // Gentle living warm-orange breathing glow on the 3D brush radius outline
+    if (this.outerGlowRibbon.visible) {
+      this.glowPulseTime += dt;
+      const pulse = 0.5 + 0.5 * Math.sin(this.glowPulseTime * 3.2);
+      const coreMat = this.outerGlowRibbon.material as THREE.MeshBasicMaterial;
+      const haloMat = this.outerHaloRibbon.material as THREE.MeshBasicMaterial;
+      if (this.isPainting) {
+        coreMat.opacity = 0.95 + pulse * 0.05;
+        haloMat.opacity = 0.72 + pulse * 0.1;
+      } else {
+        coreMat.opacity = 0.78 + pulse * 0.16;
+        haloMat.opacity = 0.52 + pulse * 0.14;
+      }
+    }
+
+    if (!this.isPainting || this.walkMode) return;
     if (this.caveDragPoints.length > 0) return;
     const brush = this.resolveCurrentPaintBrush();
     if (!brush) return;
@@ -1273,6 +1423,8 @@ export class InGameWorldBuilderRuntime {
       if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
       else if (mat) mat.dispose();
     });
+    this.glowCoreTexture.dispose();
+    this.glowHaloTexture.dispose();
     if (this.audioCtx) {
       this.audioCtx.close().catch(() => {});
       this.audioCtx = null;
@@ -1348,6 +1500,8 @@ export class InGameWorldBuilderRuntime {
       this.interactionMode === 'stamp';
 
     if (showStampGhost) {
+      this.outerHaloRibbon.visible = false;
+      this.outerGlowRibbon.visible = false;
       this.outerRing.visible = false;
       this.innerRing.visible = false;
       this.stampGhost.visible = true;
@@ -1370,11 +1524,35 @@ export class InGameWorldBuilderRuntime {
     }
 
     this.stampGhost.visible = false;
+    this.outerHaloRibbon.visible = true;
+    this.outerGlowRibbon.visible = true;
     this.outerRing.visible = true;
     this.innerRing.visible = true;
     const r = this.brushRadius;
+    const coreHalfWidth = Math.max(0.45, Math.min(2.1, r * 0.2));
+    const haloHalfWidth = Math.max(0.95, Math.min(3.8, r * 0.36));
+    this.conformGlowRibbonVertices(
+      this.outerHaloRibbon,
+      RING_SEGMENTS,
+      wx,
+      wz,
+      Math.max(0.12, r - haloHalfWidth),
+      r + haloHalfWidth,
+      wy,
+      0.16
+    );
+    this.conformGlowRibbonVertices(
+      this.outerGlowRibbon,
+      RING_SEGMENTS,
+      wx,
+      wz,
+      Math.max(0.15, r - coreHalfWidth),
+      r + coreHalfWidth,
+      wy,
+      0.21
+    );
     this.conformRingVertices(this.outerRing, RING_SEGMENTS, wx, wz, r, wy);
-    this.conformRingVertices(this.innerRing, INNER_RING_SEGMENTS, wx, wz, r * 0.45, wy);
+    this.conformRingVertices(this.innerRing, INNER_RING_SEGMENTS, wx, wz, r * 0.32, wy);
   }
 
   private selectStampGhostMesh(): void {
@@ -1450,13 +1628,69 @@ export class InGameWorldBuilderRuntime {
     posAttr.needsUpdate = true;
   }
 
+  private conformGlowRibbonVertices(
+    ribbon: THREE.Mesh,
+    segments: number,
+    cx: number,
+    cz: number,
+    innerRadius: number,
+    outerRadius: number,
+    fallbackY: number,
+    yOffset: number
+  ): void {
+    const posAttr = ribbon.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const isWater = this.activeCategory === 'water';
+    for (let i = 0; i <= segments; i++) {
+      const ang = (i / segments) * Math.PI * 2;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+
+      const ix = cx + cosA * innerRadius;
+      const iz = cz + sinA * innerRadius;
+      const ignd = sampleTerrainHeight(this.workingTerrain, ix, iz);
+      const iy = isWater
+        ? Math.max(ignd, IslandTerrain.waterLevel) + yOffset
+        : Number.isFinite(ignd)
+        ? ignd + yOffset
+        : fallbackY + yOffset;
+
+      const ox = cx + cosA * outerRadius;
+      const oz = cz + sinA * outerRadius;
+      const ognd = sampleTerrainHeight(this.workingTerrain, ox, oz);
+      const oy = isWater
+        ? Math.max(ognd, IslandTerrain.waterLevel) + yOffset
+        : Number.isFinite(ognd)
+        ? ognd + yOffset
+        : fallbackY + yOffset;
+
+      const base = i * 2;
+      posAttr.setXYZ(base, ix, iy, iz);
+      posAttr.setXYZ(base + 1, ox, oy, oz);
+    }
+    posAttr.needsUpdate = true;
+  }
+
   private updateOverlayColors(): void {
-    let hex = 0xd97706;
-    if (this.activeCategory === 'water') hex = 0x0ea5e9;
-    else if (this.activeCategory === 'flora') hex = 0x22c55e;
-    else if (this.activeCategory === 'fx') hex = 0xf59e0b;
-    else if (this.activeCategory === 'terrain' && this.terrainSubTab === 'caves') hex = 0x38bdf8;
-    (this.outerRing.material as THREE.LineBasicMaterial).color.setHex(hex);
+    // Signature soft warm orange glow across world-building tools, with gentle warmth nuances
+    let haloHex = 0xff7b1c;
+    let coreHex = 0xffa63b;
+    let lineHex = 0xffd08a;
+    if (this.activeCategory === 'terrain' && this.terrainSubTab === 'caves') {
+      haloHex = 0xff8c2b;
+      coreHex = 0xffb85c;
+      lineHex = 0xffe0a8;
+    } else if (this.activeCategory === 'water') {
+      haloHex = 0xff8826;
+      coreHex = 0xffb24c;
+      lineHex = 0xffd99e;
+    } else if (this.activeCategory === 'flora') {
+      haloHex = 0xff9224;
+      coreHex = 0xffb84d;
+      lineHex = 0xffdfa3;
+    }
+    (this.outerHaloRibbon.material as THREE.MeshBasicMaterial).color.setHex(haloHex);
+    (this.outerGlowRibbon.material as THREE.MeshBasicMaterial).color.setHex(coreHex);
+    (this.outerRing.material as THREE.LineBasicMaterial).color.setHex(lineHex);
   }
 
   private continueBrushStroke(x: number, z: number): void {

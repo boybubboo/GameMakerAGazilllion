@@ -10,6 +10,116 @@ function scaleUVs(geo: THREE.BufferGeometry, su: number, sv: number) {
   uv.needsUpdate = true;
 }
 
+/**
+ * Smoothly averages vertex normals across the unwelded UV wrap seam (j = 0 and j = radialSegs)
+ * on cylindrical/spherical/grid BufferGeometries so lighting wraps 360° with zero vertical seam shadow.
+ */
+export function stitchGridSeamNormals(
+  geo: THREE.BufferGeometry,
+  radialSegs: number,
+  heightSegs: number,
+  startVertexIndex = 0
+): void {
+  const norm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+  if (!norm || radialSegs < 2 || heightSegs < 1) return;
+  const stride = radialSegs + 1;
+  const maxRequired = startVertexIndex + (heightSegs + 1) * stride;
+  if (norm.count < maxRequired) return;
+
+  for (let i = 0; i <= heightSegs; i++) {
+    const idx0 = startVertexIndex + i * stride;
+    const idx1 = idx0 + radialSegs;
+    const nx = norm.getX(idx0) + norm.getX(idx1);
+    const ny = norm.getY(idx0) + norm.getY(idx1);
+    const nz = norm.getZ(idx0) + norm.getZ(idx1);
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-6) {
+      const inv = 1 / len;
+      norm.setXYZ(idx0, nx * inv, ny * inv, nz * inv);
+      norm.setXYZ(idx1, nx * inv, ny * inv, nz * inv);
+    }
+  }
+  norm.needsUpdate = true;
+}
+
+/**
+ * Spatial-hash normal stitcher for displaced Torus/Cylinder/Sphere geometries where UV seam
+ * vertices share identical 3D positions. Only blends normals that already agree (dot >= minNormalDot)
+ * so intentional sharp edges (like flat stump cut caps) stay crisp while UV seams become invisible.
+ */
+export function stitchCoincidentSeamNormals(
+  geo: THREE.BufferGeometry,
+  minNormalDot = 0.25
+): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute | undefined;
+  const norm = geo.attributes.normal as THREE.BufferAttribute | undefined;
+  if (!pos || !norm) return;
+
+  const buckets = new Map<string, number[]>();
+  const scale = 10000;
+  for (let i = 0; i < pos.count; i++) {
+    const key = `${Math.round(pos.getX(i) * scale)},${Math.round(pos.getY(i) * scale)},${Math.round(pos.getZ(i) * scale)}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(i);
+  }
+
+  let modified = false;
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    // Group coincident vertices with compatible normal orientation so cap vs side stays crisp
+    const visited = new Uint8Array(list.length);
+    for (let a = 0; a < list.length; a++) {
+      if (visited[a]) continue;
+      visited[a] = 1;
+      const ia = list[a];
+      const ax = norm.getX(ia);
+      const ay = norm.getY(ia);
+      const az = norm.getZ(ia);
+      const cluster = [ia];
+      let sx = ax;
+      let sy = ay;
+      let sz = az;
+
+      for (let b = a + 1; b < list.length; b++) {
+        if (visited[b]) continue;
+        const ib = list[b];
+        const bx = norm.getX(ib);
+        const by = norm.getY(ib);
+        const bz = norm.getZ(ib);
+        if (ax * bx + ay * by + az * bz >= minNormalDot) {
+          visited[b] = 1;
+          cluster.push(ib);
+          sx += bx;
+          sy += by;
+          sz += bz;
+        }
+      }
+
+      if (cluster.length > 1) {
+        const len = Math.hypot(sx, sy, sz);
+        if (len > 1e-6) {
+          const inv = 1 / len;
+          const fx = sx * inv;
+          const fy = sy * inv;
+          const fz = sz * inv;
+          for (const idx of cluster) {
+            norm.setXYZ(idx, fx, fy, fz);
+          }
+          modified = true;
+        }
+      }
+    }
+  }
+
+  if (modified) {
+    norm.needsUpdate = true;
+  }
+}
+
 export interface TrunkBranchSpec {
   startY: number;
   length: number;
@@ -94,6 +204,7 @@ export function createOrganicTrunkGeometry(opts: OrganicTrunkOptions): THREE.Buf
     pos.setXYZ(i, nx, y + halfH + yOffset, nz);
   }
   mainGeo.computeVertexNormals();
+  stitchGridSeamNormals(mainGeo, radialSegs, heightSegs);
   scaleUVs(mainGeo, uvScaleU, uvScaleV);
 
   if (branches.length === 0) {
@@ -125,11 +236,12 @@ export function createOrganicTrunkGeometry(opts: OrganicTrunkOptions): THREE.Buf
     const az = Math.sin(anchorT * Math.PI * 1.15 + 0.6) * curveZ;
     bGeo.translate(ax, b.startY, az);
     bGeo.computeVertexNormals();
+    stitchGridSeamNormals(bGeo, 9, 5);
     parts.push(bGeo);
   }
 
   const merged = mergeAndOptimizeGeometries(parts, {
-    computeNormals: true,
+    computeNormals: false,
     computeBounds: true,
   });
   if (!merged) {
@@ -184,6 +296,7 @@ export function createDetailedPineTierGeometry(
   }
 
   geo.computeVertexNormals();
+  stitchGridSeamNormals(geo, segs, heightSegs);
   scaleUVs(geo, 3.0, 1.65);
   return geo;
 }
@@ -250,6 +363,7 @@ export function createSculptedCanopyLobeGeometry(
   }
 
   geo.computeVertexNormals();
+  stitchGridSeamNormals(geo, widthSegs, heightSegs);
   scaleUVs(geo, uvScaleU, uvScaleV);
   return geo;
 }
@@ -284,6 +398,7 @@ export function createFlutedStumpGeometry(
   }
 
   geo.computeVertexNormals();
+  stitchGridSeamNormals(geo, 14, 5);
   return geo;
 }
 

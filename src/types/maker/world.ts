@@ -1,7 +1,7 @@
 import type { CreatureBodyId, CustomClipSlot, CustomMotionPreset, MotionSequencePreset, SavedPosePreset } from '../motion';
 import type { CraftingRecipe, GameInventoryConfig, InventoryItemDef } from '../inventory';
 import type { PlayerBuildingConfig, PlayerBuiltPiece } from '../playerBuilding';
-import type { VisualStyleId, CameraMode, EnvironmentType, ObjectInteractionAttributeId, ObjectInteractionCalibration, BuiltinMechanismTemplate, ObjectMechanism, ExportedAssetBundle, ExportedVoiceBundle, SceneryTextureSlot, EntityMaterialVariant, SurfaceTextureSettings, ExportedTextureBundle, VertexPaintStroke, StageTab, MotionStudioSection, BiomeId, SkyPresetId, WeatherKind, MoonVisibilityMode, StarTintMode, VistaPresetId, VistaPropItem, LevelStyle, CompleteCondition, TemplateCategory, CritterAttitude, CritterWarmTrigger, MisfitAbilityId, PropPresetId, GameplayMode, RpgLevelConfig, BuildingBlockConfig, DoorConfig, WallColliderBox, RoguelikeTorchAnchor, DungeonPropStyle, DungeonTrapStyle, DungeonStyleConfig, DungeonRoomSpec, RoguelikeConfig, DrivingConfig, EntityKind, FxEmitterConfig, StylizedCanopyConfig, AudioAssetKind } from './assets';
+import type { VisualStyleId, CameraMode, EnvironmentType, ObjectInteractionAttributeId, ObjectInteractionCalibration, BuiltinMechanismTemplate, ObjectMechanism, ExportedAssetBundle, ExportedVoiceBundle, SceneryTextureSlot, EntityMaterialVariant, SurfaceTextureSettings, ExportedTextureBundle, VertexPaintStroke, StageTab, MotionStudioSection, BiomeId, SkyPresetId, WeatherKind, MoonVisibilityMode, StarTintMode, VistaPresetId, VistaPropItem, LevelStyle, CompleteCondition, TemplateCategory, CritterAttitude, CritterWarmTrigger, MisfitAbilityId, PropPresetId, GameplayMode, RpgLevelConfig, BuildingBlockConfig, DoorConfig, WallColliderBox, RoguelikeTorchAnchor, DungeonPropStyle, DungeonTrapStyle, DungeonStyleConfig, DungeonRoomSpec, RoguelikeConfig, DrivingConfig, EntityKind, FxEmitterConfig, StylizedCanopyConfig, TreeMossConfig, AudioAssetKind } from './assets';
 import type { BaddieAIConfig, MonsterBlueprint, HeroProfileConfig } from './creatureAndHero';
 
 export interface BoardPoint {
@@ -535,6 +535,8 @@ export interface ScatterItem {
   rockPatternNoise?: number;
   rockShape?: Exclude<RockShapeKind, 'mixed'>;
   rockShapeVariation?: number;
+  /** Per-tree painted moss override applied via In-Game Tree Moss Painter or Inspector */
+  mossOverride?: TreeMossConfig;
   x: number;
   z: number;
   size: number;

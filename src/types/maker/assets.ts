@@ -1332,6 +1332,32 @@ export interface EzTreeParams {
 
 export type BotwLeafSpecies = 'oak' | 'birch' | 'maple' | 'blossom' | 'willow' | 'pine';
 
+export type TreeMossPlacement =
+  | 'base'
+  | 'lowerTrunk'
+  | 'shadedSide'
+  | 'fullTrunk'
+  | 'trunkAndBranches'
+  | 'branches';
+
+export interface TreeMossConfig {
+  enabled?: boolean;
+  mode?: FeatureFrequency;
+  /** Fraction of trees receiving moss (0..1) */
+  treeChance?: number;
+  placement?: TreeMossPlacement;
+  /** 3D moss cushion thickness / protrusion (0.15..2.0) */
+  thickness?: number;
+  /** Coverage density across the target zone (0.15..1.0) */
+  density?: number;
+  /** Trunk climb height fraction (0.15..1.0) */
+  heightReach?: number;
+  /** Velvet moss color hex */
+  color?: string;
+  /** Preferred compass side in degrees for 'shadedSide' placement (0..360) */
+  sideAngleDeg?: number;
+}
+
 export interface StylizedCanopyConfig {
   enabled: boolean;
   targetTrees: CanopyTargetTrees;
@@ -1406,6 +1432,23 @@ export interface StylizedCanopyConfig {
   rootArchHeight?: number; // 0.0..1.1
   rootThickness?: number; // 0.4..1.8
   rootRandomness?: number; // 0..1
+
+  /** Tree Moss Painter (3D velvety cushions across roots, trunk, shaded side & branches) */
+  mossMode?: FeatureFrequency;
+  /** Explicit probability (0..1) of trees receiving moss when mossMode is enabled */
+  mossTreeChance?: number;
+  /** Where on the tree moss grows */
+  mossPlacement?: TreeMossPlacement;
+  /** 3D cushion thickness / protrusion depth (0.15..2.0) */
+  mossThickness?: number;
+  /** Patch coverage density across the chosen placement zone (0.15..1.0) */
+  mossDensity?: number;
+  /** How high up the trunk moss climbs (0.15..1.0 fraction of trunk height) */
+  mossHeightReach?: number;
+  /** Base velvet moss tint color */
+  mossColor?: string;
+  /** Preferred compass side in degrees when placement === 'shadedSide' (0..360) */
+  mossSideAngleDeg?: number;
 
   // --- CANOPY: Oak / Fantasy / Custom Clustering ---
   minPuffs: number;

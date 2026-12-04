@@ -1814,3 +1814,81 @@ export function getProceduralPineFrondTextures(): ProceduralTexturePair {
   return cachedPineFrondPair;
 }
 
+let cachedTreeMossPair: ProceduralTexturePair | null = null;
+
+/**
+ * Generates a seamless, velvety, painterly forest-moss texture + normalMap (no plastic shine).
+ * High neutral brightness so vertex colors & mossColor tint cleanly without muddying.
+ */
+export function getProceduralTreeMossTextures(): ProceduralTexturePair {
+  if (cachedTreeMossPair) return cachedTreeMossPair;
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const rand = makeSeededRand(9143);
+
+  ctx.fillStyle = '#C9D6B6';
+  ctx.fillRect(0, 0, size, size);
+
+  const drawWrappedBlob = (x: number, y: number, rx: number, ry: number, rot: number, color: string, alpha: number) => {
+    ctx.fillStyle = color;
+    ctx.globalAlpha = alpha;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        ctx.beginPath();
+        ctx.ellipse(x + ox * size, y + oy * size, rx, ry, rot, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+
+  // Soft pillowy moss cushion clumps
+  for (let i = 0; i < 240; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 4 + rand() * 14;
+    const palette = ['#DDE8C5', '#B9CC9C', '#93AE73', '#EEF4D7', '#7F9C62'];
+    drawWrappedBlob(
+      x,
+      y,
+      r * (0.8 + rand() * 0.5),
+      r * (0.75 + rand() * 0.5),
+      rand() * Math.PI,
+      palette[Math.floor(rand() * palette.length)],
+      0.28 + rand() * 0.24
+    );
+  }
+
+  // Fine velvety fuzzy moss tufts & micro-sprigs
+  for (let i = 0; i < 720; i++) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const r = 1.2 + rand() * 3.1;
+    const bright = rand() > 0.42;
+    drawWrappedBlob(
+      x,
+      y,
+      r,
+      r * (0.7 + rand() * 0.7),
+      rand() * Math.PI,
+      bright ? '#F3F8DF' : '#6A844F',
+      bright ? 0.36 : 0.28
+    );
+  }
+
+  ctx.globalAlpha = 1;
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.needsUpdate = true;
+
+  const { bumpMap, normalMap } = deriveBumpAndNormalFromCanvas(canvas, 1.55, 2.35);
+  cachedTreeMossPair = { map, bumpMap, normalMap };
+  return cachedTreeMossPair;
+}
+
+

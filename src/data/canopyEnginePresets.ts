@@ -15,6 +15,8 @@ import type {
   LeafSeasonPresetId,
   StylizedCanopyConfig,
   TreeBarkStyle,
+  TreeMossConfig,
+  TreeMossPlacement,
   TreeSpeciesType,
 } from '../types/maker';
 
@@ -69,6 +71,124 @@ export const FEATURE_FREQUENCY_OPTIONS: { id: FeatureFrequency; label: string }[
   { id: 'lots', label: 'Lots' },
   { id: 'all', label: 'All' },
 ];
+
+export const TREE_MOSS_PLACEMENT_OPTIONS: {
+  id: TreeMossPlacement;
+  label: string;
+  blurb: string;
+}[] = [
+  { id: 'base', label: 'Base & Roots', blurb: 'Lush velvety moss cushions around the root collar and flared base' },
+  { id: 'lowerTrunk', label: 'Lower Trunk', blurb: 'Thick mossy skirt climbing up the lower half of the trunk' },
+  { id: 'shadedSide', label: 'Shaded Side', blurb: 'Natural north-side moss strip hugging one side of the bark' },
+  { id: 'fullTrunk', label: 'Full Trunk', blurb: 'Rich mossy patches creeping all the way up the trunk' },
+  { id: 'trunkAndBranches', label: 'Trunk & Boughs', blurb: 'Ancient woodland moss carpeting trunk, roots & main limbs' },
+  { id: 'branches', label: 'Upper Boughs', blurb: 'Soft hanging moss cushions resting atop the major branches' },
+];
+
+export const TREE_MOSS_COLOR_SWATCHES: { id: string; label: string; hex: string }[] = [
+  { id: 'forestVelvet', label: 'Forest Velvet', hex: '#5D8E34' },
+  { id: 'bogEmerald', label: 'Bog Emerald', hex: '#3F7A38' },
+  { id: 'sunlitMoss', label: 'Sunlit Cushion', hex: '#7DA83D' },
+  { id: 'lichenSage', label: 'Lichen Sage', hex: '#789A68' },
+];
+
+export interface ResolvedTreeMossSettings {
+  enabled: boolean;
+  mode: FeatureFrequency;
+  treeChance: number;
+  placement: TreeMossPlacement;
+  thickness: number;
+  density: number;
+  heightReach: number;
+  color: string;
+  sideAngleDeg: number;
+}
+
+export function featureFrequencyToChance(mode: FeatureFrequency | undefined): number {
+  if (mode === 'all') return 1;
+  if (mode === 'lots') return 0.72;
+  if (mode === 'some') return 0.38;
+  return 0;
+}
+
+export function resolveTreeMossSettings(
+  config: Partial<StylizedCanopyConfig> | undefined,
+  override?: TreeMossConfig
+): ResolvedTreeMossSettings {
+  const mode: FeatureFrequency =
+    override?.enabled === false
+      ? 'none'
+      : override?.mode ??
+        (override?.enabled === true ? 'all' : config?.mossMode ?? 'none');
+  const rawChance =
+    override?.enabled === false
+      ? 0
+      : typeof override?.treeChance === 'number'
+      ? override.treeChance
+      : override?.enabled === true
+      ? 1
+      : typeof config?.mossTreeChance === 'number'
+      ? config.mossTreeChance
+      : featureFrequencyToChance(mode);
+  const treeChance = mode === 'none' ? 0 : Math.max(0, Math.min(1, rawChance));
+  const enabled = mode !== 'none' && treeChance > 0.001;
+  return {
+    enabled,
+    mode,
+    treeChance,
+    placement: override?.placement ?? config?.mossPlacement ?? 'lowerTrunk',
+    thickness: Math.max(0.15, Math.min(2.0, override?.thickness ?? config?.mossThickness ?? 0.95)),
+    density: Math.max(0.15, Math.min(1.0, override?.density ?? config?.mossDensity ?? 0.68)),
+    heightReach: Math.max(0.15, Math.min(1.0, override?.heightReach ?? config?.mossHeightReach ?? 0.62)),
+    color: override?.color ?? config?.mossColor ?? '#5D8E34',
+    sideAngleDeg: ((override?.sideAngleDeg ?? config?.mossSideAngleDeg ?? 35) % 360 + 360) % 360,
+  };
+}
+
+/**
+ * Deterministic check deciding whether a given tree receives moss based on mode & treeChance.
+ * Preview tree index 0 in Tree Maker always displays moss when enabled so edits are immediately visible.
+ */
+export function shouldTreeHaveMoss(
+  treeKey: string,
+  config: Partial<StylizedCanopyConfig> | undefined,
+  previewIndex?: number,
+  override?: TreeMossConfig
+): boolean {
+  const moss = resolveTreeMossSettings(config, override);
+  if (!moss.enabled) return false;
+  if (previewIndex === 0) return true;
+  if (moss.treeChance >= 0.999) return true;
+  let h = 2166136261 ^ ((config?.seed ?? 101) * 16777619);
+  for (let i = 0; i < treeKey.length; i++) {
+    h ^= treeKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const unit = ((h >>> 0) % 10000) / 10000;
+  return unit < moss.treeChance;
+}
+
+/**
+ * Merges a per-tree ScatterItem mossOverride onto a StylizedCanopyConfig cleanly.
+ */
+export function mergeTreeMossOverride(
+  config: StylizedCanopyConfig,
+  override?: TreeMossConfig
+): StylizedCanopyConfig {
+  if (!override) return config;
+  const resolved = resolveTreeMossSettings(config, override);
+  return {
+    ...config,
+    mossMode: resolved.enabled ? resolved.mode : 'none',
+    mossTreeChance: resolved.enabled ? resolved.treeChance : 0,
+    mossPlacement: resolved.placement,
+    mossThickness: resolved.thickness,
+    mossDensity: resolved.density,
+    mossHeightReach: resolved.heightReach,
+    mossColor: resolved.color,
+    mossSideAngleDeg: resolved.sideAngleDeg,
+  };
+}
 
 export const FOLIAGE_TEXTURE_OPTIONS: { id: FoliageTextureStyle; label: string }[] = [
   { id: 'cleanBase', label: 'Clean Base (No Leaves)' },
@@ -303,6 +423,16 @@ export function createDefaultSpeciesConfig(
     rootArchHeight: 0.34,
     rootThickness: 1.0,
     rootRandomness: 0.45,
+
+    // Tree Moss defaults (off by default until user enables or paints moss)
+    mossMode: 'none',
+    mossTreeChance: 0.45,
+    mossPlacement: 'lowerTrunk',
+    mossThickness: 0.95,
+    mossDensity: 0.68,
+    mossHeightReach: 0.62,
+    mossColor: '#5D8E34',
+    mossSideAngleDeg: 35,
 
     // Canopy defaults (Oak / Custom)
     minPuffs: 4,

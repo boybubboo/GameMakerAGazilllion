@@ -12,7 +12,9 @@ import type {
 import { applySurfaceTextureToMaterial } from './customTextureManager';
 import { getCachedAssetSync } from './gltfAssetManager';
 import { getTerrainTextureAtlas } from './proceduralTextures';
-import { getProceduralBarkTextures } from './treeBarkTextures';
+import { getProceduralBarkTextures, getProceduralTreeMossTextures } from './treeBarkTextures';
+import { stitchCoincidentSeamNormals, stitchGridSeamNormals } from './treeGeometry';
+import { resolveTreeMossSettings, shouldTreeHaveMoss } from '../data/canopyEnginePresets';
 
 export interface TwigAttachment {
   pos: THREE.Vector3;
@@ -51,6 +53,7 @@ export interface BuiltTreeBase {
   twigAttachments: TwigAttachment[];
   hasHollow: boolean;
   hasRoots: boolean;
+  hasMoss?: boolean;
   /** Local-space vertical sink offset so root undersides closest to the trunk sit below ground while top arches show above. */
   rootSinkLocal: number;
   /** Present only on opt-in hero trees with hollowEnterable enabled. */
@@ -257,7 +260,357 @@ export function buildTaperedCurveTube(opts: {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  stitchGridSeamNormals(geo, radialSegs, tubularSegs);
   return geo;
+}
+
+const treeMossMaterialCache = new Map<string, THREE.Material>();
+
+export function createTreeMossMaterial(
+  mossColor: string,
+  style: VisualStyleId
+): THREE.Material {
+  const key = `${style}|${mossColor.toLowerCase()}`;
+  const cached = treeMossMaterialCache.get(key);
+  if (cached) return cached;
+
+  const mossTex = getProceduralTreeMossTextures();
+  const baseCol = new THREE.Color(mossColor || '#5D8E34');
+  const mat =
+    style === 'celToon'
+      ? new THREE.MeshToonMaterial({
+          color: baseCol,
+          map: mossTex.map,
+          normalMap: mossTex.normalMap,
+          normalScale: new THREE.Vector2(0.55, 0.55),
+          vertexColors: true,
+          gradientMap: getTerrainTextureAtlas().toonGradient,
+        })
+      : new THREE.MeshStandardMaterial({
+          color: baseCol,
+          map: mossTex.map,
+          normalMap: mossTex.normalMap,
+          normalScale: new THREE.Vector2(0.72, 0.72),
+          vertexColors: true,
+          roughness: 0.94,
+          metalness: 0.0,
+          envMapIntensity: 0.22,
+        });
+
+  treeMossMaterialCache.set(key, mat);
+  return mat;
+}
+
+function createMossCushionGeometry(
+  rx: number,
+  ry: number,
+  rz: number,
+  seed: number,
+  isForest: boolean
+): THREE.BufferGeometry {
+  const wSegs = isForest ? 6 : 9;
+  const hSegs = isForest ? 5 : 7;
+  const geo = new THREE.SphereGeometry(1, wSegs, hSegs);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+
+  for (let i = 0; i < pos.count; i++) {
+    const ux = pos.getX(i);
+    const uy = pos.getY(i);
+    const uz = pos.getZ(i);
+
+    // Pillowy organic moss clump bumps keyed on unit direction (100% seamless)
+    const bump =
+      1.0 +
+      Math.sin(ux * 4.3 + seed * 1.7) * Math.cos(uy * 3.9 - seed * 1.1) * 0.16 +
+      Math.cos(uz * 5.2 + ux * 3.7 + seed * 2.3) * 0.11;
+
+    // Flatten the bark-hugging back side (-Z in cushion local space) so cushions sit flush on bark
+    const backSquash = uz < 0 ? 0.42 : 1.0;
+    const x = ux * rx * bump;
+    const y = uy * ry * bump;
+    const z = uz * rz * bump * backSquash;
+    pos.setXYZ(i, x, y, z);
+
+    // Velvety shading: bright sunlit moss crest on outer/top edge, rich deep emerald crevice near bark
+    const crest = THREE.MathUtils.clamp(0.62 + uz * 0.26 + uy * 0.18 + (bump - 1.0) * 0.45, 0.46, 1.12);
+    colors[i * 3] = Math.min(1.0, crest * 0.98);
+    colors[i * 3 + 1] = Math.min(1.0, crest * 1.03);
+    colors[i * 3 + 2] = Math.min(1.0, crest * 0.9);
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  stitchGridSeamNormals(geo, wSegs, hSegs);
+  return geo;
+}
+
+export interface BuildTreeMossOptions {
+  config: StylizedCanopyConfig;
+  treeKey: string;
+  style: VisualStyleId;
+  trunkCurve: THREE.CatmullRomCurve3;
+  rBottom: number;
+  rTop: number;
+  branchAnchors?: BranchAnchor[];
+  rootCurves?: { curve: THREE.CatmullRomCurve3; rStart: number; rEnd: number }[];
+  detail?: 'studio' | 'forest';
+  previewIndex?: number;
+}
+
+/**
+ * Generates a single merged 3D velvety moss mesh conforming to the tree's trunk, roots, and/or branches.
+ * Returns null if moss is disabled or does not roll for this tree according to mossMode/mossTreeChance.
+ */
+export function buildTreeMossMesh(opts: BuildTreeMossOptions): THREE.Mesh | null {
+  const {
+    config,
+    treeKey,
+    style,
+    trunkCurve,
+    rBottom,
+    rTop,
+    branchAnchors = [],
+    rootCurves = [],
+    detail = 'studio',
+    previewIndex,
+  } = opts;
+
+  if (!shouldTreeHaveMoss(treeKey, config, previewIndex)) {
+    return null;
+  }
+
+  const moss = resolveTreeMossSettings(config);
+  const isForest = detail === 'forest';
+  const rand = createTreePrng(hashTreeSeed(`${treeKey}:moss`, config.seed));
+  const trunkSegs = isForest ? 12 : 18;
+  const frames = computeParallelTransportFrames(trunkCurve, trunkSegs);
+  const trunkLen = Math.max(1.2, trunkCurve.getLength());
+
+  const parts: THREE.BufferGeometry[] = [];
+  const pt = new THREE.Vector3();
+  const nVec = new THREE.Vector3();
+  const bVec = new THREE.Vector3();
+  const tVec = new THREE.Vector3();
+  const radialDir = new THREE.Vector3();
+  const sideDir = new THREE.Vector3();
+  const basisMat = new THREE.Matrix4();
+  const posMat = new THREE.Matrix4();
+  const upVec = new THREE.Vector3(0, 1, 0);
+
+  const sampleTrunkFrame = (tRaw: number) => {
+    const t = THREE.MathUtils.clamp(tRaw, 0, 1);
+    const fIdx = Math.min(trunkSegs, Math.max(0, Math.round(t * trunkSegs)));
+    trunkCurve.getPointAt(t, pt);
+    nVec.copy(frames.normals[fIdx]);
+    bVec.copy(frames.binormals[fIdx]);
+    tVec.copy(frames.tangents[fIdx]);
+    const baseR = THREE.MathUtils.lerp(rBottom, rTop, Math.pow(t, 0.88));
+    // Account for lower buttress root flare so moss never hides inside the bark
+    const flareT = Math.pow(Math.max(0, 1 - t / 0.34), 2.0);
+    const r = baseR * (1 + flareT * 0.28);
+    return { r, t };
+  };
+
+  const pushOrientedCushion = (
+    center: THREE.Vector3,
+    outDir: THREE.Vector3,
+    alongDir: THREE.Vector3,
+    rx: number,
+    ry: number,
+    rz: number,
+    seed: number
+  ) => {
+    const geo = createMossCushionGeometry(rx, ry, rz, seed, isForest);
+    const zAxis = outDir.clone().normalize();
+    const yAxis = alongDir.clone().addScaledVector(zAxis, -alongDir.dot(zAxis));
+    if (yAxis.lengthSq() < 1e-5) {
+      yAxis.set(0, 1, 0).addScaledVector(zAxis, -zAxis.y);
+      if (yAxis.lengthSq() < 1e-5) yAxis.set(1, 0, 0);
+    }
+    yAxis.normalize();
+    const xAxis = sideDir.crossVectors(yAxis, zAxis).normalize();
+    basisMat.makeBasis(xAxis, yAxis, zAxis);
+    posMat.makeTranslation(
+      center.x + zAxis.x * rz * 0.26,
+      center.y + zAxis.y * rz * 0.26,
+      center.z + zAxis.z * rz * 0.26
+    );
+    posMat.multiply(basisMat);
+    geo.applyMatrix4(posMat);
+    parts.push(geo);
+  };
+
+  const thicknessMeters = Math.max(0.028, rBottom * 0.145 * moss.thickness);
+  const density = moss.density;
+  const reach = moss.heightReach;
+  const placement = moss.placement;
+  const sideRad = (moss.sideAngleDeg * Math.PI) / 180;
+
+  const hasTrunkMoss =
+    placement === 'base' ||
+    placement === 'lowerTrunk' ||
+    placement === 'shadedSide' ||
+    placement === 'fullTrunk' ||
+    placement === 'trunkAndBranches';
+
+  if (hasTrunkMoss) {
+    const tMax =
+      placement === 'base'
+        ? Math.min(0.32, 0.14 + reach * 0.22)
+        : placement === 'lowerTrunk'
+        ? Math.min(0.72, 0.24 + reach * 0.48)
+        : Math.min(0.95, 0.34 + reach * 0.62);
+
+    const baseCount =
+      placement === 'base'
+        ? Math.round((isForest ? 10 : 18) * (0.55 + density * 0.9))
+        : placement === 'lowerTrunk'
+        ? Math.round((isForest ? 15 : 28) * (0.55 + density * 0.95))
+        : placement === 'shadedSide'
+        ? Math.round((isForest ? 14 : 26) * (0.55 + density * 0.95))
+        : Math.round((isForest ? 20 : 38) * (0.55 + density * 0.95));
+
+    // Organic creeping ribbons + cushion islands along the trunk
+    const clusterSeeds = Math.max(3, Math.round(3 + density * 5));
+    const ribbonAngles: number[] = [];
+    for (let c = 0; c < clusterSeeds; c++) {
+      if (placement === 'shadedSide') {
+        ribbonAngles.push(sideRad + (rand() - 0.5) * 1.15);
+      } else {
+        ribbonAngles.push((c / clusterSeeds) * Math.PI * 2 + (rand() - 0.5) * 0.75);
+      }
+    }
+
+    for (let i = 0; i < baseCount; i++) {
+      const biasPow = placement === 'base' ? 1.85 : placement === 'lowerTrunk' ? 1.45 : 1.05;
+      const tNorm = Math.pow(rand(), biasPow);
+      const t = THREE.MathUtils.clamp(0.015 + tNorm * tMax, 0.015, 0.94);
+      const { r } = sampleTrunkFrame(t);
+
+      let angle: number;
+      if (placement === 'shadedSide') {
+        const ribbon = ribbonAngles[i % ribbonAngles.length];
+        angle = ribbon + (rand() - 0.5) * (0.65 + (1 - tNorm) * 0.35);
+      } else if (placement === 'base') {
+        angle = (i / Math.max(1, baseCount)) * Math.PI * 2 + (rand() - 0.5) * 0.65;
+      } else {
+        const ribbon = ribbonAngles[i % ribbonAngles.length];
+        angle = ribbon + (rand() - 0.5) * (0.85 + density * 0.65);
+      }
+
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      radialDir
+        .set(0, 0, 0)
+        .addScaledVector(nVec, cosA)
+        .addScaledVector(bVec, sinA)
+        .normalize();
+
+      const surfPt = pt.clone().addScaledVector(radialDir, r * 0.98);
+      // Cushions are fuller near the damp base and sleeker higher up
+      const heightFalloff = THREE.MathUtils.lerp(1.18, 0.68, tNorm);
+      const widthArc = r * (0.34 + rand() * 0.34) * (0.75 + density * 0.45);
+      const heightSpan = Math.min(trunkLen * 0.16, r * (0.58 + rand() * 0.72) * heightFalloff);
+      const depth = thicknessMeters * heightFalloff * (0.72 + rand() * 0.58);
+
+      pushOrientedCushion(surfPt, radialDir, tVec, widthArc, heightSpan, depth, i * 1.37 + rand() * 10);
+    }
+  }
+
+  // Root collar moss cushions hugging the upper curved backs of roots
+  if (
+    rootCurves.length > 0 &&
+    (placement === 'base' || placement === 'lowerTrunk' || placement === 'trunkAndBranches')
+  ) {
+    const patchesPerRoot = Math.max(1, Math.round((isForest ? 2 : 3) * (0.5 + density * 0.75)));
+    for (let rIdx = 0; rIdx < rootCurves.length; rIdx++) {
+      const rc = rootCurves[rIdx];
+      for (let p = 0; p < patchesPerRoot; p++) {
+        const rt = 0.12 + (p / Math.max(1, patchesPerRoot)) * 0.52 + rand() * 0.12;
+        const rPt = rc.curve.getPointAt(THREE.MathUtils.clamp(rt, 0.08, 0.76));
+        if (rPt.y < -0.05) continue;
+        const rTan = rc.curve.getTangentAt(THREE.MathUtils.clamp(rt, 0.08, 0.76)).normalize();
+        const rRad = THREE.MathUtils.lerp(rc.rStart, rc.rEnd, rt);
+        const topOut = upVec.clone().addScaledVector(rTan, -upVec.dot(rTan)).normalize();
+        const surfPt = rPt.clone().addScaledVector(topOut, rRad * 0.94);
+        const rx = rRad * (0.68 + rand() * 0.38);
+        const ry = rRad * (0.95 + rand() * 0.65);
+        const rz = Math.max(0.022, thicknessMeters * 0.78 * (0.7 + rand() * 0.45));
+        pushOrientedCushion(surfPt, topOut, rTan, rx, ry, rz, rIdx * 7.1 + p * 2.3);
+      }
+    }
+  }
+
+  // Branch moss cushions perched along the upper rain-catching ridge of major boughs
+  if (
+    branchAnchors.length > 0 &&
+    (placement === 'trunkAndBranches' || placement === 'branches')
+  ) {
+    const patchesPerBranch = Math.max(
+      2,
+      Math.round((isForest ? 2 : 4) * (0.6 + density * 0.85))
+    );
+    for (let bIdx = 0; bIdx < branchAnchors.length; bIdx++) {
+      const br = branchAnchors[bIdx];
+      const bCurve = new THREE.CatmullRomCurve3([br.origin, br.mid, br.tip]);
+      for (let p = 0; p < patchesPerBranch; p++) {
+        const bt = 0.14 + (p / Math.max(1, patchesPerBranch)) * 0.64 + (rand() - 0.5) * 0.08;
+        const clampedT = THREE.MathUtils.clamp(bt, 0.1, 0.84);
+        const bPt = bCurve.getPointAt(clampedT);
+        const bTan = bCurve.getTangentAt(clampedT).normalize();
+        const bRad = Math.max(0.025, br.thickness * THREE.MathUtils.lerp(0.95, 0.38, clampedT));
+        const topDir = upVec.clone().addScaledVector(bTan, -upVec.dot(bTan));
+        if (topDir.lengthSq() < 1e-4) topDir.set(1, 0, 0);
+        topDir.normalize();
+        const surfPt = bPt.clone().addScaledVector(topDir, bRad * 0.92);
+        const rx = bRad * (0.78 + rand() * 0.44);
+        const ry = Math.max(bRad * 1.1, br.length * (0.14 + rand() * 0.1));
+        const rz = Math.max(0.022, thicknessMeters * 0.76 * (0.7 + rand() * 0.45));
+        pushOrientedCushion(surfPt, topDir, bTan, rx, ry, rz, bIdx * 11.3 + p * 3.1);
+      }
+    }
+  }
+
+  // Fallback for trees with 0 major branches (e.g. conifers) when user picks 'branches'
+  if (parts.length === 0) {
+    const count = Math.round((isForest ? 10 : 18) * (0.5 + density * 0.8));
+    for (let i = 0; i < count; i++) {
+      const t = THREE.MathUtils.clamp(0.45 + rand() * 0.44, 0.4, 0.92);
+      const { r } = sampleTrunkFrame(t);
+      const angle = rand() * Math.PI * 2;
+      radialDir
+        .set(0, 0, 0)
+        .addScaledVector(nVec, Math.cos(angle))
+        .addScaledVector(bVec, Math.sin(angle))
+        .normalize();
+      const surfPt = pt.clone().addScaledVector(radialDir, r * 0.98);
+      pushOrientedCushion(
+        surfPt,
+        radialDir,
+        tVec,
+        r * (0.4 + rand() * 0.35),
+        r * (0.7 + rand() * 0.6),
+        thicknessMeters * 0.75 * (0.7 + rand() * 0.45),
+        i * 4.7
+      );
+    }
+  }
+
+  const mergedMoss = mergeAndOptimizeGeometries(parts, {
+    computeNormals: false,
+    computeBounds: true,
+  });
+  if (!mergedMoss) return null;
+
+  const mossMat = createTreeMossMaterial(moss.color, style);
+  const mossMesh = new THREE.Mesh(mergedMoss, mossMat);
+  mossMesh.name = 'TreeMossMesh';
+  mossMesh.castShadow = !isForest;
+  mossMesh.receiveShadow = true;
+  mossMesh.userData.paintPart = 'moss';
+  mossMesh.userData.noVertexPaint = true;
+  return mossMesh;
 }
 
 export function createTreeBarkMaterial(
@@ -516,8 +869,8 @@ export function buildProceduralTreeBase(
       ? 22
       : isForest
       ? gnarl > 0.45 || trunkNoise > 0.45
-        ? 8
-        : 6
+        ? 10
+        : 8
       : gnarl > 0.45 || trunkNoise > 0.45
       ? 16
       : 12,
@@ -869,6 +1222,7 @@ export function buildProceduralTreeBase(
     let archBottomSum = 0;
     let archTopSum = 0;
     let rootGeomCount = 0;
+    const builtRootCurves: { curve: THREE.CatmullRomCurve3; rStart: number; rEnd: number }[] = [];
 
     for (let r = 0; r < rootCount; r++) {
       const baseAngle = rootStartAngle + (r / rootCount) * Math.PI * 2;
@@ -904,6 +1258,7 @@ export function buildProceduralTreeBase(
       const rootCurve = new THREE.CatmullRomCurve3([rp0, rp1, rp2, rp3]);
       const rrStart = Math.max(0.06, rBottom * 0.46 * rootThick * (0.85 + rand() * 0.3));
       const rrEnd = Math.max(0.018, rrStart * 0.22);
+      builtRootCurves.push({ curve: rootCurve, rStart: rrStart, rEnd: rrEnd });
       const rootUvU = Math.max(0.65, 2.0 * (rrStart / Math.max(0.08, rBottom)));
 
       // Track the near-trunk curved arch bottom & top so the tree can sink cleanly into the ground
@@ -972,11 +1327,13 @@ export function buildProceduralTreeBase(
       const maxSafeSink = Math.max(0, avgArchTopY - 0.14);
       rootSinkLocal = THREE.MathUtils.clamp(Math.min(desiredSink, maxSafeSink), 0, 0.48);
     }
+    group.userData._rootCurves = builtRootCurves;
   }
 
-  // Merge all bark geometry (trunk + major branches + twigs + roots) into 1 crisp mesh!
+  // Merge all bark geometry (trunk + major branches + twigs + roots) into 1 crisp mesh,
+  // preserving the smoothly stitched cylindrical seam normals from each tube!
   const mergedBark = mergeAndOptimizeGeometries(barkParts, {
-    computeNormals: true,
+    computeNormals: false,
     computeBounds: true,
   });
   if (mergedBark) {
@@ -985,6 +1342,28 @@ export function buildProceduralTreeBase(
     barkMesh.receiveShadow = true;
     barkMesh.userData.paintPart = 'branches';
     group.add(barkMesh);
+  }
+
+  // 3b. Optional 3D Velvety Tree Moss Cushions (single merged draw call!)
+  const rootCurvesForMoss = (group.userData._rootCurves as
+    | { curve: THREE.CatmullRomCurve3; rStart: number; rEnd: number }[]
+    | undefined) ?? [];
+  delete group.userData._rootCurves;
+  const mossMesh = buildTreeMossMesh({
+    config,
+    treeKey,
+    style,
+    trunkCurve,
+    rBottom,
+    rTop,
+    branchAnchors,
+    rootCurves: rootCurvesForMoss,
+    detail,
+    previewIndex,
+  });
+  const hasMoss = Boolean(mossMesh);
+  if (mossMesh) {
+    group.add(mossMesh);
   }
 
   // 4. OWL HOLLOW HOLE — decorative knot hollow OR special opt-in meshed enterable Wise Owl Den chamber!
@@ -1029,6 +1408,7 @@ export function buildProceduralTreeBase(
       rimPos.setXYZ(vi, rx * knot, ry * 1.38 * knot, rz * (isEnterableHollow ? 1.12 : 0.72));
     }
     rimGeo.computeVertexNormals();
+    stitchCoincidentSeamNormals(rimGeo, 0.25);
     const rimMesh = new THREE.Mesh(rimGeo, barkMat);
     rimMesh.castShadow = !isForest;
     rimMesh.receiveShadow = true;
@@ -1184,6 +1564,7 @@ export function buildProceduralTreeBase(
     twigAttachments,
     hasHollow,
     hasRoots,
+    hasMoss,
     rootSinkLocal,
     hollowChamberSpec,
   };
