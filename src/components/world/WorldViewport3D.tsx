@@ -76,6 +76,7 @@ import {
   createMakerRenderer,
   detectSoftwareGl,
   disposeObject3D,
+  disposeOutdoorSceneEnvironment,
   ensureSkyDome,
   initMakerRenderer,
   setupSceneEnvironment,
@@ -2865,6 +2866,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       sunCsm?.dispose();
       sunCsm = null;
       postPipeline?.dispose();
+      disposeOutdoorSceneEnvironment(scene);
       envTex?.dispose();
       disposeObject3D(scene);
       scene.background = null;

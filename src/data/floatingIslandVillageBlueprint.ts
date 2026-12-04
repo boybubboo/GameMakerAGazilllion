@@ -1012,6 +1012,33 @@ export function buildFloatingIslandVillagePieces(terrain: TerrainData): PlayerBu
     addBackYardFence(pc, 2.2, -2.2, 2.6);
   }
 
+  // =========================================================================
+  // 22. REGIONAL LANDMARK DETAILS — BAYOU LANDING, SUMMIT OVERLOOK & LILYPOND DOCK
+  // =========================================================================
+  // Mirehollow Swamp Bayou Landing jutting into Bog Pool 1 south of Witch Morgana's Hollow
+  const swampWaterY = IslandTerrain.waterLevel + 0.14;
+  addWorld('riverDock', 'weatheredSlats', -386.0, swampWaterY + 0.76, 258.2, 192);
+  addWorld('woodenRowboat', 'weatheredSlats', -382.2, swampWaterY - 0.04, 261.8, 128);
+  addGrounded('streetLampPost', 'rustedIron', -386.6, 254.0, 12);
+  addGrounded('gardenBench', 'weatheredSlats', -382.2, 236.4, 28);
+
+  // Titanspine Peak Summit Overlook (-45, -345) — alpine stone cairn, benches & warm summit beacons
+  addGrounded('stoneWell', 'hewnStone', -45.5, -346.8, 0);
+  addGrounded('gardenBench', 'timberPlank', -48.6, -341.8, 28);
+  addGrounded('gardenBench', 'timberPlank', -41.6, -342.4, -26);
+  addGrounded('streetLampPost', 'rustedIron', -49.2, -344.2, 24);
+  addGrounded('streetLampPost', 'rustedIron', -40.8, -344.2, -24);
+
+  // Whispering Lilypond Scenic Dock & Boat overlooking the East Cliff Spring Waterfall
+  const lilypondWaterY = IslandTerrain.waterLevel + 2.35;
+  addWorld('riverDock', 'weatheredSlats', 208.5, lilypondWaterY + 0.72, 204.5, 112);
+  addWorld('woodenRowboat', 'cedarShingle', 212.5, lilypondWaterY - 0.04, 206.2, 42);
+  addGrounded('streetLampPost', 'rustedIron', 206.0, 203.2, 112);
+
+  // Riverhaven Town Lane Wildflower Planters framing corners cleanly off main footpaths
+  addGrounded('wildflowerBed', 'mossyThatch', -25.8, 52.8, 12);
+  addGrounded('wildflowerBed', 'mossyThatch', 5.8, 63.8, -28);
+
   return pieces;
 }
 

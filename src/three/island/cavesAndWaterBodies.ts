@@ -3,6 +3,7 @@ import { asIslandFloatUniformNode } from './waterAndMaterials';
 import { createFacetedRockGeometry } from './scatterAndVista';
 import * as THREE from 'three';
 import {
+  MeshBasicNodeMaterial,
   MeshStandardNodeMaterial,
 } from 'three/webgpu';
 import {
@@ -14,9 +15,11 @@ import {
   length,
   max,
   min,
+  mix,
   positionLocal,
   positionWorld,
   sin,
+  smoothstep,
   step,
   uniform,
   vec2,
@@ -61,11 +64,169 @@ import {
 import type { CaveBatRuntimeHandle, CaveDripRuntimeHandle, CaveInteractiveHandles, RiverFishHandle, TorchLightHandle } from './types';
 import { createWaterSurfaceNodes } from './waterAndMaterials';
 import { addWallTorch } from './indoorScenes';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { getSharedBotwUniforms } from '../botwStyleUtils';
+import { createWaterfallPlungeFoamMaterial, createWaterfallTslMaterial } from './waterfalls';
 import {
   buildBotwCaveMouth,
   buildSculptedCavernChamberGeometry,
   createChiseledCavernRockGeometry,
 } from './botwCaveGeometry';
+
+function normalizeGeometryForMerge(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  for (const attr of Object.keys(g.attributes)) {
+    if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
+      g.deleteAttribute(attr);
+    }
+  }
+  if (!g.getAttribute('normal')) g.computeVertexNormals();
+  if (!g.getAttribute('uv')) {
+    const count = g.getAttribute('position').count;
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
+  }
+  return g;
+}
+
+/**
+ * Natural travertine dripstone profile (base -> banded waist -> slender needle tip).
+ * Oriented pointing UP (+Y from 0 to height); invert rotation.x = Math.PI for stalactites.
+ */
+function createDripstoneGeometry(
+  baseRadius: number,
+  height: number,
+  radialSegs = 9,
+  seed = 17
+): THREE.BufferGeometry {
+  const profile: THREE.Vector2[] = [];
+  const rings = 9;
+  for (let i = 0; i <= rings; i++) {
+    const t = i / rings;
+    const band = Math.sin(t * Math.PI * 5.0 + seed * 0.7) * 0.08 * (1 - t);
+    const taper = Math.pow(1 - t, 1.38);
+    const r = Math.max(0.012, baseRadius * (taper * 0.92 + 0.08 * Math.exp(-t * 4.5) + band));
+    profile.push(new THREE.Vector2(i === rings ? 0.008 : r, t * height));
+  }
+  const geo = new THREE.LatheGeometry(profile, radialSegs);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const yFrac = y / Math.max(0.01, height);
+    const n = Math.sin(x * 11.3 + y * 5.7 + seed) * Math.cos(z * 10.1 - y * 4.2 + seed * 1.3);
+    const disp = 1 + n * 0.14 * (1 - yFrac * 0.65);
+    pos.setXYZ(i, x * disp, y, z * disp);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Faceted 3-shard hexagonal quartz crystal cluster for glowing cave veins.
+ */
+function createHexCrystalClusterGeometry(scale = 1.0): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const shards: Array<[number, number, number, number, number, number, number]> = [
+    [0, 0, 0, 0.19 * scale, 1.35 * scale, 0.06, 0.04],
+    [0.14 * scale, -0.04 * scale, 0.08 * scale, 0.13 * scale, 0.94 * scale, 0.28, -0.34],
+    [-0.13 * scale, -0.06 * scale, -0.07 * scale, 0.11 * scale, 0.74 * scale, -0.32, 0.26],
+  ];
+  for (let i = 0; i < shards.length; i++) {
+    const [ox, oy, oz, rad, h, rx, rz] = shards[i];
+    const shaft = new THREE.CylinderGeometry(rad * 0.66, rad, h * 0.76, 6, 1, false);
+    shaft.translate(0, h * 0.38, 0);
+    const tip = new THREE.ConeGeometry(rad * 0.66, h * 0.32, 6);
+    tip.translate(0, h * 0.76 + h * 0.16, 0);
+    const mergedShard = mergeGeometries([normalizeGeometryForMerge(shaft), normalizeGeometryForMerge(tip)], false);
+    shaft.dispose();
+    tip.dispose();
+    if (mergedShard) {
+      mergedShard.rotateX(rx);
+      mergedShard.rotateZ(rz);
+      mergedShard.rotateY(i * 1.15);
+      mergedShard.translate(ox, oy, oz);
+      parts.push(mergedShard);
+    }
+  }
+  const combined = mergeGeometries(parts, false);
+  for (const p of parts) p.dispose();
+  if (combined) {
+    combined.computeVertexNormals();
+    return combined;
+  }
+  return new THREE.OctahedronGeometry(0.38 * scale, 0);
+}
+
+/**
+ * Hand-chiseled masonry step with flat walkable top (+height * 0.5) and chamfered stone riser.
+ */
+function createChiseledStepGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  seed: number
+): THREE.BufferGeometry {
+  const geo = new THREE.BoxGeometry(width, height, depth, 10, 3, 3);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const halfH = height * 0.5;
+  const halfW = width * 0.5;
+  const halfD = depth * 0.5;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const isTop = y > halfH - 0.02;
+    const isFront = z > halfD - 0.05;
+    const n =
+      Math.sin(x * 2.3 + seed * 1.7 + z * 3.1) * 0.5 +
+      Math.cos(x * 5.1 - y * 4.4 + seed * 2.9) * 0.5;
+    if (isTop && isFront) {
+      // Subtle weathered chamfer along step nosing without dropping interior tread height
+      y -= 0.025;
+      z -= 0.03 + Math.max(0, n) * 0.025;
+    } else if (!isTop) {
+      x += n * 0.045 * (Math.abs(x) > halfW * 0.85 ? 1.5 : 0.4);
+      z += n * 0.04;
+      if (y > -halfH + 0.03) {
+        y += n * 0.018;
+      }
+    }
+    pos.setXYZ(i, x, y, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Smooth tapered curved tube geometry (used for sweeping beast horns).
+ */
+function createTaperedCurveGeometry(
+  curve: THREE.CatmullRomCurve3,
+  tubularSegs: number,
+  rStart: number,
+  rEnd: number,
+  radialSegs = 8
+): THREE.BufferGeometry {
+  const geo = new THREE.TubeGeometry(curve, tubularSegs, 1.0, radialSegs, false);
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  const ringVerts = radialSegs + 1;
+  const v = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  for (let i = 0; i <= tubularSegs; i++) {
+    const t = i / tubularSegs;
+    curve.getPointAt(t, c);
+    const radius = THREE.MathUtils.lerp(rStart, rEnd, Math.pow(t, 0.85));
+    for (let j = 0; j < ringVerts; j++) {
+      const idx = i * ringVerts + j;
+      if (idx >= pos.count) continue;
+      v.fromBufferAttribute(pos, idx).sub(c).multiplyScalar(radius).add(c);
+      pos.setXYZ(idx, v.x, v.y, v.z);
+    }
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
 
 export function buildMountainCaveInterior(
   stoneMat: THREE.Material,
@@ -73,7 +234,8 @@ export function buildMountainCaveInterior(
   mossMat: THREE.Material,
   mossBrightMat: THREE.Material,
   flameMeshes: IslandSceneHandles['flameMeshes'],
-  torchLights: TorchLightHandle[]
+  torchLights: TorchLightHandle[],
+  timeUniform?: { value: number }
 ): THREE.Group {
   const g = new THREE.Group();
   g.position.set(MountainCave.x, MountainCave.floorY, MountainCave.z);
@@ -328,7 +490,7 @@ export function buildMountainCaveInterior(
 
   // 4. Carved Stone Masonry Steps (24-step Grand Subterranean Descent + branch terraces)
   const stepStoneMat = botwPillarMat;
-  // 24 wide chiseled steps descending from lz = -40.5 (y=-8.0) to lz = -57.5 (y=-19.05)
+  // 24 wide chiseled flagstone steps descending from lz = -40.5 (y=-8.0) to lz = -57.5 (y=-19.05)
   const stairSteps = 24;
   const stairZ0 = -40.5;
   const stairZ1 = -57.5;
@@ -336,12 +498,16 @@ export function buildMountainCaveInterior(
   const stairEndY = -19.05;
   const stepDepth = Math.abs(stairZ1 - stairZ0) / stairSteps;
   const stepWidth = 8.4;
-  const stepBoxGeo = new THREE.BoxGeometry(stepWidth, 0.62, stepDepth + 0.14);
+  const stepVariants = [
+    createChiseledStepGeometry(stepWidth, 0.62, stepDepth + 0.16, 11),
+    createChiseledStepGeometry(stepWidth, 0.62, stepDepth + 0.16, 29),
+    createChiseledStepGeometry(stepWidth, 0.62, stepDepth + 0.16, 47),
+  ];
   for (let si = 0; si < stairSteps; si++) {
     const t = (si + 0.5) / stairSteps;
     const sz = stairZ0 - (si + 0.5) * stepDepth;
     const sy = THREE.MathUtils.lerp(stairStartY, stairEndY, t);
-    const stepMesh = new THREE.Mesh(stepBoxGeo, stepStoneMat);
+    const stepMesh = new THREE.Mesh(stepVariants[si % stepVariants.length], stepStoneMat);
     stepMesh.position.set(0, sy - 0.31, sz);
     stepMesh.receiveShadow = true;
     stepMesh.castShadow = true;
@@ -351,7 +517,7 @@ export function buildMountainCaveInterior(
   // Carved sloped stone balustrades flanking the 24-step descent (matches collision at lx = ±4.55)
   const stairLen = Math.hypot(Math.abs(stairZ1 - stairZ0), stairStartY - stairEndY);
   const stairPitch = Math.atan2(stairStartY - stairEndY, Math.abs(stairZ1 - stairZ0));
-  const curbGeo = new THREE.BoxGeometry(0.68, 1.35, stairLen + 1.2);
+  const curbGeo = createChiseledStepGeometry(0.72, 1.35, stairLen + 1.2, 63);
   for (const side of [-1, 1]) {
     const curb = new THREE.Mesh(curbGeo, stepStoneMat);
     curb.position.set(side * 4.55, (stairStartY + stairEndY) * 0.5 + 0.42, (stairZ0 + stairZ1) * 0.5);
@@ -362,21 +528,24 @@ export function buildMountainCaveInterior(
   }
 
   // Carved stone steps into West Root Grotto & East Crystal Chasm & Mirror Lake
+  const stepWGeo = createChiseledStepGeometry(1.48, 0.48, 12.2, 71);
+  const stepEGeo = createChiseledStepGeometry(1.58, 0.55, 12.2, 83);
+  const stepLakeGeo = createChiseledStepGeometry(1.14, 0.32, 16.0, 97);
   for (let i = 0; i < 4; i++) {
     const t = (i + 1) / 4;
-    const stepW = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.48, 12.2), stepStoneMat);
+    const stepW = new THREE.Mesh(stepWGeo, stepStoneMat);
     stepW.position.set(-10.5 - (i + 0.5) * 1.375, THREE.MathUtils.lerp(-8.0, -9.4, t) - 0.22, -31.0);
     stepW.receiveShadow = true;
     stepW.userData.isGround = true;
     g.add(stepW);
 
-    const stepE = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.55, 12.2), stepStoneMat);
+    const stepE = new THREE.Mesh(stepEGeo, stepStoneMat);
     stepE.position.set(10.5 + (i + 0.5) * 1.5, THREE.MathUtils.lerp(-8.0, -11.4, t) - 0.25, -31.0);
     stepE.receiveShadow = true;
     stepE.userData.isGround = true;
     g.add(stepE);
 
-    const stepLake = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.32, 16.0), stepStoneMat);
+    const stepLake = new THREE.Mesh(stepLakeGeo, stepStoneMat);
     stepLake.position.set(17.0 + (i + 0.5) * 1.0, THREE.MathUtils.lerp(-19.05, -19.75, t) - 0.14, -72.5);
     stepLake.receiveShadow = true;
     stepLake.userData.isGround = true;
@@ -410,8 +579,8 @@ export function buildMountainCaveInterior(
   addCavernColumn(-9.2, -79.5, -19.05, -5.75, 1.48, 5);
   addCavernColumn(9.2, -79.5, -19.05, -5.75, 1.48, 6);
 
-  // 6. Monumental Ceiling Stalactites & Cavern Floor Stalagmites
-  const stalactiteGeo = new THREE.ConeGeometry(0.45, 2.4, 8);
+  // 6. Monumental Sculpted Travertine Ceiling Stalactites & Rim Dripstones
+  const stalactiteGeo = createDripstoneGeometry(0.46, 2.55, 10, 19);
   const stalactiteSpots: Array<[number, number, number, number]> = [
     [-2.0, 3.8, -10.5, 0.75],
     [2.1, 3.7, -17.5, 0.82],
@@ -434,9 +603,9 @@ export function buildMountainCaveInterior(
   for (let i = 0; i < stalactiteSpots.length; i++) {
     const [sx, sy, sz, sc] = stalactiteSpots[i];
     const st = new THREE.Mesh(stalactiteGeo, botwPillarMat);
-    st.position.set(sx, sy - sc * 0.7, sz);
+    st.position.set(sx, sy + 0.25, sz);
     st.rotation.set(Math.PI, i * 0.8, 0);
-    st.scale.set(sc * 0.85, sc, sc * 0.85);
+    st.scale.set(sc * 0.86, sc, sc * 0.86);
     g.add(st);
   }
 
@@ -476,17 +645,27 @@ export function buildMountainCaveInterior(
     rootMesh.castShadow = true;
     g.add(rootMesh);
   }
-  // Cascading Waterfall Curtain down the western wall of Root-Bound Grotto
-  const waterfallMat = new THREE.MeshBasicMaterial({
-    color: '#7DE8FF',
-    transparent: true,
-    opacity: 0.62,
-    side: THREE.DoubleSide,
+  // Cascading TSL Animated Waterfall Curtain + Plunge Foam down the western wall of Root-Bound Grotto
+  const activeTimeUniform = timeUniform ?? getSharedBotwUniforms().uTime;
+  const waterfallMat = createWaterfallTslMaterial(activeTimeUniform, {
+    isCave: true,
+    baseColorHex: '#35C9E8',
+    foamColorHex: '#E0FAFF',
+    flowSpeed: 0.96,
+    opacity: 0.9,
   });
-  const waterfallSheet = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 8.2, 6, 8), waterfallMat);
-  waterfallSheet.position.set(-27.1, -5.3, -31.0);
+  const waterfallSheet = new THREE.Mesh(new THREE.PlaneGeometry(4.2, 8.35, 10, 14), waterfallMat);
+  waterfallSheet.position.set(-26.95, -5.28, -31.0);
   waterfallSheet.rotation.y = Math.PI * 0.5;
+  waterfallSheet.userData.skipBotwStyle = true;
   g.add(waterfallSheet);
+
+  const grottoPlungeMat = createWaterfallPlungeFoamMaterial(activeTimeUniform, '#DCF9FF', 0.96);
+  const grottoPlungeFoam = new THREE.Mesh(new THREE.CircleGeometry(3.2, 24), grottoPlungeMat);
+  grottoPlungeFoam.rotation.x = -Math.PI / 2;
+  grottoPlungeFoam.position.set(-25.8, -9.24, -31.0);
+  grottoPlungeFoam.userData.skipBotwStyle = true;
+  g.add(grottoPlungeFoam);
 
   // 8. Forgotten Beast Tomb (West Deep Chamber): Elevated Mossy Tomb Plinth + Beast Carcass + Rune Monoliths
   const tombPlinth = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.72, 4.2), stepStoneMat);
@@ -538,7 +717,7 @@ export function buildMountainCaveInterior(
   g.add(shrineSpire);
 
   const shrineGem = new THREE.Mesh(
-    new THREE.OctahedronGeometry(0.62, 0),
+    createHexCrystalClusterGeometry(0.95),
     new THREE.MeshStandardMaterial({
       color: '#67E8F9',
       emissive: '#06B6D4',
@@ -546,10 +725,24 @@ export function buildMountainCaveInterior(
       roughness: 0.18,
     })
   );
-  shrineGem.position.set(25.2, -19.75 + 5.15, -72.5);
-  shrineGem.scale.set(0.85, 1.45, 0.85);
+  shrineGem.position.set(25.2, -19.75 + 4.7, -72.5);
   shrineGem.userData.floatSpin = true;
   g.add(shrineGem);
+
+  const shrineHalo = new THREE.Mesh(
+    new THREE.RingGeometry(3.95, 4.35, 28),
+    new THREE.MeshBasicMaterial({
+      color: '#67E8F9',
+      transparent: true,
+      opacity: 0.36,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  shrineHalo.rotation.x = -Math.PI / 2;
+  shrineHalo.position.set(25.2, -19.26, -72.5);
+  g.add(shrineHalo);
 
   // 10. Flickering Wall Torches on BOTH sides of Entry Corridor, Echo Crossroads & 24-step Grand Stairwell
   // Key strategic torches carry dynamic PointLights (capped cleanly for WebGPU performance)
@@ -646,7 +839,7 @@ export function buildMountainCaveInterior(
   });
 
   const carcass = new THREE.Group();
-  const vertGeo = new THREE.CylinderGeometry(0.11, 0.13, 0.34, 6);
+  const vertGeo = new THREE.CylinderGeometry(0.11, 0.135, 0.36, 8);
   for (let i = 0; i < 9; i++) {
     const t = i / 8;
     const vx = Math.sin(t * 2.1) * 0.42;
@@ -659,7 +852,6 @@ export function buildMountainCaveInterior(
     vert.castShadow = true;
     carcass.add(vert);
   }
-  const ribSegGeo = new THREE.CylinderGeometry(0.042, 0.055, 0.62, 5);
   for (let i = 0; i < 6; i++) {
     const t = (i + 1.3) / 8;
     const rx = Math.sin(t * 2.1) * 0.42;
@@ -670,27 +862,47 @@ export function buildMountainCaveInterior(
       const ribGroup = new THREE.Group();
       ribGroup.position.set(rx, 0.16, rz);
       ribGroup.rotation.y = -Math.cos(t * 2.1) * 0.25;
-      const lower = new THREE.Mesh(ribSegGeo, boneMat);
-      lower.scale.set(1, ribScale, 1);
-      lower.position.set(side * 0.28 * ribScale, 0.22 * ribScale, 0);
-      lower.rotation.z = -side * 0.85;
-      lower.castShadow = true;
-      const upper = new THREE.Mesh(ribSegGeo, agedBoneMat);
-      upper.scale.set(0.85, ribScale * 0.85, 0.85);
       if (broken) {
-        upper.position.set(side * 0.72, 0.06, 0.24);
-        upper.rotation.set(0.15, 0.6, Math.PI / 2);
+        const lowerCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.06, 0.0, 0.0),
+          new THREE.Vector3(side * 0.38 * ribScale, 0.18 * ribScale, 0.0),
+          new THREE.Vector3(side * 0.56 * ribScale, 0.44 * ribScale, -0.02),
+        ]);
+        const lowerMesh = new THREE.Mesh(
+          createTaperedCurveGeometry(lowerCurve, 8, 0.052, 0.036, 6),
+          boneMat
+        );
+        lowerMesh.castShadow = true;
+        const snappedCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.54, 0.02, 0.12),
+          new THREE.Vector3(side * 0.74, 0.05, 0.24),
+          new THREE.Vector3(side * 0.88, 0.03, 0.36),
+        ]);
+        const snappedMesh = new THREE.Mesh(
+          createTaperedCurveGeometry(snappedCurve, 6, 0.038, 0.024, 6),
+          agedBoneMat
+        );
+        snappedMesh.castShadow = true;
+        ribGroup.add(lowerMesh, snappedMesh);
       } else {
-        upper.position.set(side * 0.48 * ribScale, 0.66 * ribScale, 0.02);
-        upper.rotation.z = side * 0.24;
+        const ribCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(side * 0.06, 0.0, 0.0),
+          new THREE.Vector3(side * 0.46 * ribScale, 0.26 * ribScale, 0.0),
+          new THREE.Vector3(side * 0.62 * ribScale, 0.64 * ribScale, 0.01),
+          new THREE.Vector3(side * 0.38 * ribScale, 0.96 * ribScale, 0.02),
+        ]);
+        const ribMesh = new THREE.Mesh(
+          createTaperedCurveGeometry(ribCurve, 12, 0.055, 0.026, 6),
+          i % 2 === 0 ? boneMat : agedBoneMat
+        );
+        ribMesh.castShadow = true;
+        ribGroup.add(ribMesh);
       }
-      upper.castShadow = true;
-      ribGroup.add(lower, upper);
       carcass.add(ribGroup);
     }
   }
-  const pelvis = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), agedBoneMat);
-  pelvis.scale.set(1.5, 0.55, 0.9);
+  const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 7), agedBoneMat);
+  pelvis.scale.set(1.55, 0.52, 0.92);
   pelvis.position.set(0.02, 0.18, -1.68);
   pelvis.castShadow = true;
   carcass.add(pelvis);
@@ -698,28 +910,42 @@ export function buildMountainCaveInterior(
   const skull = new THREE.Group();
   skull.position.set(0.42, 0.22, 1.72);
   skull.rotation.set(0.08, 0.42, -0.22);
-  const cranium = new THREE.Mesh(new THREE.DodecahedronGeometry(0.34, 0), boneMat);
-  cranium.scale.set(0.95, 0.78, 1.15);
+  const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 9), boneMat);
+  cranium.scale.set(0.92, 0.74, 1.18);
   cranium.castShadow = true;
-  const snout = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.58, 5), boneMat);
-  snout.rotation.x = Math.PI / 2;
-  snout.position.set(0, -0.05, 0.42);
+  const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.25, 0.62, 8), boneMat);
+  snout.rotation.x = Math.PI / 2 + 0.06;
+  snout.scale.set(1.05, 1.0, 0.72);
+  snout.position.set(0, -0.05, 0.44);
   snout.castShadow = true;
-  const jaw = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.46), agedBoneMat);
-  jaw.position.set(0.04, -0.2, 0.26);
-  jaw.rotation.set(0.16, 0.12, 0);
-  const eyeL = new THREE.Mesh(new THREE.DodecahedronGeometry(0.085, 0), socketMat);
-  eyeL.position.set(-0.18, 0.04, 0.22);
+  const jawCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.16, -0.14, -0.04),
+    new THREE.Vector3(-0.14, -0.21, 0.26),
+    new THREE.Vector3(0.0, -0.23, 0.52),
+    new THREE.Vector3(0.14, -0.21, 0.26),
+    new THREE.Vector3(0.16, -0.14, -0.04),
+  ]);
+  const jaw = new THREE.Mesh(createTaperedCurveGeometry(jawCurve, 12, 0.055, 0.055, 6), agedBoneMat);
+  jaw.rotation.set(0.14, 0.1, 0);
+  jaw.castShadow = true;
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), socketMat);
+  eyeL.position.set(-0.19, 0.04, 0.22);
   const eyeR = eyeL.clone();
-  eyeR.position.x = 0.18;
-  const hornGeo = new THREE.ConeGeometry(0.075, 0.68, 5);
-  const hornL = new THREE.Mesh(hornGeo, agedBoneMat);
-  hornL.position.set(-0.34, 0.28, -0.14);
-  hornL.rotation.set(-0.45, 0, 0.68);
+  eyeR.position.x = 0.19;
+  const hornCurveL = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-0.22, 0.12, -0.05),
+    new THREE.Vector3(-0.42, 0.34, -0.18),
+    new THREE.Vector3(-0.56, 0.56, -0.34),
+    new THREE.Vector3(-0.46, 0.74, -0.52),
+  ]);
+  const hornL = new THREE.Mesh(createTaperedCurveGeometry(hornCurveL, 12, 0.088, 0.014, 7), agedBoneMat);
   hornL.castShadow = true;
-  const hornR = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.36, 5), agedBoneMat);
-  hornR.position.set(0.28, 0.22, -0.1);
-  hornR.rotation.set(-0.35, 0, -0.62);
+  const hornCurveR = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.22, 0.12, -0.05),
+    new THREE.Vector3(0.36, 0.27, -0.14),
+    new THREE.Vector3(0.45, 0.36, -0.22),
+  ]);
+  const hornR = new THREE.Mesh(createTaperedCurveGeometry(hornCurveR, 7, 0.085, 0.046, 7), agedBoneMat);
   hornR.castShadow = true;
   skull.add(cranium, snout, jaw, eyeL, eyeR, hornL, hornR);
   carcass.add(skull);
@@ -1360,6 +1586,71 @@ export function buildWaterBodiesGroup(
     mesh.userData.waterBodyId = wb.id;
     mesh.userData.skipBotwStyle = true;
     group.add(mesh);
+
+    // Floating layered surface mist blanket hovering directly over murky swamp mires
+    if ((wb.murkiness ?? 0) >= 0.8 && wb.kind !== 'river') {
+      const mistLayers: Array<{ yOff: number; alphaMax: number; speed: number; scale: number; tint: THREE.Color }> = [
+        { yOff: 0.24, alphaMax: 0.34, speed: 0.14, scale: 0.068, tint: new THREE.Color('#C4D3BE') },
+        { yOff: 0.78, alphaMax: 0.22, speed: -0.1, scale: 0.048, tint: new THREE.Color('#DCE6D8') },
+      ];
+      const cx = wb.center[0];
+      const cz = wb.center[1];
+      const invRx = 1 / Math.max(8, wb.radiusX * 1.05);
+      const invRz = 1 / Math.max(8, wb.radiusZ * 1.05);
+
+      for (let li = 0; li < mistLayers.length; li++) {
+        const ml = mistLayers[li];
+        const mistGeo = new THREE.PlaneGeometry(wb.radiusX * 2.18, wb.radiusZ * 2.18, 22, 22);
+        mistGeo.rotateX(-Math.PI / 2);
+        mistGeo.translate(cx, 0, cz);
+        const mistMat = new MeshBasicNodeMaterial({
+          transparent: true,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          fog: true,
+        });
+        const phaseOff = float(li * 2.7);
+        const mScale = float(ml.scale);
+        const mSpeed = float(ml.speed);
+        const mAlphaMax = float(ml.alphaMax);
+        const mTint = vec3(ml.tint.r, ml.tint.g, ml.tint.b);
+
+        mistMat.positionNode = Fn(() => {
+          const p = positionLocal.toVar();
+          const drift = uTime.mul(mSpeed).add(phaseOff);
+          const billow = sin(p.x.mul(0.08).add(drift))
+            .mul(cos(p.z.mul(0.075).sub(drift.mul(0.8))))
+            .mul(0.24);
+          return vec3(p.x, p.y.add(billow), p.z);
+        })();
+
+        mistMat.colorNode = Fn(() => {
+          const wp = positionWorld;
+          const dx = wp.x.sub(float(cx)).mul(float(invRx));
+          const dz = wp.z.sub(float(cz)).mul(float(invRz));
+          const rad = length(vec2(dx, dz));
+          const edgeFade = float(1.0).sub(smoothstep(0.55, 1.0, rad));
+
+          const t = uTime.mul(mSpeed);
+          const w1 = sin(wp.x.mul(mScale).add(t.mul(1.6)).add(sin(wp.z.mul(mScale.mul(0.85)).sub(t))))
+            .mul(0.5)
+            .add(0.5);
+          const w2 = cos(wp.z.mul(mScale.mul(1.35)).sub(t.mul(1.2)).add(cos(wp.x.mul(mScale.mul(1.1)).add(t.mul(0.9)))))
+            .mul(0.5)
+            .add(0.5);
+          const wisp = smoothstep(0.22, 0.88, w1.mul(0.58).add(w2.mul(0.42)));
+          const alpha = clamp(wisp.mul(edgeFade).mul(mAlphaMax), 0.0, 0.45);
+          const col = mix(mTint.mul(0.82), mTint.mul(1.12), wisp);
+          return vec4(col, alpha);
+        })();
+
+        const mistMesh = new THREE.Mesh(mistGeo, mistMat);
+        mistMesh.position.y = IslandTerrain.waterLevel + wb.waterLevelOffset + ml.yOff;
+        mistMesh.renderOrder = 3 + li;
+        mistMesh.userData.skipBotwStyle = true;
+        group.add(mistMesh);
+      }
+    }
 
     bundleMap.set(wb.id, {
       uWaterCol,
@@ -2173,9 +2464,9 @@ export function buildCavesGroup(
     };
 
     addInstancedBatch(createFacetedRockGeometry(1.0, 1.0, 1.0, 1.0, 73), mossMat, mossMatrices);
-    addInstancedBatch(new THREE.ConeGeometry(0.17, 0.88, 7), mats.dark, stalactiteMatrices);
-    addInstancedBatch(new THREE.ConeGeometry(0.21, 0.98, 7), mats.dark, stalagmiteMatrices);
-    addInstancedBatch(new THREE.OctahedronGeometry(0.26, 0), crystalMat, crystalMatrices);
+    addInstancedBatch(createDripstoneGeometry(0.18, 0.92, 8, 31), mats.dark, stalactiteMatrices);
+    addInstancedBatch(createDripstoneGeometry(0.22, 1.02, 8, 47), mats.dark, stalagmiteMatrices);
+    addInstancedBatch(createHexCrystalClusterGeometry(0.48), crystalMat, crystalMatrices);
     addInstancedBatch(new THREE.ConeGeometry(0.06, 0.42, 4), caveGrassMat, grassMatrices);
 
     registerXRayOverlay(xRayTunnelGroup);
@@ -2204,7 +2495,8 @@ export function buildCavesGroup(
         mossMat,
         mossBrightMat,
         flameMeshes,
-        torchLights
+        torchLights,
+        timeUniform
       );
       mainG.scale.set(
         cave.entranceWidth ?? 1,
@@ -2236,17 +2528,19 @@ export function buildCavesGroup(
       registerXRayOverlay(mainXRayGroup);
       mainG.add(mainXRayGroup);
 
-      // Glowing Crystal Clusters across Whispering Crystal Chasm, Abyssal Vault & Mirror Lake
+      // Glowing Clustered Hexagonal Quartz Spires across Whispering Crystal Chasm, Abyssal Vault & Mirror Lake
       if ((cave.crystalDensity ?? 0.5) > 0.1) {
+        const clusterGeo = createHexCrystalClusterGeometry(1.1);
         const extraCrystals = Math.max(8, Math.round((cave.crystalDensity ?? 0.5) * 14));
         for (let ci = 0; ci < extraCrystals; ci++) {
-          const crys = new THREE.Mesh(new THREE.OctahedronGeometry(0.45 + (ci % 3) * 0.18, 0), crystalMat);
+          const crys = new THREE.Mesh(clusterGeo, crystalMat);
           const cx = 15.5 + (ci % 4) * 2.9;
           const cz = -25.2 - ((ci * 2.15) % 11.5);
           const localFloor = sampleMountainCaveLocalSurface(cx, cz).floorY - MountainCave.floorY;
-          crys.position.set(cx, localFloor + 0.55 + (ci % 2) * 0.25, cz);
-          crys.scale.set(0.85, 2.2 + (ci % 3) * 0.4, 0.85);
-          crys.rotation.set(0.18, ci * 0.7, 0.14);
+          crys.position.set(cx, localFloor - 0.05, cz);
+          const sc = 0.8 + (ci % 3) * 0.28;
+          crys.scale.set(sc, sc * 1.12, sc);
+          crys.rotation.set(0.12, ci * 0.7, 0.1);
           mainG.add(crys);
         }
         // Colossal Abyssal Vault & Mirror Lake glowing crystal clusters
@@ -2262,9 +2556,9 @@ export function buildCavesGroup(
         for (let si = 0; si < subCrystalSpots.length; si++) {
           const [sx, _, sz, sc] = subCrystalSpots[si];
           const localFloor = sampleMountainCaveLocalSurface(sx, sz).floorY - MountainCave.floorY;
-          const crys = new THREE.Mesh(new THREE.OctahedronGeometry(0.48 + (si % 2) * 0.15, 0), crystalMat);
-          crys.position.set(sx, localFloor + 0.68, sz);
-          crys.scale.set(0.9 * sc, 2.2 * sc, 0.9 * sc);
+          const crys = new THREE.Mesh(clusterGeo, crystalMat);
+          crys.position.set(sx, localFloor - 0.06, sz);
+          crys.scale.set(sc, sc * 1.18, sc);
           crys.rotation.y = si * 0.9;
           mainG.add(crys);
         }
@@ -2475,46 +2769,50 @@ export function buildCavesGroup(
       }
     }
 
-    // Stalactites
+    // Sculpted Travertine Stalactites
     const stalCount = Math.round((cave.stalactiteDensity ?? 0.65) * 6);
     if (stalCount > 0) {
-      const stGeo = new THREE.ConeGeometry(0.16, 0.78, 7);
+      const stGeo = createDripstoneGeometry(0.17, 0.82, 8, 59);
       for (let i = 0; i < stalCount; i++) {
         const st = new THREE.Mesh(stGeo, mats.dark);
         const rx = (((i * 37) % 10) / 10 - 0.5) * 1.9 * cw;
         const rz = -0.35 - ((i + 1) / (stalCount + 1)) * 1.45 * cd;
-        st.position.set(rx, 2.25 * eh, rz);
-        st.rotation.x = Math.PI;
+        st.position.set(rx, 2.58 * eh, rz);
+        st.rotation.set(Math.PI, i * 0.9, 0);
         st.scale.setScalar(0.75 + (i % 3) * 0.25);
         g.add(st);
       }
     }
 
-    // Stalagmites
+    // Sculpted Travertine Stalagmites
     const stagCount = Math.round((cave.stalagmiteDensity ?? 0.5) * 5);
     if (stagCount > 0) {
-      const smGeo = new THREE.ConeGeometry(0.2, 0.9, 7);
+      const smGeo = createDripstoneGeometry(0.21, 0.95, 8, 73);
       for (let i = 0; i < stagCount; i++) {
         const sm = new THREE.Mesh(smGeo, mats.dark);
         const side = i % 2 === 0 ? -1 : 1;
-        sm.position.set(side * (0.9 + (i % 2) * 0.4) * cw, 0.42, -0.4 - i * 0.28 * cd);
+        sm.position.set(side * (0.9 + (i % 2) * 0.4) * cw, 0.0, -0.4 - i * 0.28 * cd);
+        sm.rotation.y = i * 1.1;
         sm.scale.setScalar(0.75 + (i % 3) * 0.22);
         g.add(sm);
       }
     }
 
-    // Glowing Crystals
+    // Glowing Hexagonal Quartz Clusters
     const cryCount = Math.max(0, Math.round((cave.crystalDensity ?? 0.5) * 5));
-    for (let i = 0; i < cryCount; i++) {
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), crystalMat);
-      crystal.position.set(
-        (((i * 29) % 10) / 10 - 0.5) * 1.4 * cw,
-        0.55 + (i % 2) * 0.2,
-        -0.55 - (i / Math.max(1, cryCount)) * 1.15 * cd
-      );
-      crystal.scale.set(0.75, 1.45, 0.75);
-      crystal.rotation.set((i % 3) * 0.2, i * 0.8, 0.15);
-      g.add(crystal);
+    if (cryCount > 0) {
+      const grottoCrystalGeo = createHexCrystalClusterGeometry(0.62);
+      for (let i = 0; i < cryCount; i++) {
+        const crystal = new THREE.Mesh(grottoCrystalGeo, crystalMat);
+        crystal.position.set(
+          (((i * 29) % 10) / 10 - 0.5) * 1.4 * cw,
+          0.0,
+          -0.55 - (i / Math.max(1, cryCount)) * 1.15 * cd
+        );
+        crystal.scale.setScalar(0.85 + (i % 2) * 0.22);
+        crystal.rotation.set((i % 3) * 0.14, i * 0.8, 0.12);
+        g.add(crystal);
+      }
     }
 
     // Ceiling Drips -> Puddle below

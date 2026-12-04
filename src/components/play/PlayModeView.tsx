@@ -273,6 +273,7 @@ import {
   createMakerRenderer,
   detectSoftwareGl,
   disposeObject3D,
+  disposeOutdoorSceneEnvironment,
   ensureSkyDome,
   initMakerRenderer,
   setupSceneEnvironment,
@@ -607,6 +608,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     hitchProfilerRef.current = new PlayHitchProfiler();
   }
   const diagTogglesRef = useRef<PlayDiagToggles>({ ...DEFAULT_PLAY_DIAG_TOGGLES });
+  const pendingScreenshotRef = useRef(false);
   const playViewRenderCountRef = useRef(0);
   playViewRenderCountRef.current += 1;
   const [toast, setToast] = useState<string | null>(null);
@@ -20108,6 +20110,29 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           console.error('PlayMode post-pipeline error; falling back to direct render:', renderErr);
           renderer.render(scene, camera);
         }
+        if (pendingScreenshotRef.current) {
+          pendingScreenshotRef.current = false;
+          try {
+            const dataUrl = renderer.domElement.toDataURL('image/png');
+            const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+            const a = document.createElement('a');
+            a.href = dataUrl;
+            a.download = `floating-island-screengrab-${stamp}.png`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setToast('Screengrab saved!');
+            window.setTimeout(() => {
+              setToast((cur) => (cur === 'Screengrab saved!' ? null : cur));
+            }, 2200);
+          } catch (shotErr) {
+            console.error('Failed to capture screengrab:', shotErr);
+            setToast('Screengrab failed');
+            window.setTimeout(() => {
+              setToast((cur) => (cur === 'Screengrab failed' ? null : cur));
+            }, 2200);
+          }
+        }
         const _profRenderEnd = performance.now();
         hitchProfiler.addSpan(HITCH_SLOTS.GPU_RENDER, _profRenderEnd - _profRenderStart);
         const _capturedHitch = hitchProfiler.endFrame(
@@ -20363,6 +20388,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       sunCsm = null;
       postPipeline?.dispose();
       postPipeline = null;
+      disposeOutdoorSceneEnvironment(scene);
       envTex?.dispose();
       envTex = null;
       disposeObject3D(scene);
@@ -21408,6 +21434,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               sceneRef={activeSceneRef}
               diagTogglesRef={diagTogglesRef}
               reactRenderCountRef={playViewRenderCountRef}
+              onCaptureScreenshot={() => {
+                pendingScreenshotRef.current = true;
+              }}
             />
           )}
           </div>,

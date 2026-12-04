@@ -286,7 +286,298 @@ export function getProceduralBarkTextures(
   };
 
   // Style-specific seamless base pattern (100% wrapped in both X and Y — zero horizontal bands!)
-  if (style === 'plated' || style === 'pine') {
+  if (style === 'pine') {
+    // Seamless painterly conifer bark guided by the user's stylized vertical bark-slab reference:
+    // Non-uniform alternating wide slabs & narrow strips, staggered heights (never aligned rows),
+    // hand-carved gently wavy vertical edges, warm sunlit chisel bevels, deep carved crevices,
+    // tapered V-split checks, subtle weathering shadows, and delicate vertical grain & pin-knots!
+    ctx.fillStyle = abyssCrevice;
+    ctx.fillRect(0, 0, size, size);
+
+    const warmHoney = shiftHexLightness(barkColor, 0.15, 0.1, 0.014);
+    const sunlitEdge = shiftHexLightness(barkColor, 0.24, 0.07, 0.018);
+    const midWarm = shiftHexLightness(barkColor, 0.04, 0.07, 0.008);
+    const shadedCedar = shiftHexLightness(barkColor, -0.09, 0.04, -0.008);
+
+    // Variable-width organic vertical columns summing to 1.0 (wide hero slabs + slim splinters)
+    const colWeights = [0.152, 0.092, 0.128, 0.172, 0.096, 0.132, 0.088, 0.140];
+    const colStarts: number[] = [];
+    const colWidths: number[] = [];
+    let accumX = 0;
+    for (const w of colWeights) {
+      colStarts.push(accumX);
+      colWidths.push(w * size);
+      accumX += w * size;
+    }
+
+    // Periodic gentle meander (modulo column count so left seam col=0 and right seam col=N match identically!)
+    const colCount = colWeights.length;
+    const laneMeander = (colIdx: number, y: number): number => {
+      const ci = ((colIdx % colCount) + colCount) % colCount;
+      const t = (y / size) * TAU;
+      return (
+        Math.sin(t + ci * 1.47) * 4.8 +
+        Math.cos(t * 2 - ci * 2.13) * 2.2
+      );
+    };
+
+    const traceInterlockingSlab = (
+      colIdx: number,
+      xLeftBase: number,
+      xRightBase: number,
+      yTop: number,
+      yBot: number,
+      topSlope: number,
+      botSlope: number,
+      inset = 0
+    ) => {
+      const steps = 6;
+      const w = Math.max(6, xRightBase - xLeftBase - inset * 2);
+      const h = Math.max(14, yBot - yTop - inset * 2);
+      const r = Math.min(5.5, w * 0.24, h * 0.12);
+      const xL = (y: number) => xLeftBase + inset + laneMeander(colIdx, y);
+      const xR = (y: number) => xRightBase - inset + laneMeander(colIdx + 1, y);
+
+      const y0 = yTop + inset;
+      const y1 = yBot - inset;
+      ctx.beginPath();
+      ctx.moveTo(xL(y0) + r, y0 + topSlope * 0.5);
+      ctx.lineTo(xR(y0) - r, y0 - topSlope * 0.5);
+      // Right organic meandering edge
+      for (let s = 1; s <= steps; s++) {
+        const f = s / steps;
+        const yy = y0 + f * (y1 - y0);
+        const bulge = Math.sin(f * Math.PI * 2 + colIdx) * 1.1;
+        const endPull = s === steps ? -r * 0.25 : 0;
+        ctx.lineTo(xR(yy) + bulge + endPull, yy + (s === steps ? botSlope * 0.5 : 0));
+      }
+      ctx.lineTo(xL(y1) + r, y1 - botSlope * 0.5);
+      // Left organic meandering edge upward
+      for (let s = steps - 1; s >= 0; s--) {
+        const f = s / steps;
+        const yy = y0 + f * (y1 - y0);
+        const bulge = Math.sin(f * Math.PI * 2 + colIdx * 1.7) * 1.0;
+        const endPull = s === 0 ? r * 0.25 : 0;
+        ctx.lineTo(xL(yy) + bulge + endPull, yy + (s === 0 ? topSlope * 0.5 : 0));
+      }
+      ctx.closePath();
+    };
+
+    const drawSlabPiece = (
+      colIdx: number,
+      xLeft: number,
+      xRight: number,
+      yTop: number,
+      yBot: number,
+      slabBase: string,
+      phase: number,
+      allowFork: boolean
+    ) => {
+      const pw = xRight - xLeft;
+      const ph = yBot - yTop;
+      const cx = (xLeft + xRight) * 0.5;
+      const rawCy = (yTop + yBot) * 0.5;
+      const wrappedCy = ((rawCy % size) + size) % size;
+      const yNormShift = wrappedCy - rawCy;
+      const normYTop = yTop + yNormShift;
+      const normYBot = yBot + yNormShift;
+      const topSlope = (rand() - 0.5) * 7.5;
+      const botSlope = (rand() - 0.5) * 7.5;
+      const hasVCheck = allowFork && pw > 34 && rand() > 0.28;
+      const vFromBottom = rand() > 0.45;
+      const vOffX = (rand() - 0.5) * pw * 0.34;
+      const vDepth = ph * (0.28 + rand() * 0.36);
+      const hasSideNotch = rand() > 0.48;
+      const notchLeft = rand() > 0.5;
+      const notchY = (rand() - 0.5) * ph * 0.48;
+      const hasPinKnot = rand() > 0.4;
+      const knotX = (rand() - 0.5) * pw * 0.38;
+      const knotY = (rand() - 0.5) * ph * 0.44;
+
+      drawWrapped(size, cx, wrappedCy, pw * 0.65 + 16, ph * 0.6 + 16, (wx, wy) => {
+        const dx = wx - cx;
+        const dy = wy - wrappedCy;
+        const xl = xLeft + dx;
+        const xr = xRight + dx;
+        const yt = normYTop + dy;
+        const yb = normYBot + dy;
+
+        // Subtle recessed drop shadow under slab
+        ctx.globalAlpha = 0.92;
+        traceInterlockingSlab(colIdx, xl + 1.8, xr + 1.8, yt + 2.4, yb + 2.4, topSlope, botSlope, 0);
+        ctx.fillStyle = abyssCrevice;
+        ctx.fill();
+
+        // Main cylindrical painterly bark body
+        ctx.globalAlpha = 1.0;
+        traceInterlockingSlab(colIdx, xl, xr, yt, yb, topSlope, botSlope, 0);
+        const grad = ctx.createLinearGradient(xl, wy, xr, wy);
+        grad.addColorStop(0.0, warmHoney);
+        grad.addColorStop(0.26, slabBase);
+        grad.addColorStop(0.76, shadedCedar);
+        grad.addColorStop(1.0, deepCrevice);
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        ctx.save();
+        ctx.clip();
+
+        // Organic tonal weathering cloud across plate face so adjacent plates feel naturally varied
+        const blotchX = wx + Math.sin(phase) * pw * 0.3;
+        const blotchY = wy + Math.cos(phase) * ph * 0.28;
+        const blotchR = Math.max(pw * 0.9, ph * 0.45);
+        const blotch = ctx.createRadialGradient(blotchX, blotchY, 2, blotchX, blotchY, blotchR);
+        blotch.addColorStop(0, deepCrevice);
+        blotch.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 0.24;
+        ctx.fillStyle = blotch;
+        ctx.fillRect(xl - 16, yt - 16, pw + 32, ph + 32);
+
+        // Crisp sunlit left & lower-edge chisel catch-light
+        ctx.globalAlpha = 0.62;
+        traceInterlockingSlab(colIdx, xl + 1.6, xr + 1.6, yt + 1.4, yb + 1.4, topSlope, botSlope, 1.2);
+        ctx.strokeStyle = sunlitEdge;
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+
+        // Warm recessed shadow bevel along right/top inner edge
+        ctx.globalAlpha = 0.52;
+        traceInterlockingSlab(colIdx, xl - 1.8, xr - 1.8, yt - 2.0, yb - 2.0, topSlope, botSlope, 1.0);
+        ctx.strokeStyle = deepCrevice;
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+
+        // Delicate painterly vertical wood-grain brush strokes following plate meander
+        const grainLines = Math.max(2, Math.round(pw / 11));
+        for (let g = 0; g < grainLines; g++) {
+          const frac = grainLines === 1 ? 0.5 : 0.18 + (g / (grainLines - 1)) * 0.64;
+          const wobble = Math.sin(phase + g * 1.9) * 3.2;
+          ctx.globalAlpha = g % 2 === 0 ? 0.4 : 0.3;
+          ctx.strokeStyle = g % 2 === 0 ? deepCrevice : sunlitEdge;
+          ctx.lineWidth = g % 2 === 0 ? 1.45 : 1.15;
+          ctx.beginPath();
+          const gx0 = xl + pw * frac + laneMeander(colIdx, yt);
+          const gx1 = xl + pw * frac + laneMeander(colIdx, yb);
+          ctx.moveTo(gx0, yt + 4);
+          ctx.bezierCurveTo(
+            gx0 + wobble,
+            yt + ph * 0.34,
+            gx1 - wobble * 0.7,
+            yt + ph * 0.67,
+            gx1,
+            yb - 4
+          );
+          ctx.stroke();
+        }
+
+        // Tapered V-cleft wood split cutting organically into wider slabs (signature look from reference)
+        if (hasVCheck) {
+          const sx = wx + vOffX + laneMeander(colIdx, wy);
+          ctx.globalAlpha = 0.94;
+          ctx.fillStyle = abyssCrevice;
+          ctx.beginPath();
+          if (vFromBottom) {
+            ctx.moveTo(sx - 2.8, yb + 8);
+            ctx.lineTo(sx + 0.6, yb - vDepth);
+            ctx.lineTo(sx + 2.8, yb + 8);
+          } else {
+            ctx.moveTo(sx - 2.8, yt - 8);
+            ctx.lineTo(sx - 0.6, yt + vDepth);
+            ctx.lineTo(sx + 2.8, yt - 8);
+          }
+          ctx.closePath();
+          ctx.fill();
+
+          ctx.globalAlpha = 0.45;
+          ctx.strokeStyle = sunlitEdge;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          if (vFromBottom) {
+            ctx.moveTo(sx - 3.6, yb + 3);
+            ctx.lineTo(sx - 0.3, yb - vDepth + 2);
+          } else {
+            ctx.moveTo(sx - 3.6, yt - 3);
+            ctx.lineTo(sx - 1.4, yt + vDepth - 2);
+          }
+          ctx.stroke();
+        }
+
+        // Subtle side bark flake notch
+        if (hasSideNotch) {
+          const ny = wy + notchY;
+          const sx = notchLeft ? xl + laneMeander(colIdx, ny) : xr + laneMeander(colIdx + 1, ny);
+          const ex = sx + (notchLeft ? 1 : -1) * Math.min(pw * 0.36, 14);
+          ctx.globalAlpha = 0.78;
+          ctx.strokeStyle = abyssCrevice;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(sx, ny);
+          ctx.lineTo(ex, ny + (notchLeft ? 4.5 : -4.5));
+          ctx.stroke();
+        }
+
+        // Tiny vertical dark bark pin-knot dimple
+        if (hasPinKnot) {
+          ctx.globalAlpha = 0.76;
+          ctx.fillStyle = abyssCrevice;
+          ctx.beginPath();
+          ctx.ellipse(wx + knotX + laneMeander(colIdx, wy + knotY), wy + knotY, 1.35, 3.8, 0.04, 0, TAU);
+          ctx.fill();
+        }
+
+        ctx.restore();
+
+        // Crisp narrow dark carved crevice outline
+        ctx.globalAlpha = 0.94;
+        traceInterlockingSlab(colIdx, xl, xr, yt, yb, topSlope, botSlope, 0);
+        ctx.strokeStyle = abyssCrevice;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      });
+    };
+
+    for (let c = 0; c < colWeights.length; c++) {
+      const cw = colWidths[c];
+      const xStart = colStarts[c];
+      const platesInCol = cw > 72 ? 2 + (c % 2) : 3 + ((c + 1) % 2);
+      const colPhaseY = ((c * 0.382 + rand() * 0.19) % 1.0) * size;
+      let curY = colPhaseY;
+
+      for (let p = 0; p < platesInCol; p++) {
+        const isLast = p === platesInCol - 1;
+        const avgH = size / platesInCol;
+        const spanH = isLast
+          ? size - (curY - colPhaseY)
+          : avgH * (0.7 + rand() * 0.56);
+        const yTop = curY + 1.8;
+        const yBot = curY + spanH - 1.8;
+        curY += spanH;
+
+        const toneRoll = (c * 5 + p * 3) % 4;
+        const slabBase =
+          toneRoll === 0
+            ? midWarm
+            : toneRoll === 1
+            ? barkColor
+            : toneRoll === 2
+            ? warmHoney
+            : shadedCedar;
+        const phase = rand() * TAU;
+
+        // Occasionally split a wide slab cleanly into two tightly-hugging staggered sub-strips (breaks up column lanes!)
+        if (cw > 66 && rand() > 0.52) {
+          const splitRatio = 0.44 + rand() * 0.14;
+          const xMid = xStart + cw * splitRatio;
+          const subY = yTop + (yBot - yTop) * (0.42 + rand() * 0.18);
+          drawSlabPiece(c, xStart + 1.4, xMid - 1.2, yTop, yBot, slabBase, phase, false);
+          drawSlabPiece(c, xMid + 1.2, xStart + cw - 1.4, yTop, subY - 1.6, toneRoll === 2 ? barkColor : midWarm, phase + 1.3, false);
+          drawSlabPiece(c, xMid + 1.2, xStart + cw - 1.4, subY + 1.6, yBot, toneRoll === 3 ? warmHoney : shadedCedar, phase + 2.4, false);
+        } else {
+          drawSlabPiece(c, xStart + 1.4, xStart + cw - 1.4, yTop, yBot, slabBase, phase, true);
+        }
+      }
+    }
+  } else if (style === 'plated') {
     // Modeled directly on Reference Image 4 (stylized-bark-seamless-texture-45-04.jpg):
     // Interlocking organic vertical bark plates with warm terracotta-brown & mossy-grey-brown plates,
     // chipped edge cracks, beveled highlights, and deep dark crevices — completely seamless vertically!
@@ -1010,8 +1301,9 @@ export function getProceduralBarkTextures(
   }
 
   // --- UNEVEN VERTICAL LIGHTER & DARKER WOOD BARK LINES RUNNING UP & DOWN THE TREE ---
-  // (100% periodic in Y and wrapped across X boundaries)
-  if (qLine > 0.01) {
+  // (100% periodic in Y and wrapped across X boundaries; skipped on 'pine' so carved crevices stay razor-clean)
+  const effectiveLineIntensity = style === 'pine' ? 0 : qLine;
+  if (effectiveLineIntensity > 0.01) {
     const lineCount = Math.max(8, Math.round(28 * qDens));
     ctx.lineCap = 'round';
     for (let i = 0; i < lineCount; i++) {
@@ -1029,7 +1321,7 @@ export function getProceduralBarkTextures(
         // Subtle paired shadow groove beside each lighter bark ridge for 3D depth
         ctx.strokeStyle = deepCrevice;
         ctx.lineWidth = width * 0.92;
-        ctx.globalAlpha = qLine * (style === 'cartoony' ? 0.62 : 0.46);
+        ctx.globalAlpha = effectiveLineIntensity * (style === 'cartoony' ? 0.62 : 0.46);
         ctx.beginPath();
         for (let y = 0; y <= size; y += 8) {
           const t = (y / size) * TAU;
@@ -1045,7 +1337,7 @@ export function getProceduralBarkTextures(
         // Lighter uneven bark ridge line just lighter than the bark color itself
         ctx.strokeStyle = i % 3 === 0 ? brightLine : lighter;
         ctx.lineWidth = width;
-        ctx.globalAlpha = THREE.MathUtils.clamp(qLine * (0.55 + rand() * 0.35), 0.12, 0.92);
+        ctx.globalAlpha = THREE.MathUtils.clamp(effectiveLineIntensity * (0.55 + rand() * 0.35), 0.1, 0.92);
         ctx.beginPath();
         for (let y = 0; y <= size; y += 8) {
           const t = (y / size) * TAU;
@@ -1073,6 +1365,7 @@ export function getProceduralBarkTextures(
     style === 'rough' ||
     style === 'knotty' ||
     style === 'plated' ||
+    style === 'pine' ||
     style === 'craggyRidge' ||
     style === 'timberSplits';
 

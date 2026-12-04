@@ -25,10 +25,10 @@ export const ROCK_CLASS_META: RockClassMeta[] = [
     label: 'Large Boulders',
     interactionLabel: 'Sit On Only',
     description: 'Massive resting boulders the hero can sit on to rest (cannot lift).',
-    defaultMinSize: 1.35,
-    defaultMaxSize: 2.15,
+    defaultMinSize: 1.65,
+    defaultMaxSize: 3.6,
     sliderMin: 0.9,
-    sliderMax: 3.4,
+    sliderMax: 5.0,
     sliderStep: 0.05,
   },
   {
@@ -91,7 +91,7 @@ export function createDefaultRockScatterConfig(): RockScatterStyleConfig {
       pebble: true,
     },
     tierScales: {
-      largeBoulder: { minSize: 1.35, maxSize: 2.15 },
+      largeBoulder: { minSize: 1.65, maxSize: 3.6 },
       boulder: { minSize: 0.54, maxSize: 0.84 },
       rock: { minSize: 0.24, maxSize: 0.38 },
       pebble: { minSize: 0.08, maxSize: 0.17 },

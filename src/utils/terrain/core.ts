@@ -1578,57 +1578,85 @@ export function evaluateVistaHeight(
   const shoreRamp = Math.min(1, span / 26);
   const shoreSmooth = shoreRamp * shoreRamp * (3 - 2 * shoreRamp);
 
-  // Rolling forested foothills in near ring (innerR..innerR+120), rising into tall peaks beyond
+  // Rolling forested foothills in near ring (innerR..innerR+120), rising into multi-plane craggy peaks beyond
   const foothillWaves =
-    Math.sin(angle * 5 + 0.6) * 2.6 +
-    Math.cos(angle * 9 - 1.1) * 1.8 +
-    Math.sin(x * 0.022) * Math.cos(z * 0.022) * 3.4;
+    Math.sin(angle * 5 + 0.6) * 2.8 +
+    Math.cos(angle * 9 - 1.1) * 2.1 +
+    Math.sin(x * 0.022) * Math.cos(z * 0.022) * 3.8 +
+    Math.cos(angle * 15 + span * 0.032) * 1.4;
 
-  const ridgeMask = Math.max(0, Math.min(1, (span - 45) / 145));
-  const mtnWaves =
-    (Math.abs(Math.sin(angle * 3.5 + 0.4)) * 28 +
-      Math.abs(Math.cos(angle * 7.0 - 0.8)) * 18 +
-      Math.abs(Math.sin(angle * 13.0 + dist * 0.014)) * 11) *
+  // Mid-range rocky spur ridge between foreground foothills and far alpine wall
+  const midSpurMask = Math.max(0, Math.min(1, (span - 18) / 85)) * Math.max(0, 1 - Math.max(0, (span - 125) / 90));
+  const midSpur =
+    (Math.abs(Math.sin(angle * 6.5 - 0.7)) * 12.5 +
+      Math.abs(Math.cos(angle * 11.5 + 0.9)) * 7.5) *
+    midSpurMask *
+    hillScale;
+
+  const ridgeMask = Math.max(0, Math.min(1, (span - 40) / 140));
+  const rawMtnWaves =
+    (Math.abs(Math.sin(angle * 3.5 + 0.4)) * 31 +
+      Math.abs(Math.cos(angle * 7.0 - 0.8)) * 20 +
+      Math.abs(Math.sin(angle * 13.0 + dist * 0.014)) * 12.5 +
+      Math.abs(Math.cos(angle * 21.0 - dist * 0.019)) * 6.5) *
     mtnScale;
 
+  // Smooth horizontal strata ledges / rock shelves carved into mid & upper mountain slopes
+  const applyRockLedges = (elev: number): number => {
+    if (elev < 6.5) return elev;
+    const stepH = 7.4;
+    const phase = (elev - 6.5) / stepH;
+    const whole = Math.floor(phase);
+    const frac = phase - whole;
+    // Gently flatten shelf tops (0.58..0.92) while keeping steep cliff risers between shelves
+    const terracedFrac = frac + Math.sin(frac * Math.PI * 2) * 0.14;
+    const terraced = 6.5 + (whole + terracedFrac) * stepH;
+    const blend = Math.min(0.72, (elev - 6.5) / 26);
+    return elev * (1 - blend) + terraced * blend;
+  };
+
   if (preset === 'coastalArchipelago') {
-    const islandLobes = Math.sin(angle * 6 + 0.3) * Math.cos(dist * 0.022) + 0.15;
+    const islandLobes = Math.sin(angle * 6 + 0.3) * Math.cos(dist * 0.022) + 0.18;
     if (islandLobes < 0) {
       return IslandTerrain.waterLevel - 2.4 + islandLobes * 2.0;
     }
-    const base =
-      IslandTerrain.waterLevel +
-      1.2 +
-      islandLobes * (4.5 + 10.0 * Math.min(1.5, mtnScale)) +
-      mtnWaves * ridgeMask * 0.55;
+    const rawHeight =
+      1.4 +
+      islandLobes * (5.2 + 11.5 * Math.min(1.5, mtnScale)) +
+      midSpur * 0.55 +
+      rawMtnWaves * ridgeMask * 0.68;
+    const base = IslandTerrain.waterLevel + applyRockLedges(rawHeight);
     return (IslandTerrain.waterLevel - 2.8) * (1 - shoreSmooth) + base * shoreSmooth;
   }
 
   if (preset === 'mistyHills') {
-    const hillBase =
-      IslandTerrain.waterLevel +
+    const rawHeight =
       2.0 +
       Math.max(0, foothillWaves + 3.2) * 1.35 * hillScale +
-      mtnWaves * ridgeMask * 0.48;
+      midSpur * 0.6 +
+      rawMtnWaves * ridgeMask * 0.56;
+    const hillBase = IslandTerrain.waterLevel + applyRockLedges(rawHeight);
     return (IslandTerrain.waterLevel - 2.8) * (1 - shoreSmooth) + hillBase * shoreSmooth;
   }
 
   if (preset === 'volcanicPeaks') {
-    const crags =
-      IslandTerrain.waterLevel +
+    const rawHeight =
       1.8 +
       Math.max(0, foothillWaves + 2.5) * hillScale +
-      Math.pow(ridgeMask, 0.88) *
-        (mtnWaves * 1.38 + Math.abs(Math.sin(angle * 11)) * 14 * mtnScale);
+      midSpur * 0.72 +
+      Math.pow(ridgeMask, 0.86) *
+        (rawMtnWaves * 1.42 + Math.abs(Math.sin(angle * 11)) * 15 * mtnScale);
+    const crags = IslandTerrain.waterLevel + applyRockLedges(rawHeight);
     return (IslandTerrain.waterLevel - 2.8) * (1 - shoreSmooth) + crags * shoreSmooth;
   }
 
-  // Default: alpineValley — lush forested valley foothills + towering distant alpine range
-  const valleyBase =
-    IslandTerrain.waterLevel +
+  // Default: alpineValley — lush forested valley foothills + stepped ledges + towering distant alpine range
+  const rawHeight =
     2.2 +
     Math.max(0, foothillWaves + 3.0) * 1.2 * hillScale +
-    ridgeMask * ridgeMask * (mtnWaves * 1.28 + 8 * mtnScale);
+    midSpur * 0.75 +
+    ridgeMask * ridgeMask * (rawMtnWaves * 1.32 + 9 * mtnScale);
+  const valleyBase = IslandTerrain.waterLevel + applyRockLedges(rawHeight);
   return (IslandTerrain.waterLevel - 2.8) * (1 - shoreSmooth) + valleyBase * shoreSmooth;
 }
 
@@ -2263,7 +2291,7 @@ export function ensureUpgradedTerrain(terrain: TerrainData | undefined): Terrain
   const isCustomLargeWorld = (terrain.worldRadius ?? 0) > IslandTerrain.radius;
   if (
     terrain.size >= IslandTerrain.gridSize &&
-    terrain.size <= 512 &&
+    terrain.size <= 1024 &&
     terrain.heights.length === (terrain.size + 1) * (terrain.size + 1) &&
     (terrain.freeformWorld || hasForestEcosystem || isCustomLargeWorld)
   ) {

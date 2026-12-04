@@ -27,17 +27,17 @@ export interface TerrainLodThresholds {
 
 export function resolveTerrainQualityThresholds(tier: TerrainQualityTier = 'balanced'): TerrainLodThresholds {
   if (tier === 'performance') {
-    return { lod0Dist: 68, lod1Dist: 132, detailLevel: 0.42 };
+    return { lod0Dist: 64, lod1Dist: 126, detailLevel: 0.42 };
   }
   if (tier === 'ultra') {
-    return { lod0Dist: 148, lod1Dist: 255, detailLevel: 1.0 };
+    return { lod0Dist: 140, lod1Dist: 245, detailLevel: 1.0 };
   }
-  return { lod0Dist: 98, lod1Dist: 184, detailLevel: 0.76 };
+  return { lod0Dist: 92, lod1Dist: 175, detailLevel: 0.76 };
 }
 
 export const TERRAIN_CHUNK_GRID = 8; // 8x8 = 64 chunks
-export const TERRAIN_CHUNK_CELLS = 40; // divisible cleanly by 1 (LOD0), 2 (LOD1), and 4 (LOD2)
-export const TERRAIN_RENDER_SIZE = TERRAIN_CHUNK_GRID * TERRAIN_CHUNK_CELLS; // 320
+export const TERRAIN_CHUNK_CELLS = 48; // divisible cleanly by 1 (LOD0), 2 (LOD1), and 4 (LOD2)
+export const TERRAIN_RENDER_SIZE = TERRAIN_CHUNK_GRID * TERRAIN_CHUNK_CELLS; // 384
 
 const CHUNK_STRIDE = TERRAIN_CHUNK_CELLS + 1; // 41
 const SURFACE_VERT_COUNT = CHUNK_STRIDE * CHUNK_STRIDE; // 1681

@@ -1474,6 +1474,8 @@ export interface StylizedCanopyConfig {
   botwLeafCount?: number;
   /** World diameter of each multi-leaf cluster card in meters (0.25..1.45) */
   botwLeafSize?: number;
+  /** Individual leaf scale inside each BotW cluster card (0.35..1.5); smaller packs more fine leaves per cluster for dense delicate foliage */
+  botwIndividualLeafSize?: number;
   /** 0 = lies flat/tangent along the invisible oval contour, 1 = bristles outward perpendicularly */
   botwLeafPerpendicular?: number;
   /** Angular chaos, tilt jitter & radial scatter between neighboring leaf clusters (0..1) */

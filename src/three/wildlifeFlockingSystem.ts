@@ -473,11 +473,11 @@ export class WildlifeFlockingSystem {
     if (anchors.length === 0) return;
 
     const count = Math.min(maxCount, anchors.length * 5);
-    const geo = new THREE.OctahedronGeometry(0.085, 0);
+    const geo = new THREE.SphereGeometry(0.042, 6, 5);
     const mat = new MeshBasicNodeMaterial({
       color: '#FFFFFF',
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.88,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -486,10 +486,10 @@ export class WildlifeFlockingSystem {
     for (let i = 0; i < count; i++) phases[i] = i * 1.71;
     const fireflyPhaseAttr = new THREE.InstancedBufferAttribute(phases, 1);
     geo.setAttribute('aPhase', fireflyPhaseAttr);
-    // Soft bioluminescent pulse in GPU vertex shader (strictly per-instance phase)
+    // Soft warm bioluminescent pulse in GPU vertex shader (strictly per-instance phase)
     const fireflyPhaseNode = instancedBufferAttribute<'float'>(fireflyPhaseAttr, 'float');
     mat.positionNode = Fn(() => {
-      const pulse = sin(uTime.mul(3.1).add(fireflyPhaseNode)).mul(0.32).add(0.88);
+      const pulse = sin(uTime.mul(2.4).add(fireflyPhaseNode)).mul(0.38).add(0.84);
       return positionLocal.mul(pulse);
     })();
 
@@ -499,9 +499,9 @@ export class WildlifeFlockingSystem {
     inst.frustumCulled = false;
 
     const glowPalette = [
-      new THREE.Color('#FDE68A'),
-      new THREE.Color('#67E8F9'),
-      new THREE.Color('#A7F3D0'),
+      new THREE.Color('#FFF2A6'),
+      new THREE.Color('#FCD34D'),
+      new THREE.Color('#FDBA74'),
     ];
 
     for (let i = 0; i < count; i++) {
@@ -513,7 +513,7 @@ export class WildlifeFlockingSystem {
         phase: i * 1.93,
         radius: a.r * (0.45 + ((i * 7) % 5) * 0.12),
         speed: 0.45 + (i % 4) * 0.18,
-        scale: 0.75 + (i % 3) * 0.25,
+        scale: 0.62 + (i % 3) * 0.18,
       });
       inst.setColorAt(i, glowPalette[i % glowPalette.length]);
     }

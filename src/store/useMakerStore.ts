@@ -154,6 +154,7 @@ export {
   subscribeLivePlayerTelemetry,
 } from './liveTelemetry';
 import {
+  BOTW_DEFAULT_CANOPY_MIGRATION_KEY,
   DECATEGORIZE_MIXAMO_MIGRATION_KEY,
   LOCAL_STORAGE_FALLBACK_MAX_BYTES,
   MAX_UNDO_HISTORY,
@@ -165,6 +166,7 @@ import {
   loadInitialTheme,
   loadInitialViewportQuality,
   migrateProject,
+  upgradeBotwDefaultCanopyInProject,
 } from './makerStorage';
 import { decategorizeMixamoPreset } from '../three/mixamoMotionImporter';
 import { createDefaultCanopyConfig } from '../data/canopyEnginePresets';
@@ -425,13 +427,19 @@ export function useMakerStore() {
       const shouldDecat =
         typeof localStorage !== 'undefined' &&
         localStorage.getItem(DECATEGORIZE_MIXAMO_MIGRATION_KEY) !== '1';
+      const shouldBotwCanopy =
+        typeof localStorage !== 'undefined' &&
+        localStorage.getItem(BOTW_DEFAULT_CANOPY_MIGRATION_KEY) !== '1';
       const migrated = storedProjects.map((p) => {
-        const base = migrateProject(p);
-        return shouldDecat ? decategorizeMixamoInProject(base) : base;
+        let base = migrateProject(p);
+        if (shouldDecat) base = decategorizeMixamoInProject(base);
+        if (shouldBotwCanopy) base = upgradeBotwDefaultCanopyInProject(base);
+        return base;
       });
-      if (shouldDecat) {
+      if (shouldDecat || shouldBotwCanopy) {
         try {
-          localStorage.setItem(DECATEGORIZE_MIXAMO_MIGRATION_KEY, '1');
+          if (shouldDecat) localStorage.setItem(DECATEGORIZE_MIXAMO_MIGRATION_KEY, '1');
+          if (shouldBotwCanopy) localStorage.setItem(BOTW_DEFAULT_CANOPY_MIGRATION_KEY, '1');
         } catch {
           // ignore
         }

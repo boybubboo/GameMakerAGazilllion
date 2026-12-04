@@ -2909,7 +2909,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                             label="Leaf Cluster Density"
                             value={cfg.birchLeafDensity ?? 1.25}
                             min={0.4}
-                            max={2.2}
+                            max={3.2}
                             step={0.05}
                             display={`${(cfg.birchLeafDensity ?? 1.25).toFixed(2)}×`}
                             onChange={(v) => updateConfig({ birchLeafDensity: v })}
@@ -2917,7 +2917,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                           <SliderRow
                             label="Leaf Blade Size"
                             value={cfg.birchLeafSize ?? 1.05}
-                            min={0.55}
+                            min={0.25}
                             max={1.9}
                             step={0.05}
                             display={`${(cfg.birchLeafSize ?? 1.05).toFixed(2)}×`}
@@ -3928,6 +3928,16 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                                 step={0.02}
                                 display={`${(cfg.botwLeafSize ?? 1.28).toFixed(2)}m`}
                                 onChange={(v) => updateConfig({ botwLeafSize: v })}
+                              />
+                              <SliderRow
+                                label="Individual Leaf Size"
+                                value={cfg.botwIndividualLeafSize ?? 1.0}
+                                min={0.35}
+                                max={1.5}
+                                step={0.05}
+                                display={`${Math.round((cfg.botwIndividualLeafSize ?? 1.0) * 100)}%`}
+                                hint="Makes each individual leaf inside a cluster smaller while keeping foliage dense."
+                                onChange={(v) => updateConfig({ botwIndividualLeafSize: v })}
                               />
                               <SliderRow
                                 label="Size Variety"

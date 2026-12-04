@@ -212,6 +212,178 @@ export function setupSceneEnvironment(scene: THREE.Scene, renderer: WebGPURender
   return envTex;
 }
 
+interface OutdoorPmremRig {
+  envScene: THREE.Scene;
+  domeGeo: THREE.SphereGeometry;
+  sunMesh: THREE.Mesh;
+  sunMat: THREE.MeshBasicMaterial;
+  lastZenR: number;
+  lastZenG: number;
+  lastZenB: number;
+  lastHorR: number;
+  lastHorG: number;
+  lastHorB: number;
+  lastSunX: number;
+  lastSunY: number;
+  lastSunZ: number;
+  lastBakeAtMs: number;
+}
+
+const _pmremTopCol = new THREE.Color();
+const _pmremMidCol = new THREE.Color();
+const _pmremHorCol = new THREE.Color();
+const _pmremGndCol = new THREE.Color();
+const _pmremTmpCol = new THREE.Color();
+
+function getOrCreateOutdoorPmremRig(scene: THREE.Scene): OutdoorPmremRig {
+  const existing = scene.userData.__makerOutdoorPmremRig as OutdoorPmremRig | undefined;
+  if (existing) return existing;
+
+  const envScene = new THREE.Scene();
+  const domeGeo = new THREE.SphereGeometry(16, 16, 10);
+  const count = domeGeo.attributes.position.count;
+  domeGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  const domeMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
+  const domeMesh = new THREE.Mesh(domeGeo, domeMat);
+  envScene.add(domeMesh);
+
+  const sunGeo = new THREE.SphereGeometry(1.65, 10, 8);
+  const sunMat = new THREE.MeshBasicMaterial({ color: '#FFF5E0' });
+  const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+  envScene.add(sunMesh);
+
+  const rig: OutdoorPmremRig = {
+    envScene,
+    domeGeo,
+    sunMesh,
+    sunMat,
+    lastZenR: -1,
+    lastZenG: -1,
+    lastZenB: -1,
+    lastHorR: -1,
+    lastHorG: -1,
+    lastHorB: -1,
+    lastSunX: 0,
+    lastSunY: 1,
+    lastSunZ: 0,
+    lastBakeAtMs: 0,
+  };
+  scene.userData.__makerOutdoorPmremRig = rig;
+  return rig;
+}
+
+export function disposeOutdoorSceneEnvironment(scene: THREE.Scene): void {
+  const tex = scene.userData.__makerOutdoorEnvTex as THREE.Texture | undefined;
+  if (tex) {
+    if (scene.environment === tex) {
+      scene.environment = null;
+    }
+    tex.dispose();
+    delete scene.userData.__makerOutdoorEnvTex;
+  }
+  const rig = scene.userData.__makerOutdoorPmremRig as OutdoorPmremRig | undefined;
+  if (rig) {
+    rig.envScene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    delete scene.userData.__makerOutdoorPmremRig;
+  }
+}
+
+function syncOutdoorSkyEnvironmentPMREM(
+  scene: THREE.Scene,
+  renderer: WebGPURenderer,
+  atmo: ComputedAtmosphere,
+  env: string
+): void {
+  if (env !== 'openWorld' && env !== 'castle' && env !== 'sideScroller') return;
+  const rendererReady = Boolean((renderer as unknown as { backend?: { device?: unknown; gl?: unknown } }).backend?.device || (renderer as unknown as { _initialized?: boolean })._initialized !== false);
+  if (!rendererReady) return;
+
+  const rig = getOrCreateOutdoorPmremRig(scene);
+  const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const sunLen = Math.max(0.001, atmo.sunPos.length());
+  const sx = atmo.sunPos.x / sunLen;
+  const sy = atmo.sunPos.y / sunLen;
+  const sz = atmo.sunPos.z / sunLen;
+
+  const colorDelta =
+    Math.abs(rig.lastZenR - atmo.zenithColor.r) +
+    Math.abs(rig.lastZenG - atmo.zenithColor.g) +
+    Math.abs(rig.lastZenB - atmo.zenithColor.b) +
+    Math.abs(rig.lastHorR - atmo.horizonColor.r) +
+    Math.abs(rig.lastHorG - atmo.horizonColor.g) +
+    Math.abs(rig.lastHorB - atmo.horizonColor.b);
+  const sunDelta =
+    Math.abs(rig.lastSunX - sx) + Math.abs(rig.lastSunY - sy) + Math.abs(rig.lastSunZ - sz);
+
+  const hasExisting = Boolean(scene.userData.__makerOutdoorEnvTex);
+  if (hasExisting && colorDelta < 0.09 && sunDelta < 0.16) return;
+  if (hasExisting && nowMs - rig.lastBakeAtMs < 6000 && colorDelta < 0.35) return;
+
+  rig.lastZenR = atmo.zenithColor.r;
+  rig.lastZenG = atmo.zenithColor.g;
+  rig.lastZenB = atmo.zenithColor.b;
+  rig.lastHorR = atmo.horizonColor.r;
+  rig.lastHorG = atmo.horizonColor.g;
+  rig.lastHorB = atmo.horizonColor.b;
+  rig.lastSunX = sx;
+  rig.lastSunY = sy;
+  rig.lastSunZ = sz;
+  rig.lastBakeAtMs = nowMs;
+
+  _pmremTopCol.copy(atmo.zenithColor);
+  _pmremMidCol.copy(atmo.midColor);
+  _pmremHorCol.copy(atmo.horizonColor);
+  // Warm lush meadow & earth bounce below horizon instead of white RoomEnvironment floor
+  _pmremGndCol.copy(atmo.hemiGround).lerp(atmo.horizonColor, 0.25);
+
+  const posAttr = rig.domeGeo.attributes.position as THREE.BufferAttribute;
+  const colAttr = rig.domeGeo.attributes.color as THREE.BufferAttribute;
+  for (let i = 0; i < posAttr.count; i++) {
+    const ny = posAttr.getY(i) / 16;
+    if (ny >= 0) {
+      if (ny < 0.35) {
+        _pmremTmpCol.copy(_pmremHorCol).lerp(_pmremMidCol, ny / 0.35);
+      } else {
+        _pmremTmpCol.copy(_pmremMidCol).lerp(_pmremTopCol, Math.min(1, (ny - 0.35) / 0.65));
+      }
+    } else {
+      const gt = Math.min(1, (-ny) / 0.55);
+      _pmremTmpCol.copy(_pmremHorCol).lerp(_pmremGndCol, gt);
+    }
+    colAttr.setXYZ(i, _pmremTmpCol.r, _pmremTmpCol.g, _pmremTmpCol.b);
+  }
+  colAttr.needsUpdate = true;
+
+  rig.sunMesh.position.set(sx * 13.5, sy * 13.5, sz * 13.5);
+  const sunBoost = (1.0 - atmo.nightFactor * 0.72) * (1.8 + atmo.warmGlow * 1.2);
+  rig.sunMat.color.copy(atmo.sunColor).multiplyScalar(sunBoost);
+  rig.sunMesh.visible = sy > -0.06;
+
+  try {
+    const pmrem = new PMREMGenerator(renderer);
+    const nextEnvTex = pmrem.fromScene(rig.envScene, 0.03).texture;
+    pmrem.dispose();
+    const prevOutdoor = scene.userData.__makerOutdoorEnvTex as THREE.Texture | undefined;
+    scene.environment = nextEnvTex;
+    scene.userData.__makerOutdoorEnvTex = nextEnvTex;
+    if (prevOutdoor && prevOutdoor !== nextEnvTex) {
+      prevOutdoor.dispose();
+    }
+  } catch {
+    // Keep existing environment texture if renderer context is mid-init or disposed
+  }
+}
+
 const _liveQualitySize = new THREE.Vector2();
 
 export function applyLiveRendererQuality(
@@ -656,6 +828,9 @@ export function applyAtmosphere(
   } else {
     scene.background = atmo.horizonColor.clone();
   }
+  if (renderer && !isWmMode) {
+    syncOutdoorSkyEnvironmentPMREM(scene, renderer, atmo, env);
+  }
   scene.environmentIntensity = atmo.envIntensity;
   syncBotwStyleUniforms(style, atmo, env, cloudDensity, isStormActive ? 'storm' : level.sky);
   syncBotwSceneFog(
@@ -948,8 +1123,19 @@ export function applyAtmosphereQualityToScene(scene: THREE.Scene, tier: TerrainQ
 let _sharedSoftCloudUnitGeo: THREE.BufferGeometry | null = null;
 function getSharedSoftCloudPuffGeometry(): THREE.BufferGeometry {
   if (!_sharedSoftCloudUnitGeo) {
-    // High-resolution subdivided icosahedron (320 smooth faces) for silky soft-edged volumetric clouds
-    _sharedSoftCloudUnitGeo = new THREE.IcosahedronGeometry(1.0, 2);
+    // Smooth organic cumulus lobe with gently flattened bottom plane (no harsh polyhedral facets)
+    const geo = new THREE.SphereGeometry(1.0, 18, 12);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const billow = 1.0 + Math.sin(x * 3.1 + z * 2.4) * 0.06 + Math.cos(y * 2.8 - x * 1.9) * 0.05;
+      const flatBaseY = y < 0 ? y * 0.62 : y * (0.94 + Math.cos(x * 2.2) * 0.06);
+      pos.setXYZ(i, x * billow, flatBaseY * billow, z * billow);
+    }
+    geo.computeVertexNormals();
+    _sharedSoftCloudUnitGeo = geo;
   }
   return _sharedSoftCloudUnitGeo;
 }
@@ -1488,36 +1674,36 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
       );
       col.addAssign(uSunColor.mul(mieScatter).mul(uSunVisible));
 
-      // Controllable Sun Corona + Crisp/Soft Solar Disc
+      // Controllable Sun Corona + Clean Luminous Solar Disc (no rim darkening)
       If(uSunVisible.greaterThan(0.01), () => {
         const invSize = float(1.0).div(max(0.35, uSunSize));
         col.addAssign(
           uSunColor
-            .mul(pow(sunDot, float(14.0).mul(invSize)))
+            .mul(pow(sunDot, float(12.0).mul(invSize)))
             .mul(float(0.16).add(uWarmGlow.mul(0.16)))
             .mul(uSunGlow)
             .mul(uSunVisible)
         );
         col.addAssign(
           uSunColor
-            .mul(pow(sunDot, float(82.0).mul(invSize)))
+            .mul(pow(sunDot, float(68.0).mul(invSize)))
             .mul(0.38)
             .mul(uSunGlow)
             .mul(uSunVisible)
         );
         const sunRadiusCos = cos(float(0.028).mul(uSunSize));
-        const sunCore = smoothstep(sunRadiusCos.sub(0.0025), sunRadiusCos.add(0.0008), sunDot);
-        col.addAssign(uSunColor.mul(sunCore.mul(1.35)).mul(uSunVisible));
+        const sunCore = smoothstep(sunRadiusCos.sub(0.0042), sunRadiusCos.add(0.0012), sunDot);
+        col.addAssign(uSunColor.mul(sunCore.mul(1.38)).mul(uSunVisible));
       });
 
-      // Analytical 3D Phased Moon + Rich Lunar Halo
+      // Analytical 3D Phased Moon + Soft Lunar Halo (no dark drop/rim shadow over sky)
       If(uMoonVis.greaterThan(0.01), () => {
         const mDir = normalize(uMoonDir);
         const mCos = dot(dir, mDir);
         const mInvSize = float(1.0).div(max(0.4, uMoonSize));
         const mHalo = pow(max(0.0, mCos), float(18.0).mul(mInvSize))
-          .mul(0.28)
-          .add(pow(max(0.0, mCos), float(90.0).mul(mInvSize)).mul(0.44))
+          .mul(0.24)
+          .add(pow(max(0.0, mCos), float(84.0).mul(mInvSize)).mul(0.38))
           .mul(uMoonGlow)
           .mul(uMoonVis);
         col.addAssign(uMoonColor.mul(mHalo));
@@ -1531,19 +1717,19 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
         const my = dot(offsetVec, mUp).div(mRadius);
         const r2 = mx.mul(mx).add(my.mul(my));
 
-        If(mCos.greaterThan(0.0).and(r2.lessThan(1.08)), () => {
-          const discMask = float(1.0).sub(smoothstep(0.86, 1.02, r2));
+        If(mCos.greaterThan(0.0).and(r2.lessThan(1.04)), () => {
+          const discMask = float(1.0).sub(smoothstep(0.92, 1.01, r2));
           const nz = sqrt(max(0.0, float(1.0).sub(min(r2, 1.0))));
           const sphereN = normalize(vec3(mx, my, nz));
           const pAng = uMoonPhase.mul(6.2831853);
           const phaseLight = normalize(vec3(sin(pAng), float(0.18), cos(pAng).negate()));
-          const litPhase = smoothstep(-0.08, 0.22, dot(sphereN, phaseLight));
+          const litPhase = smoothstep(-0.06, 0.24, dot(sphereN, phaseLight));
           const maria = skyFbmCloudTsl(vec2(mx, my).mul(2.3).add(vec2(3.1, 1.7)));
-          const surfaceShade = mix(0.76, 1.12, maria);
-          const moonRadiance = uMoonColor
-            .mul(surfaceShade)
-            .mul(mix(float(0.1), float(1.62), litPhase));
-          col.assign(mix(col, moonRadiance, discMask.mul(uMoonVis)));
+          const surfaceShade = mix(0.82, 1.12, maria);
+          // Blend strictly toward brighter lunar radiance so the unlit crescent/edge blends seamlessly into sky (no dark shadow ring)
+          const litMoonCol = uMoonColor.mul(surfaceShade).mul(litPhase).mul(1.58);
+          const moonBlend = discMask.mul(litPhase).mul(uMoonVis);
+          col.assign(mix(col, max(col, litMoonCol), moonBlend));
         });
       });
 
@@ -1656,6 +1842,17 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
           const litCloud = mix(bodyCloud, uSunColor.mul(1.28), clamp(silverRim, 0.0, 0.88));
           const distBlend = mix(litCloud, uHorizon, float(1.0).sub(horizonFade).mul(0.52));
           col.assign(mix(col, distBlend, clamp(alpha, 0.0, 0.94)));
+
+          // High-altitude feathery cirrus wisps above cumulus layer
+          If(dir.y.greaterThan(0.08).and(uStormFactor.lessThan(0.75)), () => {
+            const cirrusUV = vec2(dir.x, dir.z).div(dir.y.add(0.45)).mul(2.15).add(vec2(drift.x.mul(0.48), drift.y.mul(0.28)));
+            const shearUV = vec2(cirrusUV.x.mul(0.52).add(cirrusUV.y.mul(0.85)), cirrusUV.y.mul(2.85).sub(cirrusUV.x.mul(1.15)));
+            const cNoise = skyValueNoiseTsl(shearUV);
+            const cStreak = smoothstep(0.56, 0.88, cNoise);
+            const cFade = smoothstep(0.08, 0.34, dir.y).mul(float(1.0).sub(uStormFactor));
+            const cirrusCol = mix(uCloudColor, uSunColor, 0.25);
+            col.assign(mix(col, cirrusCol, cStreak.mul(cFade).mul(uCloudOpacity).mul(0.28)));
+          });
         }
       );
 

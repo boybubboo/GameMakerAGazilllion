@@ -1093,15 +1093,19 @@ function buildConiferCanopyGroup(
   const treeHueJitter = (rand() - 0.5) * 2 * (config.hueVariation / 360);
   const treeValJitter = (rand() - 0.5) * 2 * config.valueVariation;
 
-  // Lowest whorl starts high above the trunk base so lower forest stays clean and walkable
-  const minCrownStartY = Math.max(3.3, base.trunkTopY * 0.56);
-  const desiredCrownStartY = (config.canopyHeight ?? 3.4) * 0.85 + base.trunkTopY * 0.16;
+  // Allow boughs to sweep all the way down near the ground (~0.65m) or sit high on cathedral trunks
+  const minCrownStartY = Math.max(0.62, base.trunkTopY * 0.11);
+  const rawCanopyStart = config.canopyHeight ?? 1.9;
+  const desiredCrownStartY = rawCanopyStart * 0.86;
   const crownStartY = Math.min(
-    base.trunkTopY * 0.78,
+    base.trunkTopY * 0.72,
     Math.max(minCrownStartY, desiredCrownStartY)
   );
-  const crownTopY = Math.max(crownStartY + 2.6, base.trunkTopY + 1.15 + scarcity * 0.75);
-  const spanY = Math.max(1.8, crownTopY - crownStartY);
+  const crownTopY = Math.max(crownStartY + 2.8, base.trunkTopY + 1.15 + scarcity * 0.75);
+  const spanY = Math.max(2.0, crownTopY - crownStartY);
+  // Automatically add extra bough whorls when foliage sweeps low so skirts stay lush and dense
+  const autoTierBonus = spanY > 5.0 ? Math.min(3, Math.round((spanY - 4.6) * 0.75)) : 0;
+  const effectiveTierCount = Math.max(3, Math.min(12, tierCount + autoTierBonus));
 
   // Bidirectional leaf pitch angle:
   // droop = -1.0 -> -1.34 rad (~77 deg upward, nearly vertical!)
@@ -1134,8 +1138,8 @@ function buildConiferCanopyGroup(
   const tierBuckets: TierBucket[] = [];
   const baseAzimuth = rand() * Math.PI * 2;
 
-  for (let i = 0; i < tierCount; i++) {
-    const frac = tierCount > 1 ? i / (tierCount - 1) : 1; // 0 = widest bottom skirt, 1 = upper crown
+  for (let i = 0; i < effectiveTierCount; i++) {
+    const frac = effectiveTierCount > 1 ? i / (effectiveTierCount - 1) : 1; // 0 = widest bottom skirt, 1 = upper crown
     const yCenter = crownStartY + frac * spanY;
 
     // Shape-aware radial silhouette envelope from wide bottom boughs to tapered spire
@@ -1201,7 +1205,7 @@ function buildConiferCanopyGroup(
       frondGeo.rotateY(azimuth);
 
       const attachR = trunkR * (droop < -0.35 ? 0.75 : 0.55);
-      const yJitter = (rand() - 0.5) * (spanY / tierCount) * 0.14;
+      const yJitter = (rand() - 0.5) * (spanY / effectiveTierCount) * 0.14;
       frondGeo.translate(
         spinePt.x + Math.sin(azimuth) * attachR,
         yCenter + yJitter,
@@ -1493,8 +1497,10 @@ function buildBirchLeafCanopyGroup(
   const group = new THREE.Group();
   const isForest = detail === 'forest';
 
-  const density = THREE.MathUtils.clamp(config.birchLeafDensity ?? 1.45, 0.3, 2.2);
-  const leafSize = THREE.MathUtils.clamp((config.birchLeafSize ?? 0.68) * 0.6, 0.24, 0.88) * (isForest ? 1.18 : 1.0);
+  const density = THREE.MathUtils.clamp(config.birchLeafDensity ?? 1.45, 0.3, 3.2);
+  const rawLeafSize = THREE.MathUtils.clamp(config.birchLeafSize ?? 0.68, 0.25, 1.9);
+  const leafSize = THREE.MathUtils.clamp(rawLeafSize * 0.6, 0.11, 0.95) * (isForest ? 1.12 : 1.0);
+  const smallLeafDensityBoost = rawLeafSize < 0.65 ? 1 + (0.65 - rawLeafSize) * 1.45 : 1;
   const baseLeafColor = new THREE.Color(config.birchLeafColor ?? '#98D14A');
 
   const hueShiftNorm = config.hueShift / 360;
@@ -1508,8 +1514,8 @@ function buildBirchLeafCanopyGroup(
     : base.branchTips.map((pos) => ({ pos, dir: new THREE.Vector3(0, 1, 0), scale: 1 }));
 
   const leavesPerSprig = isForest
-    ? Math.max(5, Math.round(8.2 * density))
-    : Math.max(7, Math.round(13 * density));
+    ? Math.max(5, Math.min(28, Math.round(8.2 * density * smallLeafDensityBoost)))
+    : Math.max(7, Math.min(44, Math.round(13 * density * smallLeafDensityBoost)));
   const leafParts: THREE.BufferGeometry[] = [];
   const tmpColor = new THREE.Color();
   const baseBlade = createLeafBladeGeometry(0.14 * leafSize, 0.24 * leafSize, isForest);
@@ -2558,7 +2564,7 @@ function buildCanopyContourLeavesGroup(
 // Breath of the Wild / Ghibli Normal-Transferred Leaf Cluster Shell
 // ---------------------------------------------------------------------------
 
-const _botwLeafClusterTexCache = new Map<BotwLeafSpecies, THREE.CanvasTexture>();
+const _botwLeafClusterTexCache = new Map<string, THREE.CanvasTexture>();
 const _botwPosNodeCache = new Map<string, ReturnType<typeof vec3>>();
 const _botwColNodeCache = new Map<string, ReturnType<typeof vec4>>();
 const _botwOpacityNodeCache = new Map<string, ReturnType<typeof float>>();
@@ -2566,12 +2572,19 @@ const _botwOpacityNodeCache = new Map<string, ReturnType<typeof float>>();
 /**
  * Generates a crisp, hand-crafted multi-leaf cutout CanvasTexture (256x256 RGBA)
  * in luminous grayscale so per-vertex seasonal & sunlit crown colors multiply cleanly.
- * Each cluster card contains 6-11 overlapping stylized leaves with delicate outer silhouette gaps.
+ * Supports `individualLeafScale` (0.35..1.5) while automatically scaling leaf counts
+ * so smaller individual leaves (especially birch) stay lush & dense across every card.
  */
-function getBotwLeafClusterTexture(species: BotwLeafSpecies): THREE.CanvasTexture {
-  const cached = _botwLeafClusterTexCache.get(species);
+function getBotwLeafClusterTexture(
+  species: BotwLeafSpecies,
+  individualLeafScale = 1.0
+): THREE.CanvasTexture {
+  const s = THREE.MathUtils.clamp(Math.round(individualLeafScale * 20) / 20, 0.35, 1.5);
+  const cacheKey = `${species}|${s.toFixed(2)}`;
+  const cached = _botwLeafClusterTexCache.get(cacheKey);
   if (cached) return cached;
 
+  const countBoost = THREE.MathUtils.clamp(1 / (s * s * 0.65 + 0.35), 0.72, 4.2);
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -2582,7 +2595,7 @@ function getBotwLeafClusterTexture(species: BotwLeafSpecies): THREE.CanvasTextur
     ctx.clearRect(0, 0, size, size);
     const cx = size * 0.5;
     const cy = size * 0.5;
-    const rand = createTreePrng(hashTreeSeed(`botw_leaf_tex_${species}`, 731));
+    const rand = createTreePrng(hashTreeSeed(`botw_leaf_tex_${species}_${s.toFixed(2)}`, 731));
 
     const fillPainterlyLeaf = (
       drawPath: () => void,
@@ -2770,139 +2783,150 @@ function getBotwLeafClusterTexture(species: BotwLeafSpecies): THREE.CanvasTextur
       }
     };
 
+    const goldenAngle = 2.399963229728653;
+
     if (species === 'oak') {
-      // Rich outer rosette ring reaching ~92% of tile radius for lush overlap with delicate lobed edges
-      const outerCount = 10;
+      // Rich outer rosette ring + density-preserving fill when individual leaves are scaled smaller
+      const outerCount = Math.max(8, Math.round(10 * countBoost));
+      const outerMaxR = Math.max(18, 110 - 82 * s);
       for (let i = 0; i < outerCount; i++) {
-        const ang = (i / outerCount) * Math.PI * 2 + (rand() - 0.5) * 0.24;
-        const rOff = 18 + rand() * 14;
+        const frac = (i + 0.5) / outerCount;
+        const ang =
+          s < 0.85
+            ? i * goldenAngle + (rand() - 0.5) * 0.28
+            : (i / outerCount) * Math.PI * 2 + (rand() - 0.5) * 0.24;
+        const rOff =
+          s < 0.85
+            ? (18 + Math.sqrt(frac) * outerMaxR) * (0.86 + rand() * 0.24)
+            : 18 + rand() * 14;
         ctx.save();
         ctx.translate(cx + Math.cos(ang) * rOff, cy + Math.sin(ang) * rOff);
-        ctx.rotate(ang + Math.PI * 0.5 + (rand() - 0.5) * 0.24);
-        drawOakLeaf(94 + rand() * 22, 42 + rand() * 10, -24);
+        ctx.rotate(ang + Math.PI * 0.5 + (rand() - 0.5) * 0.34);
+        drawOakLeaf((94 + rand() * 22) * s, (42 + rand() * 10) * s, -24 + (s < 0.85 ? (rand() - 0.5) * 14 : 0));
         ctx.restore();
       }
       // Mid overlapping fill layer
-      const midCount = 6;
+      const midCount = Math.max(5, Math.round(6 * countBoost));
       for (let i = 0; i < midCount; i++) {
-        const ang = (i / midCount) * Math.PI * 2 + 0.32 + (rand() - 0.5) * 0.28;
-        const rOff = 8 + rand() * 10;
+        const ang = (i / midCount) * Math.PI * 2 + 0.32 + (rand() - 0.5) * 0.3;
+        const rOff = (8 + rand() * (10 + Math.max(0, 1 - s) * 44));
         ctx.save();
         ctx.translate(cx + Math.cos(ang) * rOff, cy + Math.sin(ang) * rOff);
-        ctx.rotate(ang + Math.PI * 0.5);
-        drawOakLeaf(78 + rand() * 16, 36 + rand() * 8, -4);
+        ctx.rotate(ang + Math.PI * 0.5 + (rand() - 0.5) * 0.24);
+        drawOakLeaf((78 + rand() * 16) * s, (36 + rand() * 8) * s, -4);
         ctx.restore();
       }
       // Front sunlit hero oak leaves covering center cleanly
-      const innerCount = 4;
+      const innerCount = Math.max(4, Math.round(4 * Math.sqrt(countBoost)));
       for (let i = 0; i < innerCount; i++) {
         const ang = (i / innerCount) * Math.PI * 2 + 0.55 + (rand() - 0.5) * 0.3;
         ctx.save();
-        ctx.translate(cx + Math.cos(ang) * 4, cy + Math.sin(ang) * 4);
+        ctx.translate(cx + Math.cos(ang) * (4 + rand() * 10), cy + Math.sin(ang) * (4 + rand() * 10));
         ctx.rotate(ang + Math.PI * 0.5);
-        drawOakLeaf(64 + rand() * 14, 30 + rand() * 6, 14);
+        drawOakLeaf((64 + rand() * 14) * s, (30 + rand() * 6) * s, 14);
         ctx.restore();
       }
     } else if (species === 'birch') {
-      // Lush yet airy spray of 18 twinkling birch leaves filling the tile gracefully
-      const count = 18;
+      // Dense, fine-grained spray of twinkling diamond birch leaves filling the card evenly at any leaf size
+      const count = Math.max(14, Math.min(88, Math.round(20 * countBoost)));
+      const maxDist = THREE.MathUtils.clamp(112 - 44 * s, 44, 102);
       for (let i = 0; i < count; i++) {
-        const ring = i < 11 ? 2 : i < 15 ? 1 : 0;
-        const seg = ring === 2 ? 11 : ring === 1 ? 4 : 3;
-        const idxInRing = ring === 2 ? i : ring === 1 ? i - 11 : i - 15;
-        const ang = (idxInRing / seg) * Math.PI * 2 + ring * 0.42 + (rand() - 0.5) * 0.3;
-        const dist = ring === 2 ? 40 + rand() * 24 : ring === 1 ? 18 + rand() * 14 : 4 + rand() * 8;
+        // Back-to-front ordering: outer shadowed leaves first, sunlit center-top leaves last
+        const invFrac = 1 - (i + 0.4) / count;
+        const radial = Math.sqrt(Math.max(0.02, invFrac));
+        const ang = i * goldenAngle + (rand() - 0.5) * 0.38;
+        const dist = (4 + radial * maxDist) * (0.85 + rand() * 0.24);
+        const shadeShift = THREE.MathUtils.lerp(16, -20, radial) + (rand() - 0.5) * 12;
         ctx.save();
         ctx.translate(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
-        ctx.rotate(ang + Math.PI * 0.5 + (rand() - 0.5) * 0.55);
+        ctx.rotate(ang + Math.PI * 0.5 + (rand() - 0.5) * 0.68);
         drawBirchLeaf(
-          (ring === 2 ? 62 : 56) + rand() * 20,
-          (ring === 2 ? 30 : 28) + rand() * 8,
-          ring === 2 ? -18 : ring === 1 ? 0 : 14
+          (58 + rand() * 20) * s,
+          (28 + rand() * 8) * s,
+          shadeShift
         );
         ctx.restore();
       }
     } else if (species === 'maple') {
       // Lush overlapping 5-point maple fan spray reaching the edges cleanly
-      const outerCount = 8;
+      const outerCount = Math.max(7, Math.round(8 * countBoost));
+      const outerMaxR = Math.max(18, 104 - 76 * s);
       for (let i = 0; i < outerCount; i++) {
-        const ang = (i / outerCount) * Math.PI * 2 + (rand() - 0.5) * 0.22;
-        const dist = 18 + rand() * 16;
+        const frac = (i + 0.5) / outerCount;
+        const ang =
+          s < 0.85
+            ? i * goldenAngle + (rand() - 0.5) * 0.24
+            : (i / outerCount) * Math.PI * 2 + (rand() - 0.5) * 0.22;
+        const dist = s < 0.85 ? 14 + Math.sqrt(frac) * outerMaxR : 18 + rand() * 16;
         ctx.save();
         ctx.translate(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
-        ctx.rotate(ang + Math.PI * 0.5 + (rand() - 0.5) * 0.25);
-        drawMapleLeaf(94 + rand() * 20, 52 + rand() * 10, -22);
+        ctx.rotate(ang + Math.PI * 0.5 + (rand() - 0.5) * 0.28);
+        drawMapleLeaf((94 + rand() * 20) * s, (52 + rand() * 10) * s, -22);
         ctx.restore();
       }
-      for (let i = 0; i < 5; i++) {
-        const ang = (i / 5) * Math.PI * 2 + 0.45;
+      const innerCount = Math.max(4, Math.round(5 * Math.sqrt(countBoost)));
+      for (let i = 0; i < innerCount; i++) {
+        const ang = (i / innerCount) * Math.PI * 2 + 0.45;
         ctx.save();
-        ctx.translate(cx + Math.cos(ang) * 8, cy + Math.sin(ang) * 8);
+        ctx.translate(cx + Math.cos(ang) * (8 + rand() * 14), cy + Math.sin(ang) * (8 + rand() * 14));
         ctx.rotate(ang + Math.PI * 0.5);
-        drawMapleLeaf(76 + rand() * 14, 44 + rand() * 8, 12);
+        drawMapleLeaf((76 + rand() * 14) * s, (44 + rand() * 8) * s, 12);
         ctx.restore();
       }
     } else if (species === 'blossom') {
       // Tender spring leaves tucked behind full airy 5-petal blossom clusters
-      for (let i = 0; i < 8; i++) {
-        const ang = (i / 8) * Math.PI * 2 + 0.2;
+      const leafCount = Math.max(6, Math.round(8 * countBoost));
+      for (let i = 0; i < leafCount; i++) {
+        const ang = i * goldenAngle + 0.2;
+        const dist = 16 + Math.sqrt((i + 0.5) / leafCount) * Math.max(20, 82 - 52 * s);
         ctx.save();
-        ctx.translate(cx + Math.cos(ang) * 24, cy + Math.sin(ang) * 24);
+        ctx.translate(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
         ctx.rotate(ang + Math.PI * 0.5);
-        drawBirchLeaf(78 + rand() * 18, 30 + rand() * 8, -28);
+        drawBirchLeaf((78 + rand() * 18) * s, (30 + rand() * 8) * s, -28);
         ctx.restore();
       }
-      const blooms = [
-        { x: 0, y: 0, r: 48, s: 14 },
-        { x: -56, y: -32, r: 42, s: -4 },
-        { x: 58, y: -28, r: 42, s: 4 },
-        { x: -46, y: 48, r: 40, s: -8 },
-        { x: 48, y: 46, r: 42, s: 6 },
-        { x: 0, y: -66, r: 38, s: 10 },
-        { x: 2, y: 66, r: 38, s: -6 },
-        { x: -70, y: 10, r: 34, s: -2 },
-        { x: 70, y: 12, r: 34, s: 2 },
-      ];
-      for (const b of blooms) {
+      const bloomCount = Math.max(7, Math.min(34, Math.round(9 * countBoost)));
+      for (let i = 0; i < bloomCount; i++) {
+        const radial = i === 0 ? 0 : Math.sqrt(i / bloomCount);
+        const ang = i * goldenAngle;
+        const dist = radial * THREE.MathUtils.clamp(94 - 22 * s, 58, 92);
         ctx.save();
-        ctx.translate(cx + b.x + (rand() - 0.5) * 8, cy + b.y + (rand() - 0.5) * 8);
+        ctx.translate(
+          cx + Math.cos(ang) * dist + (rand() - 0.5) * 8,
+          cy + Math.sin(ang) * dist + (rand() - 0.5) * 8
+        );
         ctx.rotate(rand() * Math.PI * 2);
-        drawBlossomFlower(b.r, b.s);
+        drawBlossomFlower((38 + (1 - radial) * 10 + (rand() - 0.5) * 6) * s, THREE.MathUtils.lerp(12, -8, radial));
         ctx.restore();
       }
     } else if (species === 'willow') {
       // Full cascading curtain of long slender willow blades
-      const bladeCount = 15;
+      const bladeCount = Math.max(12, Math.min(48, Math.round(15 * countBoost)));
       for (let i = 0; i < bladeCount; i++) {
-        const t = i / (bladeCount - 1) - 0.5;
-        const bx = cx + t * 156 + (rand() - 0.5) * 14;
-        const by = cy - 84 + Math.abs(t) * 44 + (rand() - 0.5) * 18;
+        const t = i / Math.max(1, bladeCount - 1) - 0.5;
+        const bx = cx + t * 164 + (rand() - 0.5) * 14;
+        const by = cy - 84 + Math.abs(t) * 44 + (s < 0.85 ? (i % 3) * (36 * (1 - s)) : 0) + (rand() - 0.5) * 18;
         ctx.save();
         ctx.translate(bx, by);
         ctx.rotate(Math.PI + t * 0.3 + (rand() - 0.5) * 0.14);
         drawWillowBlade(
-          142 + (1 - Math.abs(t)) * 48 + rand() * 20,
-          17 + rand() * 6,
+          (142 + (1 - Math.abs(t)) * 48 + rand() * 20) * Math.max(0.55, s),
+          (17 + rand() * 6) * s,
           t * 22 + (rand() - 0.5) * 14,
-          (i % 2 === 0 ? -18 : 10)
+          i % 2 === 0 ? -18 : 10
         );
         ctx.restore();
       }
     } else {
       // Pine / evergreen lush radiating starburst needle fans
-      const tuftSpots = [
-        { x: 0, y: 0, r: 68, s: 12 },
-        { x: -54, y: -36, r: 56, s: -18 },
-        { x: 56, y: -32, r: 58, s: -10 },
-        { x: -48, y: 44, r: 54, s: -22 },
-        { x: 50, y: 42, r: 56, s: -14 },
-        { x: 0, y: -64, r: 52, s: 4 },
-        { x: 0, y: 62, r: 50, s: -20 },
-      ];
-      for (const sp of tuftSpots) {
+      const tuftCount = Math.max(6, Math.min(28, Math.round(7 * countBoost)));
+      for (let i = 0; i < tuftCount; i++) {
+        const radial = i === 0 ? 0 : Math.sqrt(i / tuftCount);
+        const ang = i * goldenAngle;
+        const dist = radial * THREE.MathUtils.clamp(90 - 24 * s, 54, 86);
         ctx.save();
-        ctx.translate(cx + sp.x, cy + sp.y);
-        drawPineTuft(sp.r, sp.s);
+        ctx.translate(cx + Math.cos(ang) * dist, cy + Math.sin(ang) * dist);
+        drawPineTuft((54 + (1 - radial) * 14) * s, THREE.MathUtils.lerp(12, -20, radial));
         ctx.restore();
       }
     }
@@ -2915,7 +2939,7 @@ function getBotwLeafClusterTexture(species: BotwLeafSpecies): THREE.CanvasTextur
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
-  _botwLeafClusterTexCache.set(species, tex);
+  _botwLeafClusterTexCache.set(cacheKey, tex);
   return tex;
 }
 
@@ -3526,7 +3550,7 @@ function buildBotwLeafShellGroup(opts: {
   shellGeo.computeBoundingSphere();
   shellGeo.computeBoundingBox();
 
-  const clusterTex = getBotwLeafClusterTexture(species);
+  const clusterTex = getBotwLeafClusterTexture(species, config.botwIndividualLeafSize ?? 1.0);
   const rawLeafMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: clusterTex,
@@ -4232,7 +4256,10 @@ export function buildProceduralCanopyForest(
           fallbackBaseColor,
           { sceneryTextures, weatherWindUniform, detail: 'forest' }
         );
-        const s = Math.max(1.04, item.size * 1.16);
+        const s =
+          config.treeType === 'conifer'
+            ? Math.max(0.58, item.size * 1.14)
+            : Math.max(1.04, item.size * 1.16);
         const rootSinkLocal = (treeGroup.userData.rootSinkLocal as number | undefined) ?? 0;
         const placedY = y - rootSinkLocal * s;
         treeGroup.position.set(item.x, placedY, item.z);
@@ -4251,14 +4278,27 @@ export function buildProceduralCanopyForest(
       continue;
     }
 
-    // Build up to 3 seeded variants per shared forest style and instance all placements via InstancedMesh
-    const variantCount = Math.min(3, bucket.length);
+    // Build seeded variants per shared forest style (6 varied silhouettes for conifers, 3 for broadleaf)
+    const isConiferBucket = bucket[0].entry.config.treeType === 'conifer';
+    const maxVariants = isConiferBucket ? 6 : 3;
+    const variantCount = Math.min(maxVariants, bucket.length);
     const sigHash = hashTreeSeed(sigKey, bucket[0].entry.config.seed);
     const repConfig: StylizedCanopyConfig = {
       ...bucket[0].entry.config,
       fruitEnabled: false,
     };
     const repColorHex = getRepresentativeTreeColorHex(repConfig, fallbackBaseColor);
+
+    // Six organic conifer archetypes spanning low ground-sweeping spruces, compact saplings,
+    // lush mid-skirt alpine firs, and tall cathedral pines with exposed carved-bark trunks
+    const coniferArchetypeProfiles = [
+      { heightMul: 1.0, skirtFrac: 0.14, tierDelta: 2, widthMul: 1.14, droopDelta: 0.12 },  // Low ground-sweeping spruce
+      { heightMul: 1.08, skirtFrac: 0.24, tierDelta: 1, widthMul: 1.04, droopDelta: 0.04 }, // Lush alpine fir
+      { heightMul: 0.76, skirtFrac: 0.12, tierDelta: 0, widthMul: 1.08, droopDelta: -0.04 },// Compact bushy young pine
+      { heightMul: 1.02, skirtFrac: 0.36, tierDelta: 0, widthMul: 0.98, droopDelta: 0.0 },  // Classic woodland pine
+      { heightMul: 1.24, skirtFrac: 0.28, tierDelta: 2, widthMul: 0.92, droopDelta: 0.08 }, // Tall mountain sentinel
+      { heightMul: 1.32, skirtFrac: 0.48, tierDelta: -1, widthMul: 0.96, droopDelta: -0.06 },// Tall high-trunk cathedral pine
+    ];
 
     const variantBuckets: typeof bucket[] = Array.from({ length: variantCount }, () => []);
     for (let k = 0; k < bucket.length; k++) {
@@ -4269,9 +4309,29 @@ export function buildProceduralCanopyForest(
       const placements = variantBuckets[v];
       if (placements.length === 0) continue;
 
+      let variantConfig = repConfig;
+      if (isConiferBucket) {
+        const prof = coniferArchetypeProfiles[v % coniferArchetypeProfiles.length];
+        const baseTrunkH = repConfig.trunkHeight ?? 6.4;
+        const variedTrunkH = THREE.MathUtils.clamp(baseTrunkH * prof.heightMul, 4.0, 9.6);
+        const variedCanopyH = THREE.MathUtils.clamp(
+          variedTrunkH * prof.skirtFrac + ((repConfig.canopyHeight ?? 1.9) - 1.9) * 0.45,
+          0.72,
+          variedTrunkH * 0.68
+        );
+        variantConfig = {
+          ...repConfig,
+          trunkHeight: variedTrunkH,
+          canopyHeight: variedCanopyH,
+          coniferTiers: THREE.MathUtils.clamp((repConfig.coniferTiers ?? 9) + prof.tierDelta, 5, 11),
+          coniferWidth: THREE.MathUtils.clamp((repConfig.coniferWidth ?? 1.52) * prof.widthMul, 0.85, 2.3),
+          coniferDroop: THREE.MathUtils.clamp((repConfig.coniferDroop ?? 0.34) + prof.droopDelta, -0.6, 0.9),
+        };
+      }
+
       const archTreeKey = `forest_arch_${sigHash}_v${v}`;
       const archetype = buildSingleCanopyTreeGroup(
-        repConfig,
+        variantConfig,
         archTreeKey,
         style,
         timeUniform,
@@ -4356,10 +4416,17 @@ export function buildProceduralCanopyForest(
       }
 
       const placementEntries: BatchEntryRef[][] = placements.map(() => []);
-      const placedMeta = placements.map(({ entry }) => {
-        const s = Math.max(1.04, entry.item.size * 1.16);
-        const placedY = entry.y - rootSinkLocal * s;
-        return { entry, s, placedY };
+      const placedMeta = placements.map(({ entry }, idx) => {
+        const s = isConiferBucket
+          ? Math.max(0.58, entry.item.size * 1.14)
+          : Math.max(1.04, entry.item.size * 1.16);
+        // Subtle deterministic height vs girth variety so conifer groves feel organically wild
+        const hHash = Math.abs(Math.sin(entry.item.x * 0.173 + entry.item.z * 0.291 + idx * 1.37));
+        const wHash = Math.abs(Math.cos(entry.item.x * 0.241 - entry.item.z * 0.137 + v * 2.13));
+        const scaleY = isConiferBucket ? s * (0.86 + hHash * 0.34) : s;
+        const scaleXZ = isConiferBucket ? s * (0.88 + wHash * 0.24) : s;
+        const placedY = entry.y - rootSinkLocal * scaleY;
+        return { entry, s, scaleY, scaleXZ, placedY };
       });
 
       for (const part of parts) {
@@ -4378,11 +4445,11 @@ export function buildProceduralCanopyForest(
         if (part.paintPart) instMesh.userData.paintPart = part.paintPart;
 
         for (let i = 0; i < placedMeta.length; i++) {
-          const { entry, s, placedY } = placedMeta[i];
+          const { entry, scaleY, scaleXZ, placedY } = placedMeta[i];
           const { item } = entry;
           dummy.position.set(item.x, placedY, item.z);
           dummy.rotation.set(0, item.rotation, 0);
-          dummy.scale.setScalar(s);
+          dummy.scale.set(scaleXZ, scaleY, scaleXZ);
           dummy.updateMatrix();
           instMesh.setMatrixAt(i, dummy.matrix);
 

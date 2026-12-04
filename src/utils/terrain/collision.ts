@@ -261,7 +261,11 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
       const size = Math.max(0.25, item.size || 1);
       const y = sampleTerrainHeight(terrain, item.x, item.z);
       const minY =
-        item.kind === 'rock' ? IslandTerrain.waterLevel - 0.85 : IslandTerrain.waterLevel + 0.15;
+        item.kind === 'deadTree'
+          ? IslandTerrain.waterLevel - 1.15
+          : item.kind === 'rock'
+          ? IslandTerrain.waterLevel - 0.95
+          : IslandTerrain.waterLevel + 0.15;
       if (y < minY) continue;
 
       if (item.kind === 'oak') {
@@ -286,7 +290,8 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
         });
       } else if (item.kind === 'rock') {
         if (item.rockClass !== 'pebble') {
-          addCircleCollider(cells, item.x, item.z, 0.82 * size);
+          const rockRadiusMul = item.rockClass === 'largeBoulder' ? 0.72 : 0.82;
+          addCircleCollider(cells, item.x, item.z, rockRadiusMul * size);
         }
       } else if (item.kind === 'bush') {
         addCircleCollider(cells, item.x, item.z, 0.72 * size);

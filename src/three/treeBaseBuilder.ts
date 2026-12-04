@@ -586,6 +586,27 @@ export function buildProceduralTreeBase(
   });
   barkParts.push(trunkGeo);
 
+  // Underground ground-anchor skirt on world terrain trees so steep slopes & distant LODs never expose a floating trunk base
+  if (isForest && !isEnterableHollow) {
+    const skirtCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -1.25, 0),
+      new THREE.Vector3(0, -0.72, 0),
+      new THREE.Vector3(0, -0.24, 0),
+    ]);
+    barkParts.push(
+      buildTaperedCurveTube({
+        curve: skirtCurve,
+        tubularSegs: 2,
+        radialSegs: 6,
+        rStart: rBottom * 1.48,
+        rEnd: rBottom * 1.24,
+        uvScaleU: 2.0,
+        uvScaleV: 0.72,
+        capEnd: false,
+      })
+    );
+  }
+
   // 2. Separate Major Branches growing OUT and UP (with bidirectional droop & taper-to-point!)
   const branchTips: THREE.Vector3[] = [];
   const branchAnchors: BranchAnchor[] = [];
@@ -876,8 +897,8 @@ export function buildProceduralTreeBase(
       );
       const rp3 = new THREE.Vector3(
         dx * (rBottom * 0.75 + reach) + sx * wiggle * 0.85,
-        Math.min(-0.52, collarY - 0.6),
-        dz * (rBottom * 0.75 + reach) + sx * wiggle * 0.85
+        Math.min(isForest ? -0.95 : -0.52, collarY - (isForest ? 0.85 : 0.6)),
+        dz * (rBottom * 0.75 + reach) + sz * wiggle * 0.85
       );
 
       const rootCurve = new THREE.CatmullRomCurve3([rp0, rp1, rp2, rp3]);
@@ -926,7 +947,7 @@ export function buildProceduralTreeBase(
           .add(new THREE.Vector3(Math.cos(fAngle) * fReach * 0.55, 0.02, Math.sin(fAngle) * fReach * 0.55));
         const fp2 = forkStart
           .clone()
-          .add(new THREE.Vector3(Math.cos(fAngle) * fReach, -0.42, Math.sin(fAngle) * fReach));
+          .add(new THREE.Vector3(Math.cos(fAngle) * fReach, isForest ? -0.82 : -0.42, Math.sin(fAngle) * fReach));
         barkParts.push(
           buildTaperedCurveTube({
             curve: new THREE.CatmullRomCurve3([forkStart, fp1, fp2]),

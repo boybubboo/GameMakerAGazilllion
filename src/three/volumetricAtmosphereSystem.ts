@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
+  Fn,
   cameraPosition,
+  cameraWorldMatrix,
   clamp,
   cos,
   dot,
   float,
+  fract,
+  instanceIndex,
   length,
   max,
-  min,
   mix,
   normalize,
   positionLocal,
@@ -35,26 +38,6 @@ const _quat = new THREE.Quaternion();
 const _up = new THREE.Vector3(0, 1, 0);
 const _tempColor = new THREE.Color();
 
-/** Procedural circular dust mote sprite texture with gaussian glow */
-function createDustMoteTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
-    grad.addColorStop(0.25, 'rgba(255, 248, 220, 0.85)');
-    grad.addColorStop(0.6, 'rgba(255, 228, 160, 0.28)');
-    grad.addColorStop(1, 'rgba(255, 220, 140, 0.0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 export interface VolumetricAtmosphereConfig {
   volumetricFogEnabled?: boolean;
   volumetricFogDensity?: number;
@@ -71,15 +54,16 @@ export interface VolumetricAtmosphereConfig {
 /**
  * Volumetric Atmosphere System:
  * - 3D Volumetric Light Shafts (Crepuscular Rays / God Rays) streaming along sun vector with forward Mie scattering.
- * - Ambient Sunbeam Dust Motes & Floating Spores with phase-angle forward scattering.
- * (Ground mist planes removed to guarantee zero harsh horizontal cutting lines on tree trunks or rocks).
+ * - 100% GPU-animated InstancedMesh dust motes, drifting sunlit pollen & twilight motes (zero CPU vertex uploads, works natively on WebGPU & WebGL2).
  */
 export class VolumetricAtmosphereSystem {
   public readonly group: THREE.Group;
 
   // Sub-groups
   private readonly shaftsGroup: THREE.Group;
-  private readonly dustPoints: THREE.Points;
+  private readonly dustMesh: THREE.InstancedMesh;
+  private readonly dustGeo: THREE.PlaneGeometry;
+  private readonly dustMaterial: MeshBasicNodeMaterial;
 
   // Live TSL uniforms
   private readonly uTime = uniform(0.0);
@@ -90,19 +74,13 @@ export class VolumetricAtmosphereSystem {
   private readonly uGodRaysIntensity = uniform(0.75);
   private readonly uGodRaysEnabled = uniform(1.0);
   private readonly uDustIntensity = uniform(0.5);
+  private readonly uNightFactor = uniform(0.0);
   private readonly uWind = uniform(new THREE.Vector2(0.35, 0.15));
+  private readonly uFocusPos = uniform(new THREE.Vector3(0, 4, 0));
 
-  // Materials & Geometries for clean disposal
+  // Materials for clean disposal
   private readonly shaftMaterial: MeshBasicNodeMaterial;
-  private readonly dustMaterial: THREE.PointsMaterial;
-  private readonly dustGeo: THREE.BufferGeometry;
-  private readonly dustPositions: Float32Array;
-  private readonly dustOffsets: Float32Array;
-  private readonly dustSpeeds: Float32Array;
-  private readonly dustCount = 220;
-  private readonly dustRadius = 24.0;
-  private readonly dustHeightSpan = 14.0;
-  private dustAccumDt = 0;
+  private readonly dustCount: number;
 
   private qualityTier: TerrainQualityTier = 'balanced';
   private isDungeon = false;
@@ -113,6 +91,7 @@ export class VolumetricAtmosphereSystem {
     this.group.name = 'volumetric-atmosphere-root';
 
     this.isDungeon = level.biome === 'cave' || level.sky === 'cave';
+    this.dustCount = isSoftwareGl ? 120 : 280;
     this.applyConfig(level);
 
     // 1. Volumetric Light Shafts
@@ -122,50 +101,116 @@ export class VolumetricAtmosphereSystem {
     this.buildShaftMeshes(isSoftwareGl);
     this.group.add(this.shaftsGroup);
 
-    // 2. Atmospheric Dust Motes & Sunbeam Particulates
-    const dustTex = createDustMoteTexture();
-    this.dustGeo = new THREE.BufferGeometry();
-    this.dustPositions = new Float32Array(this.dustCount * 3);
-    this.dustOffsets = new Float32Array(this.dustCount * 3);
-    this.dustSpeeds = new Float32Array(this.dustCount);
+    // 2. Pure-GPU Instanced Billboard Dust Motes & Sunlit Pollen
+    this.dustGeo = new THREE.PlaneGeometry(1, 1);
+    this.dustMaterial = this.createGpuDustMaterial();
+    this.dustMesh = new THREE.InstancedMesh(this.dustGeo, this.dustMaterial, this.dustCount);
+    this.dustMesh.name = 'gpu-atmospheric-motes';
+    this.dustMesh.frustumCulled = false;
+    this.dustMesh.renderOrder = 19;
+    this.dustMesh.userData.skipBotwStyle = true;
 
+    const identMat = new THREE.Matrix4();
     for (let i = 0; i < this.dustCount; i++) {
-      const idx = i * 3;
-      const r = Math.pow(Math.random(), 0.6) * this.dustRadius;
-      const theta = Math.random() * Math.PI * 2;
-      const y = (Math.random() - 0.2) * this.dustHeightSpan;
-      const x = Math.cos(theta) * r;
-      const z = Math.sin(theta) * r;
-
-      this.dustPositions[idx] = x;
-      this.dustPositions[idx + 1] = y;
-      this.dustPositions[idx + 2] = z;
-
-      this.dustOffsets[idx] = Math.random() * Math.PI * 2;
-      this.dustOffsets[idx + 1] = Math.random() * Math.PI * 2;
-      this.dustOffsets[idx + 2] = Math.random() * Math.PI * 2;
-      this.dustSpeeds[i] = 0.4 + Math.random() * 0.8;
+      this.dustMesh.setMatrixAt(i, identMat);
     }
-    this.dustGeo.setAttribute('position', new THREE.BufferAttribute(this.dustPositions, 3));
-    this.dustGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(this.dustCount * 2), 2));
-
-    this.dustMaterial = new THREE.PointsMaterial({
-      size: 0.32,
-      map: dustTex,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      color: new THREE.Color('#FFF5DC'),
-      opacity: 0.55,
-    });
-    this.dustPoints = new THREE.Points(this.dustGeo, this.dustMaterial);
-    this.dustPoints.frustumCulled = false;
-    this.group.add(this.dustPoints);
+    this.dustMesh.instanceMatrix.needsUpdate = true;
+    this.group.add(this.dustMesh);
 
     if (this.isDungeon) {
       this.shaftsGroup.visible = false;
-      this.dustPoints.visible = false;
+      this.dustMesh.visible = false;
     }
+  }
+
+  private createGpuDustMaterial(): MeshBasicNodeMaterial {
+    const uTime = this.uTime;
+    const uSunDir = this.uSunDir;
+    const uSunColor = this.uSunColor;
+    const uInscatterColor = this.uInscatterColor;
+    const uDustIntensity = this.uDustIntensity;
+    const uNightFactor = this.uNightFactor;
+    const uWind = this.uWind;
+    const uFocusPos = this.uFocusPos;
+
+    const mat = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      toneMapped: false,
+    });
+    mat.userData.skipBotwStyle = true;
+
+    const hashIdx = (idx: any, salt: number) =>
+      fract(sin(float(idx).add(salt).mul(12.9898)).mul(43758.5453));
+
+    mat.positionNode = Fn(() => {
+      const i = instanceIndex;
+      const rx = hashIdx(i, 1.37);
+      const ry = hashIdx(i, 7.91);
+      const rz = hashIdx(i, 13.53);
+      const speedScale = float(0.45).add(hashIdx(i, 21.17).mul(0.85));
+
+      const spanXZ = float(44.0);
+      const spanY = float(15.0);
+
+      // Smooth wind + curl float wrapped around hero/camera focus in GPU space
+      const driftX = uTime.mul(uWind.x.mul(1.6).add(0.18)).mul(speedScale);
+      const driftZ = uTime.mul(uWind.y.mul(1.6).add(0.12)).mul(speedScale);
+      const driftY = uTime.mul(0.24).mul(speedScale);
+
+      const uX = fract(rx.add(driftX.div(spanXZ)).sub(uFocusPos.x.div(spanXZ))).sub(0.5).mul(spanXZ);
+      const uZ = fract(rz.add(driftZ.div(spanXZ)).sub(uFocusPos.z.div(spanXZ))).sub(0.5).mul(spanXZ);
+      const uY = fract(ry.add(driftY.div(spanY)).sub(uFocusPos.y.div(spanY))).sub(0.5).mul(spanY).add(2.4);
+
+      const swayX = sin(uTime.mul(0.85).mul(speedScale).add(rx.mul(6.283))).mul(0.55);
+      const swayY = cos(uTime.mul(0.68).mul(speedScale).add(ry.mul(6.283))).mul(0.38);
+      const swayZ = sin(uTime.mul(0.76).mul(speedScale).add(rz.mul(6.283))).mul(0.55);
+
+      const centerW = uFocusPos.add(vec3(uX.add(swayX), uY.add(swayY), uZ.add(swayZ)));
+
+      const pulse = sin(uTime.mul(1.9).mul(speedScale).add(rx.mul(12.56))).mul(0.22).add(0.88);
+      const size = float(0.12).add(hashIdx(i, 31.4).mul(0.18)).mul(pulse);
+
+      // Camera-aligned world-space billboard offset via cameraWorldMatrix
+      const billboardOffset = cameraWorldMatrix.mul(
+        vec4(positionLocal.x.mul(size), positionLocal.y.mul(size), 0.0, 0.0)
+      ).xyz;
+
+      return centerW.add(billboardOffset);
+    })();
+
+    mat.colorNode = Fn(() => {
+      const p = uv().sub(0.5).mul(2.0);
+      const r = length(p);
+      const radialGlow = pow(max(float(0.0), float(1.0).sub(r)), float(2.2));
+
+      const viewVec = positionWorld.sub(cameraPosition);
+      const dist = length(viewVec);
+      const viewDir = normalize(viewVec.add(vec3(0.0001)));
+      const forwardScatter = pow(max(float(0.0), dot(viewDir, uSunDir).mul(0.5).add(0.5)), float(3.2));
+
+      const distFade = smoothstep(float(1.6), float(5.0), dist)
+        .mul(float(1.0).sub(smoothstep(float(14.0), float(22.5), dist)));
+
+      const dayTint = mix(uInscatterColor, uSunColor, forwardScatter.mul(0.65).add(0.2));
+      const nightTint = vec3(0.58, 0.88, 0.72);
+      const moteCol = mix(dayTint, nightTint, uNightFactor.mul(0.7));
+
+      const alpha = clamp(
+        radialGlow
+          .mul(distFade)
+          .mul(float(0.45).add(forwardScatter.mul(0.72)))
+          .mul(uDustIntensity)
+          .mul(0.68),
+        float(0.0),
+        float(1.0)
+      );
+      return vec4(moteCol, alpha);
+    })();
+
+    return mat;
   }
 
   /**
@@ -186,30 +231,31 @@ export class VolumetricAtmosphereSystem {
       blending: THREE.AdditiveBlending,
       toneMapped: false,
     });
+    mat.userData.skipBotwStyle = true;
 
     mat.colorNode = (() => {
       const posW = positionWorld;
       const viewVec = posW.sub(cameraPosition);
       const distToCam = length(viewVec);
-      const viewDir = normalize(viewVec);
+      const viewDir = normalize(viewVec.add(vec3(0.0001)));
 
       const cosTheta = dot(viewDir, uSunDir);
       const mieScatter = pow(max(float(0.0), cosTheta.mul(0.5).add(0.5)), float(4.5))
-        .mul(1.5)
+        .mul(1.4)
         .add(0.18);
 
       const radDist = length(vec2(positionLocal.x, positionLocal.z));
       const radFade = float(1.0).sub(smoothstep(float(0.08), float(0.98), radDist));
 
-      const topFade = smoothstep(float(0.0), float(0.18), uv().y);
-      const btmFade = float(1.0).sub(smoothstep(float(0.82), float(1.0), uv().y));
+      const topFade = smoothstep(float(0.0), float(0.2), uv().y);
+      const btmFade = float(1.0).sub(smoothstep(float(0.8), float(1.0), uv().y));
       const vertFade = topFade.mul(btmFade);
 
       const flow = sin(posW.y.mul(0.14).sub(uTime.mul(0.95)))
         .mul(cos(posW.x.mul(0.08).add(posW.z.mul(0.08)).add(uTime.mul(0.65))));
       const turbulence = flow.mul(0.24).add(1.0);
 
-      const camFade = smoothstep(float(2.0), float(7.5), distToCam);
+      const camFade = smoothstep(float(2.5), float(8.5), distToCam);
       const shaftCol = mix(uHorizonColor, uSunColor, mieScatter.mul(0.65).add(0.35));
 
       const alpha = clamp(
@@ -220,7 +266,7 @@ export class VolumetricAtmosphereSystem {
           .mul(camFade)
           .mul(uGodRaysIntensity)
           .mul(uGodRaysEnabled)
-          .mul(0.32),
+          .mul(0.28),
         float(0.0),
         float(1.0)
       );
@@ -241,13 +287,14 @@ export class VolumetricAtmosphereSystem {
     }
 
     const beamCount = isSoftwareGl ? 4 : 6;
-    const beamRadii = [5.2, 8.2, 6.4, 9.6, 7.0, 10.5];
-    const beamLengths = [115, 140, 125, 150, 130, 145];
+    const beamRadii = [5.4, 8.6, 6.8, 10.2, 7.4, 11.0];
+    const beamLengths = [120, 145, 130, 155, 135, 148];
     const beamAngles = [0, 1.05, 2.1, 3.15, 4.2, 5.25];
+    const tiltSeeds = [-0.04, 0.03, -0.025, 0.045, -0.035, 0.02];
 
     for (let i = 0; i < beamCount; i++) {
       const topR = (beamRadii[i % beamRadii.length] ?? 6) * 0.28;
-      const btmR = (beamRadii[i % beamRadii.length] ?? 6) * 1.55;
+      const btmR = (beamRadii[i % beamRadii.length] ?? 6) * 1.65;
       const len = beamLengths[i % beamLengths.length] ?? 130;
       const angle = beamAngles[i % beamAngles.length] ?? (i * Math.PI * 2) / beamCount;
 
@@ -255,12 +302,13 @@ export class VolumetricAtmosphereSystem {
       geo.translate(0, -len * 0.5, 0);
 
       const mesh = new THREE.Mesh(geo, this.shaftMaterial);
-      const spreadR = 12 + (i % 4) * 9;
+      const spreadR = 13 + (i % 4) * 9.5;
       mesh.position.set(Math.cos(angle) * spreadR, 0, Math.sin(angle) * spreadR);
 
-      mesh.rotation.x = (Math.random() - 0.5) * 0.08;
-      mesh.rotation.z = (Math.random() - 0.5) * 0.08;
+      mesh.rotation.x = tiltSeeds[i % tiltSeeds.length] ?? 0;
+      mesh.rotation.z = tiltSeeds[(i + 2) % tiltSeeds.length] ?? 0;
       mesh.renderOrder = 18;
+      mesh.userData.skipBotwStyle = true;
 
       this.shaftsGroup.add(mesh);
     }
@@ -274,34 +322,31 @@ export class VolumetricAtmosphereSystem {
     this.uGodRaysEnabled.value = raysOn ? 1.0 : 0.0;
     this.uGodRaysIntensity.value = raysIntensity;
     this.uDustIntensity.value = dustAmt;
-
-    if (this.dustMaterial) {
-      this.dustMaterial.opacity = dustAmt * 0.65;
-    }
   }
 
   public setQuality(tier: TerrainQualityTier): void {
     if (tier === this.qualityTier) return;
     this.qualityTier = tier;
     const isLow = tier === 'performance';
-    const isUltra = tier === 'ultra';
 
-    this.shaftsGroup.visible = !isLow || (this.uGodRaysIntensity.value > 0.05);
-    this.dustPoints.visible = isUltra || tier === 'balanced';
+    this.shaftsGroup.visible = !isLow || this.uGodRaysIntensity.value > 0.05;
+    this.dustMesh.visible = tier === 'ultra' || tier === 'balanced';
+    this.dustMesh.count = tier === 'ultra' ? this.dustCount : Math.round(this.dustCount * 0.65);
   }
 
   public syncAtmosphere(atmo: ComputedAtmosphere, level: GameLevel): void {
     this.isDungeon = level.biome === 'cave' || level.sky === 'cave';
     this.isNight = atmo.nightFactor > 0.55;
+    this.uNightFactor.value = atmo.nightFactor;
 
     if (this.isDungeon) {
       this.shaftsGroup.visible = false;
-      this.dustPoints.visible = false;
+      this.dustMesh.visible = false;
       return;
     }
 
-    this.shaftsGroup.visible = (this.uGodRaysEnabled.value > 0.5) && (this.uGodRaysIntensity.value > 0.01);
-    this.dustPoints.visible = this.uDustIntensity.value > 0.02;
+    this.shaftsGroup.visible = this.uGodRaysEnabled.value > 0.5 && this.uGodRaysIntensity.value > 0.01;
+    this.dustMesh.visible = this.uDustIntensity.value > 0.02;
 
     this.uSunColor.value.copy(atmo.sunColor);
     this.uHorizonColor.value.copy(atmo.horizonColor);
@@ -320,7 +365,7 @@ export class VolumetricAtmosphereSystem {
 
   public update(
     camera: THREE.Camera,
-    dt: number,
+    _dt: number,
     timeSec: number,
     atmo: ComputedAtmosphere,
     heroPosition?: THREE.Vector3
@@ -335,6 +380,7 @@ export class VolumetricAtmosphereSystem {
     const focusX = heroPosition ? heroPosition.x : _camPos.x;
     const focusY = heroPosition ? heroPosition.y : _camPos.y;
     const focusZ = heroPosition ? heroPosition.z : _camPos.z;
+    this.uFocusPos.value.set(focusX, focusY, focusZ);
 
     _sunDir.copy(atmo.sunPos);
     if (_sunDir.lengthSq() < 0.0001) {
@@ -354,62 +400,11 @@ export class VolumetricAtmosphereSystem {
     _antiSunDir.copy(_sunDir).negate();
     _quat.setFromUnitVectors(_up, _antiSunDir);
     this.shaftsGroup.quaternion.copy(_quat);
-
-    if (this.dustPoints.visible && this.dustPositions) {
-      this.dustAccumDt += dt;
-      if (this.dustAccumDt >= 0.032) {
-        const stepDt = this.dustAccumDt;
-        this.dustAccumDt = 0;
-        const posAttr = this.dustGeo.getAttribute('position') as THREE.BufferAttribute;
-        const positions = posAttr.array as Float32Array;
-        const speeds = this.dustSpeeds;
-        const offsets = this.dustOffsets;
-        const r = this.dustRadius;
-        const hSpan = this.dustHeightSpan;
-
-        const windX = this.uWind.value.x * 0.8;
-        const windZ = this.uWind.value.y * 0.8;
-        const stepScale = stepDt * 60;
-
-        for (let i = 0; i < this.dustCount; i++) {
-          const idx = i * 3;
-          const spd = speeds[i] ?? 0.6;
-          const ox = offsets[idx] ?? 0;
-          const oy = offsets[idx + 1] ?? 0;
-          const oz = offsets[idx + 2] ?? 0;
-
-          let px = positions[idx] + (Math.sin(timeSec * spd + ox) * 0.08 + windX * 0.04) * stepScale;
-          let py = positions[idx + 1] + (Math.cos(timeSec * spd * 0.7 + oy) * 0.05 + 0.012) * stepScale;
-          let pz = positions[idx + 2] + (Math.sin(timeSec * spd * 0.8 + oz) * 0.08 + windZ * 0.04) * stepScale;
-
-          const relX = px - focusX;
-          const relY = py - (focusY + 2.5);
-          const relZ = pz - focusZ;
-
-          if (relX > r) px = focusX - r;
-          else if (relX < -r) px = focusX + r;
-
-          if (relY > hSpan * 0.5) py = focusY + 2.5 - hSpan * 0.5;
-          else if (relY < -hSpan * 0.5) py = focusY + 2.5 + hSpan * 0.5;
-
-          if (relZ > r) pz = focusZ - r;
-          else if (relZ < -r) pz = focusZ + r;
-
-          positions[idx] = px;
-          positions[idx + 1] = py;
-          positions[idx + 2] = pz;
-        }
-        posAttr.needsUpdate = true;
-      }
-    }
   }
 
   public dispose(): void {
     if (this.shaftMaterial) this.shaftMaterial.dispose();
-    if (this.dustMaterial) {
-      if (this.dustMaterial.map) this.dustMaterial.map.dispose();
-      this.dustMaterial.dispose();
-    }
+    if (this.dustMaterial) this.dustMaterial.dispose();
     if (this.dustGeo) this.dustGeo.dispose();
 
     while (this.shaftsGroup.children.length > 0) {

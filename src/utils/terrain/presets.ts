@@ -711,7 +711,7 @@ export function applyRiverhavenVillageToTerrain(base: TerrainData): TerrainData 
 }
 
 export function createFloatingIslandTerrain(): TerrainData {
-  const size = 400;
+  const size = 540;
   const worldRadius = 640;
   const width = size + 1;
   const step = (2 * worldRadius) / size;
@@ -776,14 +776,11 @@ export function createFloatingIslandTerrain(): TerrainData {
   const pondRz = 27;
   const pondWaterY = IslandTerrain.waterLevel + 2.35; // +0.70m tranquil hillside spring pond
 
-  const swampCx = -380;
-  const swampCz = 225;
-  const swampPools: { cx: number; cz: number; rx: number; rz: number }[] = [
-    { cx: -395, cz: 282, rx: 32, rz: 24 },
-    { cx: -318, cz: 192, rx: 28, rz: 22 },
-    { cx: -432, cz: 145, rx: 26, rz: 20 },
-  ];
-  const swampWaterY = IslandTerrain.waterLevel + 0.14; // -1.51m murky dark bog water
+  const swampCx = -365;
+  const swampCz = 228;
+  const swampRx = 78;
+  const swampRz = 84;
+  const swampWaterY = IslandTerrain.waterLevel + 0.14; // -1.51m murky dark mire water
 
   // Extended winding west & northeast river extensions connecting IslandRiver to sea cove & lake valley
   const islandRiverCenterZ = (x: number): number =>
@@ -977,35 +974,31 @@ export function createFloatingIslandTerrain(): TerrainData {
         h = h * (1 - dw * 0.78) + gentleDowns * (dw * 0.78);
       }
 
-      // Far West Spooky Swamp Basin & Hummocks
-      const dSwamp = Math.hypot((vx - swampCx) / 170, (vz - swampCz) / 195);
-      if (dSwamp < 1.15) {
-        const sw = 1 - quinticSmooth(Math.max(0, (dSwamp - 0.35) / 0.8));
-        // Undulating mossy swamp hummocks weaving around murky low ground
-        const hummock =
-          -0.25 +
-          fbm(vx * 0.026 + 9.4, vz * 0.026 - 5.1, 3) * 1.55 +
-          Math.sin(vx * 0.045) * Math.cos(vz * 0.042) * 0.55;
-        h = h * (1 - sw) + hummock * sw;
-        if (sw > 0.45) {
-          layer = h < -0.65 ? 8 : 4; // dark clumpy mud & damp swamp moss
-        }
-      }
-
-      // Carve Spooky Swamp Murky Bayou Pools (below swampWaterY = -1.51m)
-      for (const sp of swampPools) {
-        const u = Math.hypot((vx - sp.cx) / sp.rx, (vz - sp.cz) / sp.rz);
-        const wNoise = fbm(vx * 0.07, vz * 0.07, 2) * 0.16;
-        const uu = u + wNoise;
-        if (uu < 1.38) {
-          if (uu < 0.75) {
-            h = swampWaterY - 1.15;
-            layer = 8;
-          } else {
-            const bt = quinticSmooth((uu - 0.75) / (1.38 - 0.75));
-            h = (swampWaterY - 1.15) * (1 - bt) + h * bt;
-            layer = bt < 0.55 ? 8 : 4;
-          }
+      // Concentrated Mirehollow Swamp — continuous knee-deep murky mire basin & squelchy mud banks
+      const swampAng = Math.atan2(vz - swampCz, vx - swampCx);
+      const swampWobble =
+        1 +
+        0.13 * Math.sin(swampAng * 3 - 0.6) +
+        0.08 * Math.cos(swampAng * 5 + 1.1) +
+        fbm(vx * 0.045 + 6.2, vz * 0.045 - 3.4, 2) * 0.12;
+      const uSwamp = Math.hypot(
+        (vx - swampCx) / (swampRx * swampWobble),
+        (vz - swampCz) / (swampRz * swampWobble)
+      );
+      if (uSwamp < 1.28) {
+        // Knee-deep murky mire floor (0.44m..0.78m below swampWaterY) with submerged mud bars
+        const mudRipple =
+          fbm(vx * 0.055 + 9.4, vz * 0.055 - 5.1, 2) * 0.16 +
+          Math.sin(vx * 0.09) * Math.cos(vz * 0.085) * 0.07;
+        const kneeDeepFloor = swampWaterY - 0.60 + mudRipple;
+        if (uSwamp < 0.84) {
+          h = kneeDeepFloor;
+          layer = 8; // dark waterlogged mud & mire silt
+        } else {
+          const bt = quinticSmooth((uSwamp - 0.84) / (1.28 - 0.84));
+          const bankMudH = Math.min(h, swampWaterY + 0.95);
+          h = kneeDeepFloor * (1 - bt) + bankMudH * bt;
+          layer = bt < 0.62 ? 8 : 4; // squelchy mud shoreline transitioning to damp bog moss
         }
       }
 
@@ -1065,6 +1058,15 @@ export function createFloatingIslandTerrain(): TerrainData {
           h = rimTarget * (1 - rt) + h * rt;
           if (rt < 0.55) layer = 4;
         }
+      }
+
+      // Mossy Granite Spring Shelf on East Lip of Whispering Lilypond feeding the Sylvan Spring Cascade
+      const dSpringLedge = Math.hypot((vx - 273) / 14, (vz - 221) / 12);
+      if (dSpringLedge < 1.15) {
+        const lw = 1 - quinticSmooth(Math.max(0, (dSpringLedge - 0.28) / 0.87));
+        const ledgeH = 6.3 + ridgedFbm(vx * 0.06, vz * 0.06, 2) * 1.4;
+        h = h * (1 - lw) + ledgeH * lw;
+        if (lw > 0.42) layer = 2;
       }
 
       // Carve flowing IslandRiver channel cleanly through central valley + connect toward Lake & West cove
@@ -1242,8 +1244,8 @@ export function createFloatingIslandTerrain(): TerrainData {
   levelBridgeAbutment(-144.1, 32.0, 1.38);
   levelBridgeAbutment(-135.9, 17.4, 1.38);
 
-  // Witch's Hollow pad in the Spooky Swamp (-378, 232)
-  levelPlazaCircle(heights, layers, -378, 232, 7.6, 13.5, 0.55, 4, size, worldRadius);
+  // Witch's Hollow mud-bank knoll perched in Mirehollow Swamp (-378, 232)
+  levelPlazaCircle(heights, layers, -378, 232, 6.6, 10.6, swampWaterY + 0.72, 8, size, worldRadius);
   // Wildflower Downs Cottage (-72, 265)
   levelPlazaCircle(heights, layers, -72, 265, 6.8, 12.2, padHeightAt(-72, 265, 3.2), 0, size, worldRadius);
   // Southern Bluff Cottage (74, 345)
@@ -1343,7 +1345,7 @@ export function createFloatingIslandTerrain(): TerrainData {
       z: wz,
       size:
         kind === 'pine'
-          ? 0.98 + hash2(wz, wx) * 0.88
+          ? 0.62 + hash2(wz, wx) * 1.12
           : kind === 'birch'
           ? 0.92 + hash2(wz, wx) * 0.54
           : 0.8 + hash2(wz, wx) * 0.55,
@@ -1363,7 +1365,7 @@ export function createFloatingIslandTerrain(): TerrainData {
       kind: i % 6 === 0 ? 'rock' : i % 7 === 0 ? 'fern' : 'pine',
       x: wx,
       z: wz,
-      size: 0.94 + (i % 4) * 0.22,
+      size: 0.66 + (i % 5) * 0.24,
       rotation: a * 1.3,
     });
   }
@@ -1494,47 +1496,98 @@ export function createFloatingIslandTerrain(): TerrainData {
     });
   }
 
-  // D) Far West Spooky Swamp & Witch's Hollow — thick brooding deadwood forest draped in Spanish moss
-  for (let i = 0; i < 2100; i++) {
+  // D) Concentrated Mirehollow Swamp — ALL swamp trees stand strictly in knee-deep murky water (zero trees on dry swamp land!)
+  for (let i = 0; i < 1100; i++) {
     const a = i * goldenAngle + 1.1;
-    const dist = 12 + Math.sqrt(i / 2100) * 245;
-    const wx = swampCx + Math.cos(a) * dist * 0.98;
-    const wz = swampCz + Math.sin(a) * dist * 1.08;
-    if (wx < -585 || wx > -190 || wz < -60 || wz > 515) continue;
-    if (isClearingPad(wx, wz) || isNearRoad(wx, wz, 4.3)) continue;
+    const dist = 6 + Math.sqrt(i / 1100) * 92;
+    const wx = swampCx + Math.cos(a) * dist * 0.96;
+    const wz = swampCz + Math.sin(a) * dist * 1.04;
+    if (isClearingPad(wx, wz) || isNearRoad(wx, wz, 4.4)) continue;
     const h = sampleH(wx, wz);
-    if (h < swampWaterY - 0.38 || h > 13.5) continue;
     const r = hash2(wx * 2.1, wz * 2.7);
-    const inPoolWater = h < swampWaterY - 0.12;
-    if (inPoolWater) {
-      if (r < 0.55) {
+
+    // Strictly knee-deep murky water band (0.30m..0.95m submerged beneath swampWaterY)
+    const inKneeDeepMire = h <= swampWaterY - 0.30 && h >= swampWaterY - 0.95;
+    if (inKneeDeepMire) {
+      if (r < 0.34) {
+        // Brooding mossy swamp cypress / deadwood rising directly out of knee-deep murky water
         scatter.push({
           id: uid(),
-          kind: r < 0.25 ? 'lilypad' : r < 0.42 ? 'reed' : 'cattail',
+          kind: 'deadTree',
           x: wx,
           z: wz,
-          size: 0.9 + hash2(wz, wx) * 0.42,
+          size: 0.96 + hash2(wz, wx) * 0.72,
+          rotation: (r * Math.PI * 2) % (Math.PI * 2),
+        });
+      } else if (r < 0.62) {
+        scatter.push({
+          id: uid(),
+          kind: r < 0.45 ? 'lilypad' : r < 0.54 ? 'reed' : 'cattail',
+          x: wx,
+          z: wz,
+          size: 0.92 + hash2(wz, wx) * 0.44,
+          rotation: (r * Math.PI * 2) % (Math.PI * 2),
+        });
+      } else if (r < 0.7) {
+        // Half-submerged mossy mire stepping stones
+        scatter.push({
+          id: uid(),
+          kind: 'rock',
+          rockClass: r < 0.67 ? 'rock' : 'boulder',
+          x: wx,
+          z: wz,
+          size: 0.56 + hash2(wz, wx) * 0.55,
           rotation: (r * Math.PI * 2) % (Math.PI * 2),
         });
       }
-    } else {
+    } else if (h > swampWaterY - 0.30 && h <= swampWaterY + 0.95) {
+      // Wet squelchy mud bank rim: low reeds, cattails, ferns & bog mushrooms ONLY (never dry-ground trees!)
+      if (r < 0.48) {
+        scatter.push({
+          id: uid(),
+          kind: r < 0.16 ? 'cattail' : r < 0.3 ? 'reed' : r < 0.4 ? 'fern' : 'mushroom',
+          x: wx,
+          z: wz,
+          size: 0.85 + hash2(wz, wx) * 0.42,
+          rotation: (r * Math.PI * 2) % (Math.PI * 2),
+        });
+      }
+    }
+  }
+
+  // D2) Mirehollow Mud-Bank Fairy Mushroom Clusters & Shoreline Sedges
+  for (let i = 0; i < 220; i++) {
+    const a = i * goldenAngle + 0.63;
+    const dist = 54 + Math.sqrt(i / 220) * 44;
+    const wx = swampCx + Math.cos(a) * dist * 0.96;
+    const wz = swampCz + Math.sin(a) * dist * 1.04;
+    if (isClearingPad(wx, wz) || isNearRoad(wx, wz, 4.4)) continue;
+    const h = sampleH(wx, wz);
+    const r = hash2(wx * 3.1, wz * 1.9);
+    if (h >= swampWaterY - 0.25 && h <= swampWaterY + 0.65) {
       scatter.push({
         id: uid(),
-        kind:
-          r < 0.66
-            ? 'deadTree'
-            : r < 0.79
-            ? 'fern'
-            : r < 0.88
-            ? 'mushroom'
-            : r < 0.94
-            ? 'rock'
-            : 'reed',
+        kind: r < 0.42 ? 'cattail' : r < 0.78 ? 'reed' : 'rock',
+        rockClass: r >= 0.78 ? 'rock' : undefined,
         x: wx,
         z: wz,
-        size: r < 0.66 ? 0.95 + hash2(wz, wx) * 0.72 : 0.85 + hash2(wz, wx) * 0.45,
+        size: r >= 0.78 ? 0.52 + hash2(wz, wx) * 0.42 : 0.96 + hash2(wz, wx) * 0.45,
         rotation: (r * Math.PI * 2) % (Math.PI * 2),
       });
+    } else if (h > swampWaterY + 0.65 && h < 3.5 && r < 0.28) {
+      const ringCount = 3 + (i % 3);
+      const ringR = 0.62 + (i % 4) * 0.2;
+      for (let m = 0; m < ringCount; m++) {
+        const ma = (m / ringCount) * Math.PI * 2 + r * 3.1;
+        scatter.push({
+          id: uid(),
+          kind: 'mushroom',
+          x: wx + Math.cos(ma) * ringR,
+          z: wz + Math.sin(ma) * ringR,
+          size: 0.72 + hash2(wx + m, wz - m) * 0.48,
+          rotation: ma,
+        });
+      }
     }
   }
 
@@ -1560,12 +1613,76 @@ export function createFloatingIslandTerrain(): TerrainData {
       z: wz,
       size:
         kind === 'pine'
-          ? 0.95 + hash2(wz, wx) * 0.85
+          ? 0.58 + hash2(wz, wx) * 1.14
           : kind === 'birch'
           ? 0.9 + hash2(wz, wx) * 0.48
           : 0.82 + hash2(wz, wx) * 0.55,
       rotation: (r * Math.PI * 2) % (Math.PI * 2),
     });
+  }
+
+  // E1b) Alpine Krummholz Timberline (36m-54m) & High-Peak Glacial Granite Scree (45m-84m)
+  for (let i = 0; i < 1650; i++) {
+    const a = i * goldenAngle + 1.91;
+    const dist = 12 + Math.sqrt(i / 1650) * 395;
+    const wx = -85 + Math.cos(a) * dist * 1.18;
+    const wz = -310 + Math.sin(a) * dist * 0.52;
+    if (wx < -545 || wx > 245 || wz < -555 || wz > -135) continue;
+    if (isClearingPad(wx, wz) || isNearRoad(wx, wz, 4.4)) continue;
+    const h = sampleH(wx, wz);
+    if (h < 34) continue;
+    const screeCluster = ridgedFbm(wx * 0.022 + 4.4, wz * 0.022 - 2.1, 2);
+    const r = hash2(wx * 2.71, wz * 1.53);
+    if (h <= 53.5) {
+      // Hardy stunted alpine krummholz pines, mountain scrub & granite outcrops along timberline
+      if (r < 0.44) {
+        scatter.push({
+          id: uid(),
+          kind: 'pine',
+          x: wx,
+          z: wz,
+          size: 0.46 + (1 - Math.min(1, (h - 34) / 20)) * 0.36 + hash2(wz, wx) * 0.22,
+          rotation: (r * Math.PI * 2) % (Math.PI * 2),
+        });
+      } else if (r < 0.58 && h < 45) {
+        scatter.push({
+          id: uid(),
+          kind: 'bush',
+          x: wx,
+          z: wz,
+          size: 0.55 + hash2(wz, wx) * 0.3,
+          rotation: (r * Math.PI * 2) % (Math.PI * 2),
+        });
+      } else if (screeCluster > 0.28 || r > 0.72) {
+        scatter.push({
+          id: uid(),
+          kind: 'rock',
+          rockClass: r > 0.88 ? 'boulder' : 'rock',
+          x: wx,
+          z: wz,
+          size: 0.55 + hash2(wz, wx) * 0.95,
+          rotation: (r * Math.PI * 2) % (Math.PI * 2),
+        });
+      }
+    } else {
+      // High glacial snow crests & sheer mountain ridges: weathered boulders, angular talus & frost pebbles
+      if (screeCluster < 0.22 && r < 0.58) continue;
+      const isBoulder = r > 0.72;
+      const isPebble = r < 0.26;
+      scatter.push({
+        id: uid(),
+        kind: 'rock',
+        rockClass: isBoulder ? 'boulder' : isPebble ? 'pebble' : 'rock',
+        x: wx,
+        z: wz,
+        size: isBoulder
+          ? 0.95 + hash2(wz, wx) * 1.25
+          : isPebble
+          ? 0.22 + hash2(wz, wx) * 0.16
+          : 0.52 + hash2(wz, wx) * 0.58,
+        rotation: (r * Math.PI * 2) % (Math.PI * 2),
+      });
+    }
   }
 
   // F1) Dense Riverhaven Oak Woods — lush storybook oak forests ringing the village & nearby bridges
@@ -1602,7 +1719,7 @@ export function createFloatingIslandTerrain(): TerrainData {
     const wx = Math.cos(a) * dist;
     const wz = Math.sin(a) * dist;
     if (wx > 55 && wz < 58) continue; // NE lake district covered above
-    if (wx < -195 && wz > -55) continue; // Swamp covered above
+    if (Math.hypot((wx - swampCx) / 104, (wz - swampCz) / 112) < 1.0) continue; // Concentrated swamp basin + mud rim covered above
     if (wz < -38 && wx > -555 && wx < 210) continue; // Mountain range covered above
     if (wx > -235 && wx < 420 && wz > 70 && wz < 555) continue; // Wildflower Downs covered above
     if (Math.hypot(wx + 2, wz - 42) < 162) continue; // Village Oak Belt covered above
@@ -1640,6 +1757,183 @@ export function createFloatingIslandTerrain(): TerrainData {
           ? 0.94 + hash2(wz, wx) * 0.68
           : 0.84 + hash2(wz, wx) * 0.48,
       rotation: (r * Math.PI * 2) % (Math.PI * 2),
+    });
+  }
+
+  // F3) Natural Tree Flora Congregation Rules — clumps of grass, rocks, bushes, flowers & ferns naturally gather around ~36% of trees
+  const existingTrees = scatter.filter(
+    (s) => s.kind === 'oak' || s.kind === 'pine' || s.kind === 'birch'
+  );
+  let congregatedTrees = 0;
+  for (let ti = 0; ti < existingTrees.length && congregatedTrees < 480; ti++) {
+    const t = existingTrees[ti];
+    const roll = hash2(t.x * 1.91 + 3.7, t.z * 2.37 - 1.9);
+    if (roll > 0.36) continue;
+    if (Math.hypot((t.x - swampCx) / 104, (t.z - swampCz) / 112) < 1.0) continue;
+    if (isClearingPad(t.x, t.z) || isNearRoad(t.x, t.z, 4.8)) continue;
+    const baseH = sampleH(t.x, t.z);
+    if (baseH < IslandTerrain.waterLevel + 0.65 || baseH > 38) continue;
+    congregatedTrees++;
+
+    const count = 2 + Math.floor(hash2(t.z * 3.11, t.x * 1.73) * 4); // 2..5 organic companions
+    const baseAngle = hash2(t.x * 0.87, t.z * 1.29) * Math.PI * 2;
+    for (let c = 0; c < count; c++) {
+      const ca = baseAngle + (c / count) * Math.PI * 2 + (hash2(t.x + c * 5.3, t.z - c * 3.1) - 0.5) * 0.72;
+      const dist = (1.05 + hash2(t.z - c * 2.7, t.x + c * 4.1) * 1.95) * Math.max(0.85, t.size);
+      const cx = t.x + Math.cos(ca) * dist;
+      const cz = t.z + Math.sin(ca) * dist;
+      if (isClearingPad(cx, cz) || isNearRoad(cx, cz, 3.8) || getFullRiverDist(cx, cz) < 6.5) continue;
+      const ch = sampleH(cx, cz);
+      if (ch < IslandTerrain.waterLevel + 0.4 || Math.abs(ch - baseH) > 2.2) continue;
+
+      const kr = hash2(cx * 2.83, cz * 1.49);
+      let kind: ScatterItem['kind'];
+      let rockClass: ScatterItem['rockClass'] | undefined;
+      let sz: number;
+      if (kr < 0.34) {
+        kind = 'tallGrass';
+        sz = 0.75 + hash2(cz, cx) * 0.58;
+      } else if (kr < 0.54) {
+        kind = 'fern';
+        sz = 0.78 + hash2(cz, cx) * 0.48;
+      } else if (kr < 0.72) {
+        kind = t.kind === 'pine' ? 'rock' : 'flower';
+        rockClass = kind === 'rock' ? (kr < 0.65 ? 'rock' : 'boulder') : undefined;
+        sz = kind === 'rock' ? 0.38 + hash2(cz, cx) * 0.48 : 0.82 + hash2(cz, cx) * 0.38;
+      } else if (kr < 0.87) {
+        kind = kr < 0.81 ? 'bush' : 'berryBush';
+        sz = 0.62 + hash2(cz, cx) * 0.42;
+      } else {
+        kind = 'rock';
+        rockClass = kr < 0.95 ? 'rock' : 'boulder';
+        sz = rockClass === 'boulder' ? 0.62 + hash2(cz, cx) * 0.38 : 0.32 + hash2(cz, cx) * 0.28;
+      }
+      scatter.push({
+        id: uid(),
+        kind,
+        rockClass,
+        x: cx,
+        z: cz,
+        size: sz,
+        rotation: (kr * Math.PI * 2) % (Math.PI * 2),
+      });
+    }
+  }
+
+  // G2) Monumental Truck-Sized Landscape Boulders (3.5m-6.3m) & Companion Rock Outcrops across the island
+  const rockShapes: NonNullable<ScatterItem['rockShape']>[] = ['crag', 'blocky', 'slab', 'cobble'];
+  const rockPatterns: NonNullable<ScatterItem['rockPattern']>[] = ['stratified', 'mossyCracks', 'speckled'];
+  const rockPalettes = ['#7A828C', '#6E757E', '#8A8378', '#6B726D', '#837E77'];
+  let placedBoulderFormations = 0;
+  for (let i = 0; i < 420 && placedBoulderFormations < 118; i++) {
+    const a = i * goldenAngle + 0.41;
+    const dist = 68 + Math.sqrt(i / 420) * 505;
+    const wx = Math.cos(a) * dist;
+    const wz = Math.sin(a) * dist;
+    if (Math.hypot((wx - swampCx) / 96, (wz - swampCz) / 104) < 1.0) continue;
+    if (Math.hypot(wx + 10, wz - 54) < 62) continue; // Keep Riverhaven village square open
+    if (isClearingPad(wx, wz) || isNearRoad(wx, wz, 8.2) || getFullRiverDist(wx, wz) < 9.5) continue;
+    const h = sampleH(wx, wz);
+    if (h < IslandTerrain.waterLevel + 0.85 || h > 56) continue;
+    const r0 = hash2(wx * 1.31, wz * 2.17);
+    const r1 = hash2(wz * 1.79, wx * 0.93);
+    // Favor dramatic outcrops on hillsides, mountain skirts, coastal bluffs & meadow knolls
+    if (h < 4.5 && r0 > 0.56) continue;
+    placedBoulderFormations++;
+
+    // Main truck-sized boulder (diameter ~1.44 * size => size 2.35..4.35 = 3.4m..6.3m wide!)
+    const mainSize = 2.35 + r0 * 2.0;
+    const shape = rockShapes[i % rockShapes.length];
+    const pattern = rockPatterns[(i + 1) % rockPatterns.length];
+    const color = rockPalettes[i % rockPalettes.length];
+    scatter.push({
+      id: uid(),
+      kind: 'rock',
+      rockClass: 'largeBoulder',
+      rockShape: shape,
+      rockPattern: pattern,
+      rockColorHex: color,
+      x: wx,
+      z: wz,
+      size: mainSize,
+      rotation: r1 * Math.PI * 2,
+    });
+
+    // 1-2 slightly smaller companion boulders (2.0m..3.3m) nestled beside the giant boulder
+    const companionCount = r1 > 0.42 ? 2 : 1;
+    for (let c = 0; c < companionCount; c++) {
+      const ca = r1 * Math.PI * 2 + c * 2.15 + 0.45;
+      const compSize = 1.35 + hash2(wx + c * 7.1, wz - c * 4.3) * 0.92;
+      const sep = mainSize * 0.62 + compSize * 0.55;
+      const cx = wx + Math.cos(ca) * sep;
+      const cz = wz + Math.sin(ca) * sep;
+      if (isClearingPad(cx, cz) || isNearRoad(cx, cz, 5.2)) continue;
+      const ch = sampleH(cx, cz);
+      if (ch < IslandTerrain.waterLevel + 0.4) continue;
+      scatter.push({
+        id: uid(),
+        kind: 'rock',
+        rockClass: 'largeBoulder',
+        rockShape: rockShapes[(i + c + 1) % rockShapes.length],
+        rockPattern: pattern,
+        rockColorHex: color,
+        x: cx,
+        z: cz,
+        size: compSize,
+        rotation: (ca + 1.1) % (Math.PI * 2),
+      });
+    }
+
+    // 2-3 hugging grass clumps, ferns, shrubs or field stones grounding the boulder base
+    const accentCount = 2 + (i % 2);
+    for (let k = 0; k < accentCount; k++) {
+      const ka = r0 * Math.PI * 2 + k * 2.25 + 1.1;
+      const rad = mainSize * 0.78 + 0.55 + hash2(wx - k * 3.1, wz + k * 5.7) * 0.95;
+      const ax = wx + Math.cos(ka) * rad;
+      const az = wz + Math.sin(ka) * rad;
+      if (isNearRoad(ax, az, 4.0) || sampleH(ax, az) < IslandTerrain.waterLevel + 0.4) continue;
+      const ak = hash2(ax * 2.1, az * 2.9);
+      scatter.push({
+        id: uid(),
+        kind: ak < 0.42 ? 'tallGrass' : ak < 0.68 ? 'fern' : ak < 0.85 ? 'bush' : 'rock',
+        rockClass: ak >= 0.85 ? 'rock' : undefined,
+        x: ax,
+        z: az,
+        size: ak >= 0.85 ? 0.35 + ak * 0.25 : 0.78 + ak * 0.45,
+        rotation: ka,
+      });
+    }
+  }
+
+  // G) Riverbank Gravel Pebbles, Pondside Lotus Verges & Woodland Understory Micro-Details
+  for (let i = 0; i < 640; i++) {
+    const t = i / 640;
+    const rx = -220 + t * 440;
+    const rzCenter = getFullRiverCenterZ(rx);
+    const side = i % 2 === 0 ? 1 : -1;
+    const r0 = hash2(rx * 1.93, i * 0.71);
+    const r1 = hash2(i * 1.17, rx * 0.83);
+    const bankOff = 4.6 + r0 * 3.8;
+    const wx = rx;
+    const wz = rzCenter + side * bankOff;
+    if (isClearingPad(wx, wz) || Math.hypot(wx - 46, wz - 49.2) < 9.5 || Math.hypot(wx + 140, wz - 24.7) < 9.5) continue;
+    const h = sampleH(wx, wz);
+    if (h < IslandTerrain.waterLevel - 0.15 || h > 10) continue;
+    const kind: ScatterItem['kind'] =
+      r1 < 0.36 ? 'rock' : r1 < 0.62 ? 'reed' : r1 < 0.82 ? 'fern' : r1 < 0.92 ? 'cattail' : 'flower';
+    scatter.push({
+      id: uid(),
+      kind,
+      rockClass: kind === 'rock' ? (r0 < 0.65 ? 'pebble' : 'rock') : undefined,
+      x: wx,
+      z: wz,
+      size:
+        kind === 'rock'
+          ? r0 < 0.65
+            ? 0.19 + r1 * 0.14
+            : 0.42 + r1 * 0.35
+          : 0.82 + r0 * 0.42,
+      rotation: (r0 * Math.PI * 2) % (Math.PI * 2),
     });
   }
 
@@ -1809,30 +2103,30 @@ export function createFloatingIslandTerrain(): TerrainData {
       bankSmoothness: 0.8,
       shoreNoise: 0.18,
     },
-    ...swampPools.map((sp, idx): WaterBodyConfig => ({
-      id: `wb-swamp-bog-${idx + 1}`,
-      name: `Mirehollow Bog Pool ${idx + 1}`,
+    {
+      id: 'wb-swamp-mire',
+      name: 'Mirehollow Murky Mire',
       kind: 'pond',
-      center: [sp.cx, sp.cz],
-      radiusX: sp.rx,
-      radiusZ: sp.rz,
-      width: 10,
+      center: [swampCx, swampCz],
+      radiusX: swampRx,
+      radiusZ: swampRz,
+      width: 14,
       waterLevelOffset: 0.14,
-      waterColor: '#2E3D26',
-      deepMurkColor: '#10170C',
-      opacity: 0.94,
-      clarity: 0.14,
-      murkiness: 0.92,
-      depth: 1.4,
-      foamAmount: 0.06,
-      waveSpeed: 0.18,
-      windRipple: 0.14,
-      flowSpeed: 0.02,
+      waterColor: '#25331E',
+      deepMurkColor: '#0C1309',
+      opacity: 0.96,
+      clarity: 0.08,
+      murkiness: 0.96,
+      depth: 0.74,
+      foamAmount: 0.03,
+      waveSpeed: 0.12,
+      windRipple: 0.1,
+      flowSpeed: 0.01,
       flowAngleDeg: 180,
-      bankSlope: 0.68,
-      bankSmoothness: 0.7,
-      shoreNoise: 0.32,
-    })),
+      bankSlope: 0.65,
+      bankSmoothness: 0.75,
+      shoreNoise: 0.28,
+    },
   ];
 
   // Store authored RoadSplines on terrain so minimap & village walkers follow every island trail

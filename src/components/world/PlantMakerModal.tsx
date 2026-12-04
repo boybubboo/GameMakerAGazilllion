@@ -4038,11 +4038,21 @@ export const PlantMakerModal: React.FC<PlantMakerModalProps> = ({
                       {(
                         [
                           {
+                            key: 'grassCoverage',
+                            label: 'Grass Cover',
+                            min: 0.3,
+                            max: 2.0,
+                            step: 0.05,
+                            defaultVal: 1.0,
+                            fmt: (v: number) => `${Math.round(v * 100)}%`,
+                          },
+                          {
                             key: 'tuftClumpiness',
                             label: 'Tuft Clumpiness',
                             min: 0,
                             max: 1,
                             step: 0.05,
+                            defaultVal: 0.56,
                             fmt: (v: number) => `${Math.round(v * 100)}%`,
                           },
                           {
@@ -4051,28 +4061,31 @@ export const PlantMakerModal: React.FC<PlantMakerModalProps> = ({
                             min: 0,
                             max: 1,
                             step: 0.05,
+                            defaultVal: 0.34,
                             fmt: (v: number) => `${Math.round(v * 100)}%`,
                           },
                           {
                             key: 'bladeHeight',
                             label: 'Blade Height',
-                            min: 0.35,
-                            max: 1.45,
+                            min: 0.25,
+                            max: 1.85,
                             step: 0.05,
+                            defaultVal: 0.44,
                             fmt: (v: number) => `${v.toFixed(2)}m`,
                           },
                           {
                             key: 'bladeWidth',
                             label: 'Blade Width',
-                            min: 0.05,
+                            min: 0.025,
                             max: 0.18,
-                            step: 0.01,
-                            fmt: (v: number) => `${v.toFixed(2)}m`,
+                            step: 0.005,
+                            defaultVal: 0.076,
+                            fmt: (v: number) => `${v.toFixed(3)}m`,
                           },
                         ] as const
                       ).map((ctl) => {
                         const val = Number(
-                          (grassCfg as unknown as Record<string, number>)[ctl.key] ?? 0.5
+                          (grassCfg as unknown as Record<string, number>)[ctl.key] ?? ctl.defaultVal
                         );
                         return (
                           <div key={ctl.key} className="space-y-0.5">

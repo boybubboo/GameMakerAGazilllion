@@ -1074,9 +1074,11 @@ export type GrassQuality = 'off' | 'light' | 'lush' | 'dense' | 'ultra';
 export interface GrassFieldConfig {
   enabled: boolean;
   quality: GrassQuality;
+  /** Overall grass cover density multiplier (0.3..2.0, default 1.0; >1.0 fills meadow gaps and thickens turf) */
+  grassCoverage?: number;
   viewDistance: number; // 30..85m
-  bladeHeight: number; // 0.35..1.45m
-  bladeWidth: number; // 0.05..0.18m
+  bladeHeight: number; // 0.25..1.85m
+  bladeWidth: number; // 0.025..0.18m
   windWaveStrength: number; // 0.2..2.0
   tipGlow: number; // 0..1.2
   interactiveParting: boolean;

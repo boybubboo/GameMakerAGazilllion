@@ -3,7 +3,6 @@ import {
   CANOPY_STYLE_PRESETS,
   EZ_TREE_PRESETS,
   LEAF_SEASON_PRESETS,
-  createDefaultCanopyConfig,
   createDefaultSpeciesConfig,
   resolveSpeciesConfig,
 } from '../data/canopyEnginePresets';
@@ -207,9 +206,41 @@ export function useDefaultTreeStyles(): DefaultTreeStylesPrefs {
 }
 
 /**
- * Builds a complete `StylizedCanopyConfig` incorporating the user's saved default styles
- * for Conifer, Oak, Birch (and Fantasy/Custom if saved). Returns `undefined` if no custom
- * defaults exist and `opts.forceEnable` is not requested.
+ * Built-in BotW Stylized Canopy tree config with Oak (birch leaf shell), Conifer,
+ * and Birch species profiles enabled out of the box.
+ */
+export function createBuiltInDefaultCanopyConfig(
+  rootSpecies: TreeSpeciesType = 'oak',
+  seed = 1042
+): StylizedCanopyConfig {
+  const oakProfile = stripCanopyProfiles(
+    createDefaultSpeciesConfig('oak', { enabled: true, targetTrees: 'matching', seed })
+  );
+  const coniferProfile = stripCanopyProfiles(
+    createDefaultSpeciesConfig('conifer', { enabled: true, targetTrees: 'matching', seed })
+  );
+  const birchProfile = stripCanopyProfiles(
+    createDefaultSpeciesConfig('birch', { enabled: true, targetTrees: 'matching', seed })
+  );
+  const rootBase = createDefaultSpeciesConfig(rootSpecies, {
+    enabled: true,
+    targetTrees: 'matching',
+    seed,
+  });
+  return {
+    ...rootBase,
+    speciesProfiles: {
+      oak: oakProfile,
+      conifer: coniferProfile,
+      birch: birchProfile,
+    },
+  };
+}
+
+/**
+ * Builds a complete `StylizedCanopyConfig` incorporating the built-in BotW defaults
+ * overlaid with the user's saved default styles for Conifer, Oak, Birch (and Fantasy/Custom).
+ * Returns `undefined` only when auto-apply is explicitly disabled and no existing config or forceEnable exists.
  */
 export function buildCanopyConfigFromUserDefaults(
   existing?: StylizedCanopyConfig | null,
@@ -217,24 +248,28 @@ export function buildCanopyConfigFromUserDefaults(
 ): StylizedCanopyConfig | undefined {
   const prefs = loadDefaultTreeStyles();
   const savedEntries = prefs.species;
-  const hasSaved = Object.keys(savedEntries).length > 0;
   const shouldApplyDefaults =
-    hasSaved && (opts?.ignoreAutoApplyFlag || opts?.forceEnable || prefs.autoApplyOnNewMaps);
+    Boolean(opts?.ignoreAutoApplyFlag) || Boolean(opts?.forceEnable) || prefs.autoApplyOnNewMaps;
 
   if (!shouldApplyDefaults && !existing) {
     return undefined;
   }
 
+  const builtinBaseline = createBuiltInDefaultCanopyConfig(
+    existing?.treeType ?? prefs.defaultActiveSpecies ?? 'oak',
+    existing?.seed ?? 1042
+  );
+
   const baseRoot: StylizedCanopyConfig = existing
     ? {
         ...createDefaultSpeciesConfig(existing.treeType ?? 'oak'),
         ...JSON.parse(JSON.stringify(existing)),
+        speciesProfiles: {
+          ...(builtinBaseline.speciesProfiles ?? {}),
+          ...(existing.speciesProfiles ?? {}),
+        },
       }
-    : createDefaultCanopyConfig({
-        treeType: prefs.defaultActiveSpecies ?? 'oak',
-        enabled: true,
-        targetTrees: 'matching',
-      });
+    : builtinBaseline;
 
   if (!shouldApplyDefaults) {
     return baseRoot;
@@ -243,6 +278,7 @@ export function buildCanopyConfigFromUserDefaults(
   const mergedProfiles: Partial<
     Record<TreeSpeciesType, Omit<StylizedCanopyConfig, 'speciesProfiles'>>
   > = {
+    ...(builtinBaseline.speciesProfiles ?? {}),
     ...(baseRoot.speciesProfiles ?? {}),
   };
 
@@ -266,7 +302,11 @@ export function buildCanopyConfigFromUserDefaults(
     ? {
         ...createDefaultSpeciesConfig(rootOverride.treeType ?? rootSpecies),
         ...JSON.parse(JSON.stringify(rootOverride)),
-        enabled: opts?.forceEnable ? true : existing ? existing.enabled || prefs.autoApplyOnNewMaps : true,
+        enabled: opts?.forceEnable
+          ? true
+          : existing
+          ? Boolean(existing.enabled || prefs.autoApplyOnNewMaps)
+          : true,
         targetTrees:
           baseRoot.targetTrees && baseRoot.targetTrees !== 'placedOnly'
             ? baseRoot.targetTrees
@@ -276,7 +316,11 @@ export function buildCanopyConfigFromUserDefaults(
       }
     : {
         ...baseRoot,
-        enabled: opts?.forceEnable ? true : existing ? existing.enabled || prefs.autoApplyOnNewMaps : true,
+        enabled: opts?.forceEnable
+          ? true
+          : existing
+          ? Boolean(existing.enabled || prefs.autoApplyOnNewMaps)
+          : true,
         targetTrees:
           baseRoot.targetTrees && baseRoot.targetTrees !== 'placedOnly'
             ? baseRoot.targetTrees
@@ -319,7 +363,7 @@ export function resolveEffectiveVistaTreeConfig(
           targetTrees: 'matching',
         };
       }
-      return null;
+      return resolveSpeciesConfig(canopyCfg, 'conifer');
     }
     if (target === 'oak') {
       if (species === 'oak') return canopyCfg;
@@ -332,7 +376,7 @@ export function resolveEffectiveVistaTreeConfig(
           targetTrees: 'matching',
         };
       }
-      return null;
+      return resolveSpeciesConfig(canopyCfg, species);
     }
 
     // target === 'matching'
@@ -358,7 +402,7 @@ export function resolveEffectiveVistaTreeConfig(
     return resolveSpeciesConfig(canopyCfg, species);
   }
 
-  // Fallback for levels without an active canopyEngine: still honor saved Default Spawn Trees
+  // Fallback for levels without an active canopyEngine: honor saved defaults or built-in BotW defaults
   const saved = prefs.species[species]?.config;
   if (saved) {
     return {
@@ -367,6 +411,12 @@ export function resolveEffectiveVistaTreeConfig(
       enabled: true,
       targetTrees: 'matching',
     };
+  }
+  if (prefs.autoApplyOnNewMaps) {
+    return createDefaultSpeciesConfig(species, {
+      enabled: true,
+      targetTrees: 'matching',
+    });
   }
   return null;
 }

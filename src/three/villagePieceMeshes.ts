@@ -16,7 +16,8 @@ import {
 import { createSculptedCanopyLobeGeometry } from './treeGeometry';
 import { getProceduralBarkTextures, getProceduralCanopyBaseTextures } from './treeBarkTextures';
 import { buildTaperedCurveTube } from './treeBaseBuilder';
-import { adaptMaterialForVisualStyle } from './botwStyleUtils';
+import { adaptMaterialForVisualStyle, getSharedBotwUniforms } from './botwStyleUtils';
+import { createWaterfallPlungeFoamMaterial, createWaterfallTslMaterial } from './island/waterfalls';
 
 export interface VillageMeshHelpers {
   mulberry32: (seed: number) => () => number;
@@ -229,19 +230,28 @@ export function buildVillagePieceMesh(
         group.add(corbel);
       }
 
-      // Proud half-timber lattice on the jetted bay
+      // Proud half-timber lattice on the jetted bay (sculpted hand-hewn beams)
       for (const px of [-0.96, 0, 0.96]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.22, 0.49), trimWoodMat);
+        const post = new THREE.Mesh(
+          sculptHandCraftedBox(0.16, 2.22, 0.49, 2, 6, 2, seed + px * 17, 0.013),
+          trimWoodMat
+        );
         post.position.set(px, 1.1, overhangZ);
         group.add(post);
       }
       for (const ry of [1.05, 2.12]) {
-        const beam = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.15, 0.5), trimWoodMat);
+        const beam = new THREE.Mesh(
+          sculptHandCraftedBox(2.1, 0.15, 0.5, 6, 2, 2, seed + ry * 23, 0.013, 0.01),
+          trimWoodMat
+        );
         beam.position.set(0, ry, overhangZ);
         group.add(beam);
       }
       for (const side of [-1, 1]) {
-        const diag = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.1, 0.48), trimWoodMat);
+        const diag = new THREE.Mesh(
+          sculptHandCraftedBox(1.14, 0.1, 0.48, 4, 1, 1, seed + side * 31, 0.01),
+          trimWoodMat
+        );
         diag.position.set(side * 0.46, 1.58, overhangZ);
         diag.rotation.z = side * 0.72;
         group.add(diag);
@@ -1287,22 +1297,47 @@ export function buildVillagePieceMesh(
     }
 
     case 'watermillWheel': {
-      // Animated overshot wooden waterwheel mounted on heavy timber A-frames with millrace sluice chute
+      // Animated overshot wooden waterwheel mounted on heavy sculpted timber A-frames with animated TSL millrace sluice & splash
+      const millTime = getSharedBotwUniforms().uTime;
       for (const sx of [-0.72, 0.72]) {
-        const framePost = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.45, 0.18), trimWoodMat);
+        const framePost = new THREE.Mesh(
+          sculptHandCraftedBox(0.19, 2.45, 0.19, 2, 6, 2, seed + sx * 13, 0.012),
+          trimWoodMat
+        );
         framePost.position.set(sx, 1.2, 0);
         group.add(framePost);
       }
-      const sluice = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.22, 1.95), weatheredOakMat);
+      const sluice = new THREE.Mesh(
+        sculptHandCraftedBox(0.8, 0.22, 1.96, 3, 2, 6, seed + 41, 0.014),
+        weatheredOakMat
+      );
       sluice.position.set(0, 3.05, -0.82);
       sluice.rotation.x = 0.18;
-      const waterStreak = new THREE.Mesh(
-        new THREE.BoxGeometry(0.58, 0.08, 1.88),
-        new THREE.MeshStandardMaterial({ color: '#45A2C4', roughness: 0.15, transparent: true, opacity: 0.85 })
-      );
-      waterStreak.position.set(0, 3.16, -0.82);
-      waterStreak.rotation.x = 0.18;
-      group.add(sluice, waterStreak);
+      group.add(sluice);
+
+      const millWaterMat = createWaterfallTslMaterial(millTime, {
+        baseColorHex: '#35A8D4',
+        foamColorHex: '#EDF9FF',
+        flowSpeed: 1.28,
+        opacity: 0.9,
+      });
+      // Flowing millrace channel inside the wooden sluice trough
+      const sluiceStream = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 1.9, 6, 8), millWaterMat);
+      sluiceStream.position.set(0, 3.18, -0.82);
+      sluiceStream.rotation.x = -Math.PI / 2 + 0.18;
+      sluiceStream.userData.skipBotwStyle = true;
+      // Overshot cascade pouring off the sluice lip down over the turning paddles
+      const overshotSpill = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 2.85, 6, 10), millWaterMat);
+      overshotSpill.position.set(0, 1.62, 1.15);
+      overshotSpill.rotation.x = -0.34;
+      overshotSpill.userData.skipBotwStyle = true;
+      // Frothing tailrace plunge foam churning beneath the wheel paddles
+      const tailFoamMat = createWaterfallPlungeFoamMaterial(millTime, '#ECFAFF', 1.18);
+      const tailFoam = new THREE.Mesh(new THREE.CircleGeometry(1.55, 22), tailFoamMat);
+      tailFoam.rotation.x = -Math.PI / 2;
+      tailFoam.position.set(0, 0.08, 0.72);
+      tailFoam.userData.skipBotwStyle = true;
+      group.add(sluiceStream, overshotSpill, tailFoam);
 
       const wheelGroup = new THREE.Group();
       wheelGroup.position.set(0, 1.68, 0);

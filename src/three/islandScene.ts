@@ -102,6 +102,9 @@ import {
   populateWaterDepthTexture,
 } from './island/waterAndMaterials';
 import {
+  getOrBuildRegionalClimateTexture,
+} from './regionalClimateMap';
+import {
   buildCastleScene,
   buildDungeonScene,
   buildScifiScene,
@@ -117,6 +120,9 @@ import {
   buildRiverFishGroup,
   buildWaterBodiesGroup,
 } from './island/cavesAndWaterBodies';
+import {
+  buildWorldWaterfallsGroup,
+} from './island/waterfalls';
 import {
   buildDistantVista,
   buildFallGroundLeavesGroup,
@@ -145,6 +151,7 @@ export {
   computeEffectivePixelRatio,
   createMakerRenderer,
   detectSoftwareGl,
+  disposeOutdoorSceneEnvironment,
   ensureSkyDome,
   initMakerRenderer,
   setupSceneEnvironment,
@@ -161,6 +168,72 @@ export {
   buildWeatherParticles,
   disposeObject3D,
 } from './island/scatterAndVista';
+
+/**
+ * Builds a concentric radial ocean plane with dense vertices across the coastal shore/coves
+ * (0 .. innerDetailRadius) and exponentially expanding rings out to far horizon.
+ */
+function createConcentricOceanGeometry(
+  innerDetailRadius: number,
+  outerRadius: number,
+  angularSegs = 72
+): THREE.BufferGeometry {
+  const innerRings = 44;
+  const outerRings = 16;
+  const radii: number[] = [0];
+  for (let i = 1; i <= innerRings; i++) {
+    const t = i / innerRings;
+    // Slightly tighter ring spacing near shore coves
+    radii.push(innerDetailRadius * Math.pow(t, 1.05));
+  }
+  const safeOuter = Math.max(innerDetailRadius + 40, outerRadius);
+  for (let i = 1; i <= outerRings; i++) {
+    const t = i / outerRings;
+    radii.push(innerDetailRadius + (safeOuter - innerDetailRadius) * Math.pow(t, 2.2));
+  }
+
+  const positions: number[] = [0, 0, 0];
+  const normals: number[] = [0, 1, 0];
+  const uvs: number[] = [0.5, 0.5];
+  const indices: number[] = [];
+
+  for (let r = 1; r < radii.length; r++) {
+    const rad = radii[r];
+    for (let s = 0; s <= angularSegs; s++) {
+      const a = (s / angularSegs) * Math.PI * 2;
+      const x = Math.cos(a) * rad;
+      const z = Math.sin(a) * rad;
+      positions.push(x, 0, z);
+      normals.push(0, 1, 0);
+      uvs.push(0.5 + (x / (safeOuter * 2)), 0.5 + (z / (safeOuter * 2)));
+    }
+  }
+
+  // Center fan triangles
+  for (let s = 0; s < angularSegs; s++) {
+    indices.push(0, 1 + s + 1, 1 + s);
+  }
+  // Concentric quad rings
+  const ringStride = angularSegs + 1;
+  for (let r = 1; r < radii.length - 1; r++) {
+    const baseA = 1 + (r - 1) * ringStride;
+    const baseB = 1 + r * ringStride;
+    for (let s = 0; s < angularSegs; s++) {
+      const a0 = baseA + s;
+      const a1 = baseA + s + 1;
+      const b0 = baseB + s;
+      const b1 = baseB + s + 1;
+      indices.push(a0, a1, b0, a1, b1, b0);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  return geo;
+}
 
 export function buildIslandMesh(
   level: GameLevel,
@@ -214,9 +287,10 @@ export function buildIslandMesh(
     : (level.worldRadius && level.worldRadius > 0 ? level.worldRadius : getTerrainRadius(terrain));
 
   const renderSize = TERRAIN_RENDER_SIZE;
-  const waterDepthTexSize = worldRadius > 300 ? 384 : 256;
+  const waterDepthTexSize = worldRadius > 300 ? 768 : 384;
   const initialQuality = options?.terrainQuality ?? 'balanced';
   syncTerrainAtmosphereQuality(initialQuality);
+  const regionalClimateTex = getOrBuildRegionalClimateTexture(terrain);
 
   const terrainMatBundle = createTerrainMaterial(
     biome.ground,
@@ -230,7 +304,10 @@ export function buildIslandMesh(
     worldMapContext,
     terrain.tallGrassPatchColor ?? '#76BD44',
     terrain.proceduralConfig,
-    initialQuality
+    initialQuality,
+    0.92,
+    regionalClimateTex,
+    worldRadius
   );
   terrainMatBundle.updateUnderlayerUniforms(level.grass?.underlayerContrast ?? 0.92);
 
@@ -276,8 +353,11 @@ export function buildIslandMesh(
   const oceanPlaneSize = isWorldMapMode
     ? Math.max(4800, worldRadius * 7.2, vistaExtRadius * 2.3)
     : Math.max(1150, worldRadius * 6.5, vistaExtRadius * 2.4);
-  const waterGeo = new THREE.PlaneGeometry(oceanPlaneSize, oceanPlaneSize, 72, 72);
-  waterGeo.rotateX(-Math.PI / 2);
+  const waterGeo = createConcentricOceanGeometry(
+    worldRadius + 80,
+    oceanPlaneSize * 0.5,
+    isWorldMapMode ? 56 : 72
+  );
   const waterNormal = atlas.waterNormal;
   waterNormal.repeat.set(
     isWorldMapMode ? 175 : Math.max(42, Math.round((worldRadius / IslandTerrain.radius) * 42)),
@@ -455,6 +535,12 @@ export function buildIslandMesh(
   );
   if (waterBodyGroupBundle.group.children.length > 0) {
     islandGroup.add(waterBodyGroupBundle.group);
+  }
+
+  // Animated TSL Waterfalls + Churning Plunge-Pool Foam
+  const waterfallsGroup = buildWorldWaterfallsGroup(terrain, timeUniform, style);
+  if (waterfallsGroup) {
+    islandGroup.add(waterfallsGroup);
   }
 
   // Procedural Dirt, Shore & Trail Pebble Scatter
@@ -927,7 +1013,10 @@ export function buildIslandMesh(
         worldMapContext,
         terrain.tallGrassPatchColor ?? '#76BD44',
         terrain.proceduralConfig,
-        options?.terrainQuality ?? 'balanced'
+        options?.terrainQuality ?? 'balanced',
+        level.grass?.underlayerContrast ?? 0.92,
+        regionalClimateTex,
+        worldRadius
       );
       chunkedTerrain.setMaterial(refreshedBundle.material);
       handles.updateMountainUniforms = refreshedBundle.updateMountainUniforms;

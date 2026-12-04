@@ -2214,16 +2214,17 @@ export const WorldDomainInspector: React.FC<WorldDomainInspectorProps> = ({
               </div>
 
               {[
-                { key: 'mixNoiseScale', label: 'Dual-Tone Mix Scale', min: 0.2, max: 3, step: 0.1, fmt: (v: number) => `${v.toFixed(1)}×` },
-                { key: 'carexMix', label: 'Tall Carex / Sedge Mix', min: 0, max: 1, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%` },
-                { key: 'tuftClumpiness', label: 'Tuft Clumpiness', min: 0, max: 1, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%` },
-                { key: 'bladeHeight', label: 'Blade Height', min: 0.35, max: 1.45, step: 0.05, fmt: (v: number) => `${v.toFixed(2)}m` },
-                { key: 'bladeWidth', label: 'Blade Width', min: 0.05, max: 0.18, step: 0.01, fmt: (v: number) => `${v.toFixed(2)}m` },
-                { key: 'viewDistance', label: 'View Distance LOD', min: 30, max: 85, step: 2, fmt: (v: number) => `${Math.round(v)}m` },
-                { key: 'windWaveStrength', label: 'Wind Wave Flow', min: 0.2, max: 2.0, step: 0.1, fmt: (v: number) => `${Math.round(v * 100)}%` },
-                { key: 'tipGlow', label: 'Tip Sun Glow', min: 0, max: 1.2, step: 0.05, fmt: (v: number) => `${Math.round(v * 100)}%` },
+                { key: 'grassCoverage', label: 'Grass Cover', min: 0.3, max: 2.0, step: 0.05, defaultVal: 1.0, fmt: (v: number) => `${Math.round(v * 100)}%` },
+                { key: 'mixNoiseScale', label: 'Dual-Tone Mix Scale', min: 0.2, max: 3, step: 0.1, defaultVal: 1.0, fmt: (v: number) => `${v.toFixed(1)}×` },
+                { key: 'carexMix', label: 'Tall Carex / Sedge Mix', min: 0, max: 1, step: 0.05, defaultVal: 0.34, fmt: (v: number) => `${Math.round(v * 100)}%` },
+                { key: 'tuftClumpiness', label: 'Tuft Clumpiness', min: 0, max: 1, step: 0.05, defaultVal: 0.56, fmt: (v: number) => `${Math.round(v * 100)}%` },
+                { key: 'bladeHeight', label: 'Blade Height', min: 0.25, max: 1.85, step: 0.05, defaultVal: 0.44, fmt: (v: number) => `${v.toFixed(2)}m` },
+                { key: 'bladeWidth', label: 'Blade Width', min: 0.025, max: 0.18, step: 0.005, defaultVal: 0.076, fmt: (v: number) => `${v.toFixed(3)}m` },
+                { key: 'viewDistance', label: 'View Distance LOD', min: 30, max: 85, step: 2, defaultVal: 60, fmt: (v: number) => `${Math.round(v)}m` },
+                { key: 'windWaveStrength', label: 'Wind Wave Flow', min: 0.2, max: 2.0, step: 0.1, defaultVal: 1.0, fmt: (v: number) => `${Math.round(v * 100)}%` },
+                { key: 'tipGlow', label: 'Tip Sun Glow', min: 0, max: 1.2, step: 0.05, defaultVal: 0.68, fmt: (v: number) => `${Math.round(v * 100)}%` },
               ].map((s) => {
-                const val = Number((grassCfg as unknown as Record<string, number>)[s.key] ?? 0.5);
+                const val = Number((grassCfg as unknown as Record<string, number>)[s.key] ?? s.defaultVal);
                 return (
                   <label key={s.key} className="block space-y-0.5">
                     <div className="flex justify-between text-[11px] font-semibold">

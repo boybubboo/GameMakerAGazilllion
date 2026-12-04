@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export interface TerrainTextureAtlas {
   grass: THREE.CanvasTexture;
+  grassBump: THREE.CanvasTexture;
   sand: THREE.CanvasTexture;
   rock: THREE.CanvasTexture;
   snow: THREE.CanvasTexture;
@@ -75,53 +76,105 @@ function finishDataTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
   return tex;
 }
 
-function createGrassTexture(): THREE.CanvasTexture {
-  const size = 256;
+function createGrassTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTexture } {
+  const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
+  const [bumpCanvas, bCtx] = makeTileCanvas(size);
   const rand = mulberry32(101);
 
-  ctx.fillStyle = '#FFFFFF';
+  // Immediate lush painterly fallback for frame 0 while grassseamless_bcb2015e.jpg loads
+  ctx.fillStyle = '#5CA83A';
   ctx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#686868';
+  bCtx.fillRect(0, 0, size, size);
 
-  // Clean broad painterly grass patches so biome tinting multiplies cleanly without noise
-  for (let i = 0; i < 140; i++) {
+  for (let i = 0; i < 220; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 18 + rand() * 34;
-    const v = Math.round(230 + rand() * 22);
-    ctx.fillStyle = `rgba(${v}, ${Math.min(255, v + 5)}, ${v - 4}, 0.22)`;
-    const minX = x - r;
-    const maxX = x + r;
-    const minY = y - r;
-    const maxY = y + r;
-    drawWrappedBounds(size, minX, maxX, minY, maxY, (ox, oy) => {
+    const r = 24 + rand() * 44;
+    const g = Math.round(145 + rand() * 52);
+    ctx.fillStyle = `rgba(${Math.round(g * 0.56)}, ${g}, ${Math.round(g * 0.36)}, 0.24)`;
+    drawWrappedBounds(size, x - r, x + r, y - r, y + r, (ox, oy) => {
       ctx.beginPath();
       ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
       ctx.fill();
     });
   }
 
-  // Stylized soft blade strokes
-  for (let i = 0; i < 260; i++) {
+  for (let i = 0; i < 650; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const len = 8 + rand() * 10;
-    const tilt = (rand() - 0.5) * 6;
-    const bright = rand() > 0.45;
-    ctx.strokeStyle = bright ? 'rgba(255,255,244,0.32)' : 'rgba(182,204,172,0.28)';
-    ctx.lineWidth = 2.0 + rand() * 1.4;
+    const len = 12 + rand() * 18;
+    const tilt = (rand() - 0.5) * 10;
+    const bright = rand() > 0.42;
+    ctx.strokeStyle = bright ? 'rgba(154,214,84,0.45)' : 'rgba(62,118,42,0.38)';
+    ctx.lineWidth = 2.4 + rand() * 2.0;
     ctx.lineCap = 'round';
-    const minX = Math.min(x, x + tilt) - 2;
-    const maxX = Math.max(x, x + tilt) + 2;
-    drawWrappedBounds(size, minX, maxX, y - len - 2, y + 2, (ox, oy) => {
+    bCtx.strokeStyle = bright ? 'rgba(225,225,225,0.45)' : 'rgba(55,55,55,0.35)';
+    bCtx.lineWidth = ctx.lineWidth;
+    bCtx.lineCap = 'round';
+    const minX = Math.min(x, x + tilt) - 3;
+    const maxX = Math.max(x, x + tilt) + 3;
+    drawWrappedBounds(size, minX, maxX, y - len - 3, y + 3, (ox, oy) => {
       ctx.beginPath();
       ctx.moveTo(x + ox, y + oy);
       ctx.lineTo(x + ox + tilt, y + oy - len);
       ctx.stroke();
+      bCtx.beginPath();
+      bCtx.moveTo(x + ox, y + oy);
+      bCtx.lineTo(x + ox + tilt, y + oy - len);
+      bCtx.stroke();
     });
   }
 
-  return finishColorTexture(canvas);
+  const map = finishColorTexture(canvas);
+  const bump = finishDataTexture(bumpCanvas);
+
+  // Load user-provided seamless painterly grass ground texture and derive tactile grass-blade bump map
+  if (typeof Image !== 'undefined') {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        ctx.clearRect(0, 0, size, size);
+        ctx.drawImage(img, 0, 0, size, size);
+        const srcData = ctx.getImageData(0, 0, size, size);
+        const px = srcData.data;
+        const bumpImg = bCtx.createImageData(size, size);
+        const bpx = bumpImg.data;
+
+        for (let i = 0; i < px.length; i += 4) {
+          const r = px[i];
+          const g = px[i + 1];
+          const b = px[i + 2];
+
+          // Luminance for bump height (bright sunlit blades protrude, shadowed crevices recede)
+          const lum = 0.24 * r + 0.64 * g + 0.12 * b;
+          const bumpVal = Math.max(0, Math.min(255, Math.round((lum - 36) * 1.45)));
+          bpx[i] = bumpVal;
+          bpx[i + 1] = bumpVal;
+          bpx[i + 2] = bumpVal;
+          bpx[i + 3] = 255;
+
+          // Gently lift deep crevices & balance dynamic range so terrain lighting + shadows never crush the grass black
+          const lift = Math.max(0, 1 - lum / 170) * 0.34;
+          px[i] = Math.min(255, Math.round(r * (1 - lift) + 86 * lift));
+          px[i + 1] = Math.min(255, Math.round(g * (1 - lift) + 132 * lift));
+          px[i + 2] = Math.min(255, Math.round(b * (1 - lift) + 64 * lift));
+        }
+
+        ctx.putImageData(srcData, 0, 0);
+        bCtx.putImageData(bumpImg, 0, 0);
+        map.needsUpdate = true;
+        bump.needsUpdate = true;
+      } catch {
+        // Keep procedural fallback if canvas readback is unavailable
+      }
+    };
+    img.src = '/assets/aistudio/grassseamless_bcb2015e.jpg';
+  }
+
+  return { map, bump };
 }
 
 function createMossTexture(): THREE.CanvasTexture {
@@ -215,55 +268,131 @@ function createSandTexture(): THREE.CanvasTexture {
 }
 
 function createRockTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(404);
 
-  // Clean cool slate-blue stone base matching stylized faceted cliffs
-  ctx.fillStyle = '#8992A6';
+  // Weathered alpine granite base (cool neutral slate-grey with warm stone undertone)
+  ctx.fillStyle = '#7E8694';
   ctx.fillRect(0, 0, size, size);
 
-  // Large angular low-contrast stone planes (no harsh 1px grid lines)
-  for (let i = 0; i < 65; i++) {
+  // Soft painterly broad mineral washes (breaks up any tile monotony)
+  for (let i = 0; i < 110; i++) {
     const cx = rand() * size;
     const cy = rand() * size;
-    const rx = 20 + rand() * 38;
-    const ry = 14 + rand() * 28;
-    const lum = Math.round(122 + rand() * 44);
-    ctx.fillStyle = `rgba(${lum}, ${lum + 6}, ${Math.min(255, lum + 18)}, 0.45)`;
-    drawWrappedBounds(size, cx - rx, cx + rx * 0.85, cy - ry, cy + ry * 0.85, (ox, oy) => {
+    const rx = 38 + rand() * 78;
+    const ry = 22 + rand() * 48;
+    const rot = (rand() - 0.5) * 0.7;
+    const warm = rand() > 0.56;
+    const lum = Math.round(108 + rand() * 48);
+    ctx.fillStyle = warm
+      ? `rgba(${lum + 8}, ${lum + 3}, ${lum - 4}, 0.24)`
+      : `rgba(${lum - 6}, ${lum}, ${Math.min(255, lum + 12)}, 0.26)`;
+    const pad = Math.max(rx, ry) + 4;
+    drawWrappedBounds(size, cx - pad, cx + pad, cy - pad, cy + pad, (ox, oy) => {
       ctx.beginPath();
-      ctx.moveTo(cx + ox - rx, cy + oy);
-      ctx.lineTo(cx + ox - rx * 0.25, cy + oy - ry);
-      ctx.lineTo(cx + ox + rx * 0.85, cy + oy - ry * 0.45);
-      ctx.lineTo(cx + ox + rx * 0.6, cy + oy + ry * 0.85);
-      ctx.closePath();
+      ctx.ellipse(cx + ox, cy + oy, rx, ry, rot, 0, Math.PI * 2);
       ctx.fill();
     });
+  }
+
+  // Organic layered fractured rock faces with soft sunlit upper ledges & cool crevices
+  for (let i = 0; i < 95; i++) {
+    const cx = rand() * size;
+    const cy = rand() * size;
+    const rx = 24 + rand() * 52;
+    const ry = 14 + rand() * 30;
+    const lum = Math.round(98 + rand() * 58);
+    const coolBias = Math.round((rand() - 0.35) * 14);
+    const j1 = (rand() - 0.5) * 0.32;
+    const j2 = (rand() - 0.5) * 0.32;
+    const j3 = (rand() - 0.5) * 0.32;
+    const pad = Math.max(rx, ry) * 1.25 + 6;
+    drawWrappedBounds(size, cx - pad, cx + pad, cy - pad, cy + pad, (ox, oy) => {
+      ctx.beginPath();
+      ctx.moveTo(cx + ox - rx * (0.95 + j1), cy + oy + ry * 0.08);
+      ctx.lineTo(cx + ox - rx * (0.35 - j2), cy + oy - ry * (0.92 + j3));
+      ctx.lineTo(cx + ox + rx * (0.48 + j1), cy + oy - ry * (0.76 - j2));
+      ctx.lineTo(cx + ox + rx * (0.96 - j3), cy + oy - ry * 0.05);
+      ctx.lineTo(cx + ox + rx * (0.58 + j2), cy + oy + ry * (0.86 + j1));
+      ctx.lineTo(cx + ox - rx * (0.42 - j3), cy + oy + ry * (0.78 - j1));
+      ctx.closePath();
+      ctx.fillStyle = `rgba(${lum - coolBias}, ${lum}, ${Math.min(255, lum + coolBias + 8)}, 0.34)`;
+      ctx.fill();
+
+      // Subtle sunlit upper rim & recessed underside crevice
+      ctx.strokeStyle = 'rgba(218, 224, 234, 0.16)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx + ox - rx * (0.88 + j1), cy + oy);
+      ctx.lineTo(cx + ox - rx * (0.35 - j2), cy + oy - ry * (0.88 + j3));
+      ctx.lineTo(cx + ox + rx * (0.48 + j1), cy + oy - ry * (0.72 - j2));
+      ctx.stroke();
+    });
+  }
+
+  // Subtle undulating sedimentary fissure lines (fully periodic in X)
+  for (let i = 0; i < 18; i++) {
+    const baseY = ((i + rand() * 0.7) / 18) * size;
+    const amp1 = 6 + rand() * 14;
+    const amp2 = 3 + rand() * 7;
+    const ph1 = rand() * Math.PI * 2;
+    const ph2 = rand() * Math.PI * 2;
+    const isLight = i % 3 === 0;
+    for (const oy of [-size, 0, size]) {
+      if (oy < 0 && baseY + amp1 + amp2 <= size) continue;
+      if (oy > 0 && baseY - amp1 - amp2 >= 0) continue;
+      ctx.strokeStyle = isLight ? 'rgba(196, 204, 216, 0.18)' : 'rgba(54, 60, 72, 0.24)';
+      ctx.lineWidth = 1.4 + rand() * 2.2;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 12) {
+        const t = (x / size) * Math.PI * 2;
+        const y = baseY + oy + Math.sin(t + ph1) * amp1 + Math.cos(t * 2 + ph2) * amp2;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
   }
 
   return finishColorTexture(canvas);
 }
 
 function createSnowTexture(): THREE.CanvasTexture {
-  const size = 256;
+  const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(505);
 
-  ctx.fillStyle = '#F2F7FE';
+  ctx.fillStyle = '#EFF5FC';
   ctx.fillRect(0, 0, size, size);
 
-  for (let i = 0; i < 90; i++) {
+  // Soft layered wind-swept snow drifts & powdery hollows (seamless, zero sharp edges)
+  for (let i = 0; i < 140; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rx = 24 + rand() * 40;
-    const ry = 10 + rand() * 16;
-    ctx.fillStyle = rand() > 0.45 ? 'rgba(255,255,255,0.52)' : 'rgba(202,220,242,0.34)';
-    const pad = Math.max(rx, ry);
+    const rx = 38 + rand() * 82;
+    const ry = 16 + rand() * 34;
+    const rot = 0.22 + (rand() - 0.5) * 0.36;
+    const isCrest = rand() > 0.45;
+    const pad = Math.max(rx, ry) + 4;
     drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
+      const grad = ctx.createRadialGradient(x + ox, y + oy, 2, x + ox, y + oy, rx);
+      if (isCrest) {
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.44)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+      } else {
+        grad.addColorStop(0, 'rgba(196, 214, 238, 0.28)');
+        grad.addColorStop(1, 'rgba(196, 214, 238, 0.0)');
+      }
+      ctx.save();
+      ctx.translate(x + ox, y + oy);
+      ctx.rotate(rot);
+      ctx.scale(1, ry / rx);
+      ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.ellipse(x + ox, y + oy, rx, ry, 0.25, 0, Math.PI * 2);
+      ctx.arc(0, 0, rx, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     });
   }
 
@@ -1051,114 +1180,191 @@ function createPineBarkTextures(): { map: THREE.CanvasTexture; bump: THREE.Canva
   const [bCanvas, bCtx] = makeTileCanvas(size);
   const rand = mulberry32(1515);
 
-  // Deep conifer bark crevice base (modeled on Reference Images 4 & 8)
-  ctx.fillStyle = '#2A160B';
+  // Deep dark carved conifer crevice base (inspired by warm stylized interlocking wood-bark plates)
+  ctx.fillStyle = '#25140A';
   ctx.fillRect(0, 0, size, size);
-  bCtx.fillStyle = '#1C1C1C';
+  bCtx.fillStyle = '#181818';
   bCtx.fillRect(0, 0, size, size);
 
-  // Interlocking irregular vertical conifer bark plates (staggered per column so rows never form horizontal layers!)
-  const cols = 9;
-  const colW = size / cols;
+  // Non-uniform variable-width columns summing exactly to 1.0 (organic wide slabs + slim flanking strips!)
+  const colWeights = [0.145, 0.088, 0.132, 0.168, 0.096, 0.128, 0.085, 0.158];
+  const colStarts: number[] = [];
+  const colWidths: number[] = [];
+  let accumX = 0;
+  for (const w of colWeights) {
+    colStarts.push(accumX);
+    colWidths.push(w * size);
+    accumX += w * size;
+  }
 
-  for (let c = 0; c < cols; c++) {
-    const platesInCol = 3 + (c % 2);
-    const colStartY = ((c * 0.37 + rand() * 0.21) % 1.0) * size;
+  for (let c = 0; c < colWeights.length; c++) {
+    const cw = colWidths[c];
+    const cxBase = colStarts[c] + cw * 0.5;
+    const platesInCol = cw > 70 ? 2 + (c % 2) : 3 + (c % 2);
+    const colStartY = ((c * 0.373 + rand() * 0.19) % 1.0) * size;
     let curY = colStartY;
 
     for (let p = 0; p < platesInCol; p++) {
       const isLast = p === platesInCol - 1;
       const avgH = size / platesInCol;
-      const spanH = isLast ? size - (curY - colStartY) : avgH * (0.78 + rand() * 0.44);
+      const spanH = isLast ? size - (curY - colStartY) : avgH * (0.74 + rand() * 0.52);
       const cy = (curY + spanH * 0.5) % size;
       curY += spanH;
 
-      const cx = (c + 0.5) * colW + (rand() - 0.5) * 6;
-      const pw = colW * (0.43 + rand() * 0.08);
-      const ph = (spanH - 7) * 0.5;
+      const cx = cxBase + (rand() - 0.5) * 2.4;
+      const pw = (cw - 3.2) * 0.5;
+      const ph = (spanH - 4.2) * 0.5;
       const phase = rand() * Math.PI * 2;
+      const topSlope = (rand() - 0.5) * 9.0;
+      const botSlope = (rand() - 0.5) * 9.0;
+      const sideWave = (rand() - 0.5) * Math.min(5.5, pw * 0.22);
 
-      // Multi-tone palette inspired by Image 4 (warm terracotta-cinnamon, rich mid-bark, and mossy grey-umber)
-      const paletteRoll = (c * 3 + p * 5) % 5;
-      const rTone =
-        paletteRoll === 0
-          ? Math.round(154 + rand() * 22)
-          : paletteRoll === 1
-          ? Math.round(108 + rand() * 18)
-          : Math.round(126 + rand() * 28);
-      const gTone =
-        paletteRoll === 0
-          ? Math.round(96 + rand() * 16)
-          : paletteRoll === 1
-          ? Math.round(92 + rand() * 14)
-          : Math.round(78 + rand() * 18);
-      const bTone =
-        paletteRoll === 0
-          ? Math.round(62 + rand() * 12)
-          : paletteRoll === 1
-          ? Math.round(74 + rand() * 12)
-          : Math.round(48 + rand() * 14);
-      const bumpVal = Math.round(162 + rand() * 64);
+      // Warm amber-cedar stylized palette with subtle natural per-plate warmth variation
+      const toneShift = (rand() - 0.5) * 24;
+      const rTone = Math.round(THREE.MathUtils.clamp(146 + toneShift, 114, 178));
+      const gTone = Math.round(THREE.MathUtils.clamp(100 + toneShift * 0.72, 74, 128));
+      const bTone = Math.round(THREE.MathUtils.clamp(64 + toneShift * 0.48, 44, 88));
+      const bumpVal = Math.round(176 + rand() * 54);
+      const hasSplit = pw > 24 && rand() > 0.38;
+      const splitFromBot = rand() > 0.45;
+      const splitOffX = (rand() - 0.5) * pw * 0.55;
+      const splitDepth = ph * (0.36 + rand() * 0.34);
+      const hasPinKnot = rand() > 0.42;
+      const knotOffX = (rand() - 0.5) * pw * 0.7;
+      const knotOffY = (rand() - 0.5) * ph * 0.6;
 
-      const tracePlate = (target: CanvasRenderingContext2D, ox: number, oy: number) => {
+      const traceSlab = (target: CanvasRenderingContext2D, ox: number, oy: number, inset = 0) => {
         const x = cx + ox;
         const y = cy + oy;
-        const topShift = Math.sin(phase) * pw * 0.22;
-        const botShift = Math.cos(phase * 1.3) * pw * 0.22;
-        const midBulge = Math.sin(phase * 2.1) * pw * 0.14;
+        const w = Math.max(4, pw - inset);
+        const h = Math.max(8, ph - inset);
+        const r = Math.min(7, w * 0.34);
         target.beginPath();
-        target.moveTo(x + topShift - pw * 0.42, y - ph);
-        target.lineTo(x + topShift + pw * 0.48, y - ph + ph * 0.06);
-        target.lineTo(x + pw + midBulge, y - ph * 0.34);
-        target.lineTo(x + pw * 0.94 - midBulge, y + ph * 0.38);
-        target.lineTo(x + botShift + pw * 0.45, y + ph - ph * 0.06);
-        target.lineTo(x + botShift - pw * 0.48, y + ph);
-        target.lineTo(x - pw * 0.94 + midBulge, y + ph * 0.34);
-        target.lineTo(x - pw - midBulge, y - ph * 0.36);
+        target.moveTo(x - w + r, y - h + topSlope);
+        target.quadraticCurveTo(x, y - h + topSlope * 0.35 - 1.5, x + w - r, y - h - topSlope);
+        target.quadraticCurveTo(x + w, y - h - topSlope + r * 0.5, x + w + sideWave * 0.4, y - h * 0.35);
+        target.bezierCurveTo(
+          x + w - sideWave,
+          y - h * 0.05,
+          x + w + sideWave * 0.8,
+          y + h * 0.42,
+          x + w - r * 0.3,
+          y + h + botSlope - r
+        );
+        target.quadraticCurveTo(x + w - r * 0.4, y + h + botSlope, x + w - r * 1.4, y + h + botSlope);
+        target.quadraticCurveTo(x, y + h + botSlope * 0.35 + 1.5, x - w + r * 1.4, y + h - botSlope);
+        target.quadraticCurveTo(x - w + r * 0.2, y + h - botSlope, x - w - sideWave * 0.3, y + h * 0.4);
+        target.bezierCurveTo(
+          x - w + sideWave,
+          y + h * 0.04,
+          x - w - sideWave * 0.7,
+          y - h * 0.42,
+          x - w + r,
+          y - h + topSlope
+        );
         target.closePath();
       };
 
-      drawWrappedBounds(size, cx - pw - 6, cx + pw + 6, cy - ph - 6, cy + ph + 6, (ox, oy) => {
-        tracePlate(ctx, ox, oy);
-        ctx.fillStyle = `rgb(${rTone}, ${gTone}, ${bTone})`;
+      drawWrappedBounds(size, cx - pw - 10, cx + pw + 10, cy - ph - 12, cy + ph + 12, (ox, oy) => {
+        // Recessed crevice shadow beneath bark slab
+        traceSlab(ctx, ox + 2.5, oy + 3.2, 0);
+        ctx.fillStyle = 'rgba(24, 12, 5, 0.92)';
+        ctx.fill();
+
+        // Main sculpted bark plate with subtle horizontal cylindrical shading
+        traceSlab(ctx, ox, oy, 0);
+        const grad = ctx.createLinearGradient(cx + ox - pw, cy + oy, cx + ox + pw, cy + oy);
+        grad.addColorStop(0.0, `rgb(${Math.min(255, rTone + 26)}, ${Math.min(255, gTone + 20)}, ${Math.min(255, bTone + 12)})`);
+        grad.addColorStop(0.32, `rgb(${rTone}, ${gTone}, ${bTone})`);
+        grad.addColorStop(0.82, `rgb(${Math.max(0, rTone - 18)}, ${Math.max(0, gTone - 15)}, ${Math.max(0, bTone - 12)})`);
+        grad.addColorStop(1.0, `rgb(${Math.max(0, rTone - 38)}, ${Math.max(0, gTone - 30)}, ${Math.max(0, bTone - 22)})`);
+        ctx.fillStyle = grad;
         ctx.fill();
 
         ctx.save();
         ctx.clip();
-        // Upper-left warm sunlit bevel highlight
-        tracePlate(ctx, ox + 2.2, oy + 2.2);
-        ctx.strokeStyle = `rgba(${Math.min(255, rTone + 46)}, ${Math.min(255, gTone + 34)}, ${Math.min(255, bTone + 22)}, 0.55)`;
-        ctx.lineWidth = 3.6;
+
+        // Soft painterly weathering shadow wash inside plate so no two slabs look identical
+        const washGrad = ctx.createRadialGradient(
+          cx + ox + Math.sin(phase) * pw * 0.4,
+          cy + oy + Math.cos(phase) * ph * 0.35,
+          2,
+          cx + ox,
+          cy + oy,
+          Math.max(pw * 1.4, ph * 0.7)
+        );
+        washGrad.addColorStop(0, 'rgba(64, 38, 22, 0.24)');
+        washGrad.addColorStop(1, 'rgba(64, 38, 22, 0.0)');
+        ctx.fillStyle = washGrad;
+        ctx.fillRect(cx + ox - pw - 8, cy + oy - ph - 12, pw * 2 + 16, ph * 2 + 24);
+
+        // Warm sunlit beveled edge highlight (left & bottom chisel catch-light)
+        traceSlab(ctx, ox + 2.2, oy + 1.8, 1.5);
+        ctx.strokeStyle = `rgba(${Math.min(255, rTone + 56)}, ${Math.min(255, gTone + 44)}, ${Math.min(255, bTone + 26)}, 0.56)`;
+        ctx.lineWidth = 3.2;
         ctx.stroke();
 
-        // Fine vertical fibrous bark striations inside plate (Image 8)
-        for (let s = -2; s <= 2; s++) {
-          const sx = cx + ox + s * (pw * 0.34);
-          ctx.strokeStyle =
-            s % 2 === 0 ? 'rgba(38, 20, 10, 0.38)' : 'rgba(196, 138, 94, 0.32)';
-          ctx.lineWidth = 1.4;
+        // Flowing organic vertical grain strokes inside slab
+        const grainCount = Math.max(2, Math.round(pw / 10));
+        for (let g = 0; g < grainCount; g++) {
+          const frac = grainCount === 1 ? 0 : (g / (grainCount - 1) - 0.5) * 1.4;
+          const gx = cx + ox + frac * pw;
+          const wobble = Math.sin(phase + g * 1.9) * 3.4;
+          ctx.strokeStyle = g % 2 === 0 ? 'rgba(48, 26, 13, 0.36)' : 'rgba(218, 168, 118, 0.28)';
+          ctx.lineWidth = 1.35;
           ctx.beginPath();
-          ctx.moveTo(sx, cy + oy - ph * 0.85);
-          ctx.quadraticCurveTo(
-            sx + Math.sin(phase + s) * 3,
-            cy + oy,
-            sx - Math.sin(phase + s) * 2,
-            cy + oy + ph * 0.85
+          ctx.moveTo(gx, cy + oy - ph * 0.88);
+          ctx.bezierCurveTo(
+            gx + wobble,
+            cy + oy - ph * 0.28,
+            gx - wobble * 0.8,
+            cy + oy + ph * 0.28,
+            gx + wobble * 0.35,
+            cy + oy + ph * 0.88
           );
           ctx.stroke();
         }
+
+        // Tapered V-split check biting into wide slabs (signature look from reference)
+        if (hasSplit) {
+          const sx = cx + ox + splitOffX;
+          ctx.fillStyle = 'rgba(26, 13, 6, 0.94)';
+          ctx.beginPath();
+          if (splitFromBot) {
+            ctx.moveTo(sx - 3.0, cy + oy + ph + 8);
+            ctx.lineTo(sx + 0.6, cy + oy + ph - splitDepth);
+            ctx.lineTo(sx + 3.0, cy + oy + ph + 8);
+          } else {
+            ctx.moveTo(sx - 3.0, cy + oy - ph - 8);
+            ctx.lineTo(sx - 0.6, cy + oy - ph + splitDepth);
+            ctx.lineTo(sx + 3.0, cy + oy - ph - 8);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // Tiny weathered vertical bark pin-knot / wood dimple
+        if (hasPinKnot) {
+          ctx.fillStyle = 'rgba(34, 18, 9, 0.72)';
+          ctx.beginPath();
+          ctx.ellipse(cx + ox + knotOffX, cy + oy + knotOffY, 1.5, 4.2, 0.05, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
         ctx.restore();
 
-        tracePlate(ctx, ox, oy);
-        ctx.strokeStyle = 'rgba(32, 16, 8, 0.88)';
+        // Crisp dark carved crevice outline
+        traceSlab(ctx, ox, oy, 0);
+        ctx.strokeStyle = 'rgba(28, 14, 7, 0.92)';
         ctx.lineWidth = 2.6;
         ctx.stroke();
 
-        tracePlate(bCtx, ox, oy);
+        // Matching deep-relief bump slab
+        traceSlab(bCtx, ox, oy, 0);
         bCtx.fillStyle = `rgb(${bumpVal}, ${bumpVal}, ${bumpVal})`;
         bCtx.fill();
-        bCtx.strokeStyle = 'rgba(18, 18, 18, 0.92)';
-        bCtx.lineWidth = 3.0;
+        bCtx.strokeStyle = 'rgba(18, 18, 18, 0.94)';
+        bCtx.lineWidth = 3.2;
         bCtx.stroke();
       });
     }
@@ -1499,6 +1705,7 @@ function createWoodRingsTexture(): THREE.CanvasTexture {
 
 export function getTerrainTextureAtlas(): TerrainTextureAtlas {
   if (!cachedAtlas) {
+    const grassTex = createGrassTextures();
     const oakBark = createOakBarkTextures();
     const pineBark = createPineBarkTextures();
     const birchBark = createBirchBarkTextures();
@@ -1507,7 +1714,8 @@ export function getTerrainTextureAtlas(): TerrainTextureAtlas {
     const birchLeaves = createBirchLeavesTextures();
 
     cachedAtlas = {
-      grass: createGrassTexture(),
+      grass: grassTex.map,
+      grassBump: grassTex.bump,
       sand: createSandTexture(),
       rock: createRockTexture(),
       snow: createSnowTexture(),

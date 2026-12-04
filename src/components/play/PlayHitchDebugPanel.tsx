@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Check, Copy, RotateCcw, Sliders } from 'lucide-react';
+import { Activity, Camera, Check, Copy, RotateCcw, Sliders } from 'lucide-react';
 import {
   DEFAULT_PLAY_DIAG_TOGGLES,
   HITCH_SLOT_LABELS,
@@ -18,6 +18,7 @@ interface PlayHitchDebugPanelProps {
   } | null>;
   diagTogglesRef: React.MutableRefObject<PlayDiagToggles>;
   reactRenderCountRef: React.MutableRefObject<number>;
+  onCaptureScreenshot?: () => void;
 }
 
 const TOGGLE_ITEMS: Array<{ key: keyof PlayDiagToggles; label: string }> = [
@@ -37,6 +38,7 @@ export const PlayHitchDebugPanel: React.FC<PlayHitchDebugPanelProps> = ({
   sceneRef,
   diagTogglesRef,
   reactRenderCountRef,
+  onCaptureScreenshot,
 }) => {
   const [tab, setTab] = useState<'stats' | 'hitch'>('hitch');
   const [perfStats, setPerfStats] = useState<PlayPerfSnapshot>(() => ({ ...perfStatsRef.current }));
@@ -46,6 +48,7 @@ export const PlayHitchDebugPanel: React.FC<PlayHitchDebugPanelProps> = ({
   const [toggles, setToggles] = useState<PlayDiagToggles>(() => ({ ...diagTogglesRef.current }));
   const [thresholdMs, setThresholdMs] = useState<number>(profiler.hitchThresholdMs);
   const [copied, setCopied] = useState(false);
+  const [captured, setCaptured] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Refresh profiler & perf snapshot at 4Hz ONLY inside this lightweight drawer (zero PlayModeView re-renders)
@@ -148,6 +151,13 @@ export const PlayHitchDebugPanel: React.FC<PlayHitchDebugPanelProps> = ({
     }
   };
 
+  const handleScreengrab = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.currentTarget.blur();
+    onCaptureScreenshot?.();
+    setCaptured(true);
+    window.setTimeout(() => setCaptured(false), 1600);
+  };
+
   const anyDisabled = Object.values(toggles).some((v) => !v);
 
   return (
@@ -184,9 +194,26 @@ export const PlayHitchDebugPanel: React.FC<PlayHitchDebugPanelProps> = ({
             )}
           </button>
         </div>
-        <span className="text-[10px] font-sans font-semibold text-emerald-400">
-          {perfStats.backend}
-        </span>
+        <div className="flex items-center gap-1.5">
+          {onCaptureScreenshot && (
+            <button
+              type="button"
+              onClick={handleScreengrab}
+              title="Save a clean PNG screengrab of the 3D view without pressing jump"
+              className={`px-2 py-0.5 rounded-md font-sans text-[10px] font-bold inline-flex items-center gap-1 border transition-colors ${
+                captured
+                  ? 'bg-emerald-500/25 border-emerald-400/45 text-emerald-200'
+                  : 'bg-sky-500/20 hover:bg-sky-500/30 border-sky-400/35 text-sky-100'
+              }`}
+            >
+              {captured ? <Check size={11} className="text-emerald-300" /> : <Camera size={11} />}
+              {captured ? 'Saved!' : 'Screengrab'}
+            </button>
+          )}
+          <span className="text-[10px] font-sans font-semibold text-emerald-400">
+            {perfStats.backend}
+          </span>
+        </div>
       </div>
 
       {/* Live 120-frame Sparkline */}

@@ -464,7 +464,7 @@ function buildVolumetricVistaTreeGeometries(
 
   const trunkParts: THREE.BufferGeometry[] = [];
   const foliageParts: THREE.BufferGeometry[] = [];
-  const rootAnchorY = -0.45;
+  const rootAnchorY = -1.35;
   const canopySpanY = Math.max(1.6, canopyMaxY - canopyMinY);
   const crownCenter = new THREE.Vector3(0, canopyMinY + canopySpanY * 0.48, 0);
 
@@ -567,7 +567,7 @@ function buildVolumetricVistaTreeGeometries(
       limb.translate(0, fk.len * 0.5, 0);
       limb.rotateZ(fk.tilt);
       limb.rotateY(fk.ang);
-      limb.translate(0, rootAnchorY + trunkH * fk.yFrac, 0);
+      limb.translate(0, Math.max(0.8, trunkTopY) * fk.yFrac, 0);
       trunkParts.push(
         finalizeVistaPartGeometry(limb, {
           bottomColor: barkBotTint,
@@ -666,7 +666,7 @@ function buildVolumetricVistaTreeGeometries(
       limb.translate(0, fk.len * 0.5, 0);
       limb.rotateZ(fk.tilt);
       limb.rotateY(fk.ang);
-      limb.translate(0, rootAnchorY + trunkH * fk.yFrac, 0);
+      limb.translate(0, Math.max(0.8, trunkTopY) * fk.yFrac, 0);
       trunkParts.push(
         finalizeVistaPartGeometry(limb, {
           bottomColor: barkBotTint,

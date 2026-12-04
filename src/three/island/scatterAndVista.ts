@@ -1,12 +1,24 @@
 import * as THREE from 'three';
+import { MeshStandardNodeMaterial } from 'three/webgpu';
 import {
+  Fn,
+  abs,
+  attribute,
   clamp,
   cos,
+  float,
   length,
   max,
   min,
+  mix,
+  normalWorld,
+  normalize,
+  positionWorld,
   pow,
   sin,
+  smoothstep,
+  vec3,
+  vec4,
 } from 'three/tsl';
 import {
   applyBotwStyleToObject,
@@ -621,6 +633,27 @@ export function createScatterBuildPlan(
     return { y: minH, maxSlope: maxH - minH };
   };
 
+  // Compensate for steep slopes & coarse distant terrain LOD1/LOD2 triangle chord drop on mountain ridges
+  const treeGroundAt = (x: number, z: number, itemSize = 1): number => {
+    const center = sampleTerrainHeight(terrain, x, z);
+    const rNear = Math.max(0.75, 0.55 * itemSize);
+    const minNear = Math.min(
+      center,
+      sampleTerrainHeight(terrain, x, z - rNear),
+      sampleTerrainHeight(terrain, x, z + rNear),
+      sampleTerrainHeight(terrain, x + rNear, z),
+      sampleTerrainHeight(terrain, x - rNear, z)
+    );
+    const rLod = 3.6;
+    const hXp = sampleTerrainHeight(terrain, x + rLod, z);
+    const hXn = sampleTerrainHeight(terrain, x - rLod, z);
+    const hZp = sampleTerrainHeight(terrain, x, z + rLod);
+    const hZn = sampleTerrainHeight(terrain, x, z - rLod);
+    const convexSag = Math.max(0, center - (hXp + hXn) * 0.5, center - (hZp + hZn) * 0.5);
+    const slopeDrop = Math.max(0, center - minNear);
+    return minNear - Math.min(0.85, convexSag * 0.72 + slopeDrop * 0.2);
+  };
+
   const pines: ScatterItem[] = [];
   const oaks: ScatterItem[] = [];
   const birches: ScatterItem[] = [];
@@ -692,10 +725,10 @@ export function createScatterBuildPlan(
       const minY =
         item.kind === 'rock' && item.rockClass === 'pebble'
           ? IslandTerrain.waterLevel - 1.38
-          : item.kind === 'reed' || item.kind === 'cattail' || item.kind === 'rock'
-          ? IslandTerrain.waterLevel - 0.85
           : item.kind === 'deadTree'
-          ? IslandTerrain.waterLevel - 0.6
+          ? IslandTerrain.waterLevel - 1.15
+          : item.kind === 'reed' || item.kind === 'cattail' || item.kind === 'rock'
+          ? IslandTerrain.waterLevel - 1.05
           : IslandTerrain.waterLevel + 0.15;
       if (y < minY) continue;
     }
@@ -711,7 +744,7 @@ export function createScatterBuildPlan(
 
     if (item.kind === 'pine' || item.kind === 'tree') {
       if (canopyActive && canopyCfg && (canopyCfg.targetTrees === 'all' || canopyCfg.targetTrees === 'matching')) {
-        const { y: groundY } = groundAt(item.x, item.z, 0.25);
+        const groundY = treeGroundAt(item.x, item.z, item.size);
         const rawPineCfg =
           canopyCfg.targetTrees === 'matching' && coniferProfile ? coniferProfile : canopyCfg;
         stylizedCanopyTrees.push({
@@ -731,7 +764,7 @@ export function createScatterBuildPlan(
           canopyCfg.targetTrees === 'oak' ||
           canopyCfg.targetTrees === 'all')
       ) {
-        const { y: groundY } = groundAt(item.x, item.z, 0.25);
+        const groundY = treeGroundAt(item.x, item.z, item.size);
         const rawOakCfg =
           canopyCfg.targetTrees === 'matching' && oakProfile ? oakProfile : canopyCfg;
         const oakOrdinal = stylizedOakCount++;
@@ -761,7 +794,7 @@ export function createScatterBuildPlan(
           canopyCfg.targetTrees === 'broadleaf' ||
           canopyCfg.targetTrees === 'all')
       ) {
-        const { y: groundY } = groundAt(item.x, item.z, 0.22);
+        const groundY = treeGroundAt(item.x, item.z, item.size);
         const rawBirchCfg =
           canopyCfg.targetTrees === 'matching' && birchProfile ? birchProfile : canopyCfg;
         stylizedCanopyTrees.push({
@@ -1131,9 +1164,9 @@ export function createScatterBuildPlan(
     const trunkGeo = normalizeGeometryForBatch(
       createOrganicTrunkGeometry({
         rTop: 0.12,
-        rBottom: 0.38,
-        height: 6.0,
-        yOffset: -0.35,
+        rBottom: 0.42,
+        height: 6.7,
+        yOffset: -1.05,
         radialSegs: 14,
         heightSegs: 8,
         rootCount: 5,
@@ -1192,7 +1225,7 @@ export function createScatterBuildPlan(
 
     const basePine = new THREE.Color(biome.detail).lerp(new THREE.Color('#4B9E3D'), 0.68);
     pines.forEach((item, i) => {
-      const { y } = groundAt(item.x, item.z, 0.25);
+      const y = treeGroundAt(item.x, item.z, item.size);
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
       dummy.scale.setScalar(Math.max(1.02, item.size * 1.16));
@@ -1268,9 +1301,9 @@ export function createScatterBuildPlan(
     const trunkGeo = normalizeGeometryForBatch(
       createOrganicTrunkGeometry({
         rTop: 0.24,
-        rBottom: 0.48,
-        height: 5.75,
-        yOffset: -0.35,
+        rBottom: 0.52,
+        height: 6.45,
+        yOffset: -1.05,
         radialSegs: 14,
         heightSegs: 9,
         rootCount: 5,
@@ -1338,7 +1371,7 @@ export function createScatterBuildPlan(
 
     const baseOak = new THREE.Color(biome.ground).lerp(new THREE.Color('#52A441'), 0.58);
     oaks.forEach((item, i) => {
-      const { y } = groundAt(item.x, item.z, 0.25);
+      const y = treeGroundAt(item.x, item.z, item.size);
       const oakScale = Math.max(1.02, item.size * 1.16);
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
@@ -1486,9 +1519,9 @@ export function createScatterBuildPlan(
     const trunkGeo = normalizeGeometryForBatch(
       createOrganicTrunkGeometry({
         rTop: 0.1,
-        rBottom: 0.25,
-        height: 6.15,
-        yOffset: -0.25,
+        rBottom: 0.28,
+        height: 6.85,
+        yOffset: -0.95,
         radialSegs: 12,
         heightSegs: 9,
         rootCount: 4,
@@ -1544,7 +1577,7 @@ export function createScatterBuildPlan(
 
     const baseBirch = new THREE.Color(biome.ground).lerp(new THREE.Color('#86CF4D'), 0.65);
     birches.forEach((item, i) => {
-      const { y } = groundAt(item.x, item.z, 0.2);
+      const y = treeGroundAt(item.x, item.z, item.size);
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
       dummy.scale.setScalar(Math.max(1.02, item.size * 1.16));
@@ -1927,9 +1960,10 @@ export function createScatterBuildPlan(
 
       bucket.items.forEach((item, idx) => {
         const rc = inferRockSizeClass(item.rockClass, item.size);
-        const footprint = rc === 'pebble' ? 0.08 : 0.35 * item.size;
+        const footprint = rc === 'pebble' ? 0.08 : Math.min(1.8, 0.35 * item.size);
         const { y } = groundAt(item.x, item.z, footprint);
-        dummy.position.set(item.x, y, item.z);
+        const sinkY = rc === 'largeBoulder' ? Math.min(0.48, 0.14 * item.size) : 0;
+        dummy.position.set(item.x, y - sinkY, item.z);
         dummy.rotation.set(0, item.rotation, 0);
         dummy.scale.setScalar(item.size);
         dummy.updateMatrix();
@@ -2797,18 +2831,18 @@ export function buildDistantVista(
     steps.push({
       label: 'vistaTerrain',
       run: () => {
-        // 1. Higher-Resolution Continuous Polar-Grid Distant Foothills & Mountain Ring
-        const radialSegs = 28;
-        const angSegs = 144;
+        // 1. High-Resolution Continuous Polar-Grid Distant Foothills, Stratified Ledges & Alpine Mountain Ring
+        const radialSegs = 40;
+        const angSegs = 180;
         const vPos = new Float32Array((radialSegs + 1) * (angSegs + 1) * 3);
         const vCol = new Float32Array((radialSegs + 1) * (angSegs + 1) * 3);
         const vIdx: number[] = [];
 
-        const grassC = new THREE.Color(biome.ground).lerp(new THREE.Color('#4C8A44'), 0.35);
-        const mossC = new THREE.Color(biome.detail).lerp(new THREE.Color('#35663A'), 0.4);
-        const rockC = new THREE.Color(preset === 'volcanicPeaks' ? '#494754' : '#6F7785');
-        const capC = new THREE.Color(preset === 'volcanicPeaks' ? '#7D3B2B' : '#EDF4FA');
-        const sandTintC = new THREE.Color('#BFA878');
+        const grassC = new THREE.Color(biome.ground).lerp(new THREE.Color('#478242'), 0.38);
+        const mossC = new THREE.Color(biome.detail).lerp(new THREE.Color('#2E5936'), 0.48);
+        const rockC = new THREE.Color(preset === 'volcanicPeaks' ? '#494754' : '#6A717D');
+        const capC = new THREE.Color(preset === 'volcanicPeaks' ? '#7D3B2B' : '#EFF5FA');
+        const sandTintC = new THREE.Color('#B8A377');
         const tmpC = new THREE.Color();
 
         for (let r = 0; r <= radialSegs; r++) {
@@ -2826,12 +2860,12 @@ export function buildDistantVista(
 
             if (h < IslandTerrain.waterLevel + 0.9) {
               tmpC.copy(rockC).lerp(sandTintC, 0.42);
-            } else if (h < 10) {
-              tmpC.copy(grassC).lerp(mossC, (h - IslandTerrain.waterLevel) / 12);
-            } else if (h < 25) {
-              tmpC.copy(mossC).lerp(rockC, (h - 10) / 15);
+            } else if (h < 9) {
+              tmpC.copy(grassC).lerp(mossC, (h - IslandTerrain.waterLevel) / 11);
+            } else if (h < 23) {
+              tmpC.copy(mossC).lerp(rockC, (h - 9) / 14);
             } else {
-              tmpC.copy(rockC).lerp(capC, Math.min(1, (h - 25) / 18));
+              tmpC.copy(rockC).lerp(capC, Math.min(1, (h - 23) / 19));
             }
             vCol[vi * 3] = tmpC.r;
             vCol[vi * 3 + 1] = tmpC.g;
@@ -2855,12 +2889,68 @@ export function buildDistantVista(
         landGeo.setIndex(vIdx);
         landGeo.computeVertexNormals();
 
-        const landMat = new THREE.MeshStandardMaterial({
+        // Stratified grey granite cliff shader with horizontal sedimentary bands, white snow ledges & evergreen shelves
+        const isVolcanicVista = preset === 'volcanicPeaks';
+        const landMat = new MeshStandardNodeMaterial({
           vertexColors: true,
-          roughness: 0.9,
+          roughness: 0.92,
           metalness: 0.02,
           flatShading: false,
         });
+        landMat.colorNode = Fn(() => {
+          const wp = positionWorld;
+          const wn = normalize(normalWorld);
+          const vColAttr = attribute('color', 'vec3');
+          const slope = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
+          const elev = wp.y;
+
+          // Multi-frequency tectonic strata wave (warped slightly horizontally for authentic geology)
+          const strataWarp = sin(wp.x.mul(0.018).add(wp.z.mul(0.015)))
+            .mul(2.4)
+            .add(cos(wp.z.mul(0.032).sub(wp.x.mul(0.024))).mul(1.2));
+          const band1 = sin(elev.mul(0.46).add(strataWarp)).mul(0.5).add(0.5);
+          const band2 = sin(elev.mul(1.28).sub(strataWarp.mul(1.4))).mul(0.5).add(0.5);
+          const strataShade = band1.mul(0.65).add(band2.mul(0.35));
+
+          // Layered grey rock palette: deep charcoal-slate strata, cool granite midtones, pale limestone/quartz veins
+          const darkSlate = isVolcanicVista ? vec3(0.2, 0.19, 0.23) : vec3(0.28, 0.31, 0.36);
+          const midGranite = isVolcanicVista ? vec3(0.34, 0.31, 0.35) : vec3(0.47, 0.5, 0.55);
+          const paleQuartz = isVolcanicVista ? vec3(0.48, 0.34, 0.28) : vec3(0.72, 0.75, 0.79);
+
+          const rockCol = mix(darkSlate, midGranite, smoothstep(0.18, 0.72, strataShade)).toVar();
+          const paleLayer = smoothstep(0.76, 0.94, band1.mul(0.55).add(band2.mul(0.45)));
+          rockCol.assign(mix(rockCol, paleQuartz, paleLayer.mul(0.52)));
+
+          // Expose stratified rock on cliffs (slope > 0.24) and upper mountain flanks (elev > 11m)
+          const cliffRockMask = smoothstep(0.2, 0.48, slope);
+          const elevRockMask = smoothstep(10.0, 22.0, elev).mul(0.76);
+          const rockMask = clamp(max(cliffRockMask, elevRockMask), 0.0, 1.0);
+
+          const baseCol = mix(vColAttr, rockCol, rockMask).toVar();
+
+          // Dark alpine pine/moss shelves tucked onto flatter mid-elevation ledges
+          const ledgeFlat = float(1.0).sub(smoothstep(0.16, 0.38, slope));
+          const midLedgeMask = ledgeFlat
+            .mul(smoothstep(5.0, 12.0, elev))
+            .mul(float(1.0).sub(smoothstep(24.0, 34.0, elev)));
+          baseCol.assign(mix(baseCol, vec3(0.19, 0.34, 0.22), midLedgeMask.mul(0.55)));
+
+          // Crisp white alpine snow settling on horizontal rock ledges, high ridges & upper peaks (while sheer cliffs stay grey!)
+          if (!isVolcanicVista) {
+            const snowNoise = sin(wp.x.mul(0.035).add(wp.z.mul(0.028))).mul(2.8);
+            const highSnow = smoothstep(24.0, 36.0, elev.add(snowNoise));
+            const ledgeSnow = ledgeFlat
+              .mul(smoothstep(15.5, 25.0, elev.add(snowNoise.mul(0.7))))
+              .mul(0.88);
+            const sheerShed = float(1.0).sub(smoothstep(0.44, 0.74, slope).mul(0.82));
+            const snowMask = clamp(max(highSnow.mul(sheerShed), ledgeSnow), 0.0, 0.95);
+            const snowTone = mix(vec3(0.84, 0.89, 0.96), vec3(0.97, 0.99, 1.0), smoothstep(0.25, 0.85, wn.y));
+            baseCol.assign(mix(baseCol, snowTone, snowMask));
+          }
+
+          return vec4(baseCol, float(1.0));
+        })();
+
         const landMesh = new THREE.Mesh(landGeo, landMat);
         landMesh.receiveShadow = false;
         applyBotwStyleToObject(landMesh, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
@@ -2869,27 +2959,32 @@ export function buildDistantVista(
           targetContainer.add(vistaGroup);
         }
 
-        const treeSpan = Math.min(185, ringBandSpan * 0.58);
-        const maxTreeElev = 28 * Math.max(0.85, Math.min(1.3, mountainScale));
-        const totalTreeSamples = treeDensity > 0 ? Math.round(680 * treeDensity) : 0;
+        const sampleVistaBaseY = (vx: number, vz: number, centerY: number): number => {
+          const r = 3.5;
+          const hN = evaluateVistaHeight(vx, vz - r, effectiveInnerRadius, preset, mountainScale);
+          const hS = evaluateVistaHeight(vx, vz + r, effectiveInnerRadius, preset, mountainScale);
+          const hE = evaluateVistaHeight(vx + r, vz, effectiveInnerRadius, preset, mountainScale);
+          const hW = evaluateVistaHeight(vx - r, vz, effectiveInnerRadius, preset, mountainScale);
+          const minH = Math.min(centerY, hN, hS, hE, hW);
+          const sag = Math.max(0, centerY - (hN + hS) * 0.5, centerY - (hE + hW) * 0.5);
+          return minH - 0.55 - Math.min(0.65, sag * 0.5);
+        };
+
+        const treeSpan = Math.min(220, ringBandSpan * 0.66);
+        const maxTreeElev = 42 * Math.max(0.85, Math.min(1.35, mountainScale));
+        const totalTreeSamples = treeDensity > 0 ? Math.round(920 * treeDensity) : 0;
         for (let i = 0; i < totalTreeSamples; i++) {
           const theta = (i * 2.399963) % (Math.PI * 2);
-          const dist = effectiveInnerRadius + 16 + ((i * 37.7) % treeSpan);
+          const dist = effectiveInnerRadius + 14 + ((i * 37.7) % treeSpan);
           const vx = Math.cos(theta) * dist;
           const vz = Math.sin(theta) * dist;
           const y = evaluateVistaHeight(vx, vz, effectiveInnerRadius, preset, mountainScale);
           if (y < IslandTerrain.waterLevel + 0.65 || y > maxTreeElev) continue;
 
-          const yIn = evaluateVistaHeight(
-            vx - Math.cos(theta) * 2.2,
-            vz - Math.sin(theta) * 2.2,
-            effectiveInnerRadius,
-            preset,
-            mountainScale
-          );
-          const baseY = Math.min(y, yIn) - 0.35;
+          const baseY = sampleVistaBaseY(vx, vz, y);
           const rot = (i * 1.13) % (Math.PI * 2);
-          const scale = 1.65 + (i % 5) * 0.35;
+          const elevScale = y > 24 ? 0.82 : 1.0;
+          const scale = (1.65 + (i % 5) * 0.35) * elevScale;
 
           const isVistaJungle =
             level.rpgConfig?.scenario === 'jungleRuins' ||
@@ -2897,9 +2992,10 @@ export function buildDistantVista(
 
           if (isVistaJungle) {
             oakPts.push({ x: vx, y: baseY, z: vz, s: scale * 1.18, rot });
-          } else if (i % 3 === 0) {
-            pinePts.push({ x: vx, y: baseY, z: vz, s: scale * 1.15, rot });
-          } else if (i % 3 === 1) {
+          } else if (y > 7.5 || i % 5 < 3) {
+            // Mountain ledges & upper foothills richly forested with evergreen conifers
+            pinePts.push({ x: vx, y: baseY, z: vz, s: scale * 1.18, rot });
+          } else if (i % 5 === 3) {
             oakPts.push({ x: vx, y: baseY, z: vz, s: scale * 1.1, rot });
           } else {
             birchPts.push({ x: vx, y: baseY, z: vz, s: scale * 1.05, rot });
@@ -2908,26 +3004,19 @@ export function buildDistantVista(
 
         const rockSampleCount =
           mountainScale > 0.05
-            ? Math.round(145 * Math.max(0.15, Math.min(1.4, baseDensity * Math.max(0.35, mountainScale))))
+            ? Math.round(260 * Math.max(0.2, Math.min(1.5, baseDensity * Math.max(0.4, mountainScale))))
             : 0;
         for (let i = 0; i < rockSampleCount; i++) {
           const theta = (i * 2.399963 + 0.85) % (Math.PI * 2);
-          const dist = effectiveInnerRadius + 18 + ((i * 53.3) % treeSpan);
+          const dist = effectiveInnerRadius + 16 + ((i * 53.3) % treeSpan);
           const vx = Math.cos(theta) * dist;
           const vz = Math.sin(theta) * dist;
           const y = evaluateVistaHeight(vx, vz, effectiveInnerRadius, preset, mountainScale);
-          if (y < IslandTerrain.waterLevel + 0.65 || y > maxTreeElev + 6) continue;
-          const yIn = evaluateVistaHeight(
-            vx - Math.cos(theta) * 2.2,
-            vz - Math.sin(theta) * 2.2,
-            effectiveInnerRadius,
-            preset,
-            mountainScale
-          );
-          const baseY = Math.min(y, yIn) - 0.35;
+          if (y < IslandTerrain.waterLevel + 0.65 || y > maxTreeElev + 16) continue;
+          const baseY = sampleVistaBaseY(vx, vz, y);
           const rot = (i * 1.71) % (Math.PI * 2);
-          const scale = 1.65 + (i % 5) * 0.35;
-          rockPts.push({ x: vx, y: baseY, z: vz, s: scale * 1.25, rot });
+          const scale = 1.9 + (i % 5) * 0.48;
+          rockPts.push({ x: vx, y: baseY, z: vz, s: scale * 1.32, rot });
         }
       },
     });
@@ -3409,7 +3498,7 @@ export function buildWeatherParticles(weather: GameLevel['weather']): THREE.Poin
       : isLeaves
       ? getFallingLeafSpriteTexture()
       : null,
-    size: isStorm ? 0.28 : isRain ? 0.24 : isFireflies ? 0.72 : isLeaves ? 0.28 : 0.155,
+    size: isStorm ? 0.28 : isRain ? 0.24 : isFireflies ? 0.30 : isLeaves ? 0.28 : 0.155,
     transparent: true,
     opacity: isStorm ? 0.74 : isRain ? 0.6 : isFireflies ? 0.92 : isSnow ? 1.0 : isLeaves ? 0.94 : 0.85,
     alphaTest: isSnow || isLeaves ? 0.24 : 0,

@@ -23,6 +23,7 @@ import {
   applyLushGroundFloraToTerrain,
   applyMountainCaveToTerrain,
   applyRiverhavenVillageToTerrain,
+  createFloatingIslandTerrain,
   ensureUpgradedTerrain,
   getEnvironmentType,
   smoothOrganicMossLayers,
@@ -33,6 +34,10 @@ import {
   RIVERHAVEN_ENTITY_MARKER,
 } from '../data/floatingIslandVillageBlueprint';
 import { decategorizeMixamoPreset } from '../three/mixamoMotionImporter';
+import {
+  buildCanopyConfigFromUserDefaults,
+  loadDefaultTreeStyles,
+} from '../utils/defaultTreeStyles';
 
 export const STORAGE_KEY = 'maker.projects.v1';
 export const MAX_UNDO_HISTORY = 12;
@@ -48,7 +53,34 @@ const LUSH_FLORA_MIGRATION_KEY = 'maker.lushFlora.v1';
 const DUNGEON_BUILDER_FRONT_CAM_MIGRATION_KEY = 'maker.dungeonBuilderFrontCam.v1';
 const RIVERHAVEN_VILLAGE_MIGRATION_KEY = 'maker.riverhavenVillage.v1';
 const FLOATING_ISLAND_HUMANOID_CAST_MIGRATION_KEY = 'maker.floatingIslandHumanoidCast.v1';
+export const BOTW_DEFAULT_CANOPY_MIGRATION_KEY = 'maker.botwDefaultCanopy.v1';
 export const DECATEGORIZE_MIXAMO_MIGRATION_KEY = 'maker.decategorizeMixamo.v1';
+
+export function upgradeBotwDefaultCanopyInProject(proj: GameProject): GameProject {
+  const prefs = loadDefaultTreeStyles();
+  if (!prefs.autoApplyOnNewMaps && Object.keys(prefs.species).length === 0) {
+    return proj;
+  }
+  let changed = false;
+  const nextLevels = (proj.levels ?? []).map((lvl) => {
+    const env = getEnvironmentType(lvl);
+    const isFloatingIsland =
+      lvl.name.toLowerCase().includes('floating island') ||
+      lvl.entities.some((e) => e.name === 'Skipper the Islander');
+    if (env !== 'openWorld' && !isFloatingIsland) return lvl;
+
+    const upgraded = buildCanopyConfigFromUserDefaults(lvl.canopyEngine, {
+      forceEnable: true,
+    });
+    if (!upgraded) return lvl;
+    changed = true;
+    return {
+      ...lvl,
+      canopyEngine: upgraded,
+    };
+  });
+  return changed ? { ...proj, levels: nextLevels } : proj;
+}
 
 export function decategorizeMixamoInProject(proj: GameProject): GameProject {
   let changed = false;
@@ -104,12 +136,25 @@ export function migrateProject(proj: GameProject): GameProject {
       rawStyle === 'celToon' || rawStyle === 'softFantasy' || rawStyle === 'painterlyPBR'
         ? rawStyle
         : 'painterlyPBR';
+    const needsFloatingIslandTerrainRepair =
+      (lvl.worldRadius ?? 0) >= 580 &&
+      Boolean(lvl.terrain) &&
+      !lvl.terrain!.freeformWorld &&
+      lvl.terrain!.size <= IslandTerrain.gridSize &&
+      Boolean(lvl.entities?.some((e) => e.name === 'Skipper the Islander'));
+    const defaultCanopy =
+      !lvl.canopyEngine && env === 'openWorld'
+        ? buildCanopyConfigFromUserDefaults(undefined)
+        : lvl.canopyEngine;
     return {
       ...lvl,
       environmentType: env,
       visualStyle,
       cameraMode: lvl.cameraMode ?? (env === 'sideScroller' ? 'sideScroll' : 'front'),
-      terrain: ensureUpgradedTerrain(lvl.terrain),
+      ...(defaultCanopy ? { canopyEngine: defaultCanopy } : {}),
+      terrain: needsFloatingIslandTerrainRepair
+        ? createFloatingIslandTerrain()
+        : ensureUpgradedTerrain(lvl.terrain),
     };
   });
 
@@ -206,6 +251,8 @@ export function loadInitialProjects(): GameProject[] {
       localStorage.getItem(RIVERHAVEN_VILLAGE_MIGRATION_KEY) !== '1';
     const shouldFloatingIslandHumanoidCast =
       localStorage.getItem(FLOATING_ISLAND_HUMANOID_CAST_MIGRATION_KEY) !== '1';
+    const shouldBotwDefaultCanopy =
+      localStorage.getItem(BOTW_DEFAULT_CANOPY_MIGRATION_KEY) !== '1';
 
     const needsMigration =
       shouldWarmForest ||
@@ -222,6 +269,9 @@ export function loadInitialProjects(): GameProject[] {
       let base = migrateProject(p);
       if (shouldDecategorizeMixamo) {
         base = decategorizeMixamoInProject(base);
+      }
+      if (shouldBotwDefaultCanopy) {
+        base = upgradeBotwDefaultCanopyInProject(base);
       }
       if (!needsMigration) return base;
       const isFloatingIslandProject =
@@ -389,6 +439,9 @@ export function loadInitialProjects(): GameProject[] {
     if (shouldRiverhavenVillage) localStorage.setItem(RIVERHAVEN_VILLAGE_MIGRATION_KEY, '1');
     if (shouldFloatingIslandHumanoidCast) {
       localStorage.setItem(FLOATING_ISLAND_HUMANOID_CAST_MIGRATION_KEY, '1');
+    }
+    if (shouldBotwDefaultCanopy) {
+      localStorage.setItem(BOTW_DEFAULT_CANOPY_MIGRATION_KEY, '1');
     }
     return migrated;
   } catch {

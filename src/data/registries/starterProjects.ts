@@ -365,18 +365,44 @@ function buildFloatingIslandProject(name: string): GameProject {
   const skyIsland = createBlankLevel('Floating Island Sanctuary', 'meadow', 'openWorld');
   skyIsland.worldRadius = worldR;
   skyIsland.sky = 'sunny';
-  skyIsland.sunAngle = 42;
-  skyIsland.timeOfDay = 10.5;
+  skyIsland.sunAngle = 48;
+  skyIsland.timeOfDay = 10.25;
   skyIsland.autoCycleTime = true;
-  skyIsland.dayCycleSpeed = 0.02;
+  skyIsland.dayCycleSpeed = 0.018;
   skyIsland.season = 'spring';
   skyIsland.autoCycleSeasons = true;
   skyIsland.seasonDurationSec = 1800;
-  skyIsland.fog = 0.08;
+  skyIsland.fog = 0.12;
   skyIsland.weather = 'none';
+  skyIsland.cloudDensity = 0.62;
+  skyIsland.cloudSoftness = 0.74;
+  skyIsland.vistaHeightFog = 1.15;
+  skyIsland.volumetricFogEnabled = true;
+  skyIsland.volumetricFogDensity = 0.92;
+  skyIsland.volumetricFogHeight = 2.4;
+  skyIsland.volumetricFogSoftness = 9.5;
+  skyIsland.godRaysEnabled = true;
+  skyIsland.godRaysIntensity = 0.45;
+  skyIsland.atmosphericDust = 0.65;
   skyIsland.vistaPreset = 'coastalArchipelago';
   skyIsland.vistaDensity = 1.25;
   skyIsland.vistaTreeDensity = 1.45;
+  skyIsland.grass = {
+    enabled: true,
+    quality: 'lush',
+    grassCoverage: 1.15,
+    viewDistance: 76,
+    bladeHeight: 0.46,
+    bladeWidth: 0.078,
+    windWaveStrength: 1.05,
+    tipGlow: 0.72,
+    interactiveParting: true,
+    primaryColor: '#54B049',
+    secondaryColor: '#98D954',
+    mixNoiseScale: 1.0,
+    carexMix: 0.38,
+    tuftClumpiness: 0.58,
+  };
   skyIsland.terrain = createFloatingIslandTerrain();
   skyIsland.promotedVillagePieces = buildFloatingIslandVillagePieces(skyIsland.terrain);
   skyIsland.audio = defaultLevelAudio('adventure');
@@ -451,14 +477,14 @@ function buildFloatingIslandProject(name: string): GameProject {
   const dfPondPt = toBoard(235, 215);
   const dfLakePt = toBoard(202, -162);
 
-  const ffWitchPt = toBoard(-378, 242);
-  const ffBogEastPt = toBoard(-330, 198);
-  const ffBogWestPt = toBoard(-412, 282);
+  const ffWitchPt = toBoard(-376, 240);
+  const ffBogEastPt = toBoard(-336, 212);
+  const ffBogWestPt = toBoard(-396, 266);
 
-  const fogHollowPt = toBoard(-382, 252);
-  const fogEastPt = toBoard(-322, 195);
-  const fogNorthPt = toBoard(-428, 152);
-  const fogSouthPt = toBoard(-355, 298);
+  const fogHollowPt = toBoard(-366, 234);
+  const fogEastPt = toBoard(-332, 206);
+  const fogNorthPt = toBoard(-382, 184);
+  const fogSouthPt = toBoard(-358, 272);
 
   const birdsAlpinePt = toBoard(-45, -310);
   const birdsLakePt = toBoard(265, -195);
@@ -692,10 +718,11 @@ function buildFloatingIslandProject(name: string): GameProject {
       fxEmitter: {
         ...createDefaultFxEmitterConfig('butterflies'),
         roamRadius: 24,
-        elevationY: 1.6,
-        critterCount: 24,
-        maxParticles: 48,
-        critterSize: 0.28,
+        elevationY: 1.45,
+        critterCount: 22,
+        maxParticles: 44,
+        critterSize: 0.145,
+        emissiveIntensity: 0.0,
         moveSpeed: 1.45,
       },
     }),
@@ -703,10 +730,11 @@ function buildFloatingIslandProject(name: string): GameProject {
       fxEmitter: {
         ...createDefaultFxEmitterConfig('butterflies'),
         roamRadius: 26,
-        elevationY: 1.6,
-        critterCount: 22,
-        maxParticles: 48,
-        critterSize: 0.28,
+        elevationY: 1.45,
+        critterCount: 20,
+        maxParticles: 44,
+        critterSize: 0.145,
+        emissiveIntensity: 0.0,
         moveSpeed: 1.5,
       },
     }),
@@ -714,10 +742,11 @@ function buildFloatingIslandProject(name: string): GameProject {
       fxEmitter: {
         ...createDefaultFxEmitterConfig('butterflies'),
         roamRadius: 20,
-        elevationY: 1.5,
-        critterCount: 18,
-        maxParticles: 40,
-        critterSize: 0.26,
+        elevationY: 1.35,
+        critterCount: 16,
+        maxParticles: 36,
+        critterSize: 0.14,
+        emissiveIntensity: 0.0,
         moveSpeed: 1.4,
       },
     }),
@@ -748,104 +777,111 @@ function buildFloatingIslandProject(name: string): GameProject {
       },
     }),
 
-    // Glowing Fireflies & Low Bog Mist — strictly in Mirehollow Spooky Swamp
+    // Glowing Fireflies & Low Bog Mist — strictly over concentrated Mirehollow Mire water
     createEntity('fxEmitter', 'Witch Hollow Fireflies', ffWitchPt.x, ffWitchPt.y, {
+      elevationY: surfaceOffsetY(-376, 240, swampWaterAbs),
       fxEmitter: {
         ...createDefaultFxEmitterConfig('fireflies'),
-        roamRadius: 22,
-        elevationY: 1.4,
-        critterCount: 32,
-        maxParticles: 64,
-        critterSize: 0.14,
-        emissiveIntensity: 2.35,
+        roamRadius: 20,
+        elevationY: 1.15,
+        critterCount: 30,
+        maxParticles: 60,
+        critterSize: 0.08,
+        startColor: '#FFF3A8',
+        endColor: '#FBBF24',
+        emissiveIntensity: 1.9,
       },
     }),
     createEntity('fxEmitter', 'East Bayou Fireflies', ffBogEastPt.x, ffBogEastPt.y, {
-      elevationY: surfaceOffsetY(-330, 198, swampWaterAbs),
+      elevationY: surfaceOffsetY(-336, 212, swampWaterAbs),
       fxEmitter: {
         ...createDefaultFxEmitterConfig('fireflies'),
-        roamRadius: 22,
-        elevationY: 1.25,
-        critterCount: 28,
-        maxParticles: 60,
-        critterSize: 0.14,
-        emissiveIntensity: 2.25,
+        roamRadius: 20,
+        elevationY: 1.05,
+        critterCount: 26,
+        maxParticles: 56,
+        critterSize: 0.08,
+        startColor: '#FFF3A8',
+        endColor: '#FBBF24',
+        emissiveIntensity: 1.85,
       },
     }),
     createEntity('fxEmitter', 'Deep Mire Fireflies', ffBogWestPt.x, ffBogWestPt.y, {
-      elevationY: surfaceOffsetY(-412, 282, swampWaterAbs),
+      elevationY: surfaceOffsetY(-396, 266, swampWaterAbs),
       fxEmitter: {
         ...createDefaultFxEmitterConfig('fireflies'),
-        roamRadius: 24,
-        elevationY: 1.3,
-        critterCount: 30,
-        maxParticles: 60,
-        critterSize: 0.14,
-        emissiveIntensity: 2.35,
+        roamRadius: 20,
+        elevationY: 1.1,
+        critterCount: 28,
+        maxParticles: 56,
+        critterSize: 0.08,
+        startColor: '#FFF3A8',
+        endColor: '#FBBF24',
+        emissiveIntensity: 1.9,
       },
     }),
     createEntity('fxEmitter', 'Witch Hollow Bog Mist', fogHollowPt.x, fogHollowPt.y, {
-      elevationY: surfaceOffsetY(-382, 252, swampWaterAbs + 0.35),
+      elevationY: surfaceOffsetY(-366, 234, swampWaterAbs + 0.25),
       fxEmitter: {
         ...createDefaultFxEmitterConfig('fog'),
-        areaRadius: 34,
-        areaHeight: 2.2,
-        elevationY: 0.65,
-        startColor: '#9EB394',
-        endColor: '#4E614B',
-        maxParticles: 52,
-        density: 85,
-        startSize: 5.4,
-        endSize: 6.8,
-        speed: 0.35,
+        areaRadius: 28,
+        areaHeight: 1.45,
+        elevationY: 0.45,
+        startColor: '#A9BDA0',
+        endColor: '#546952',
+        maxParticles: 56,
+        density: 92,
+        startSize: 5.0,
+        endSize: 6.6,
+        speed: 0.28,
       },
     }),
     createEntity('fxEmitter', 'East Bayou Swamp Mist', fogEastPt.x, fogEastPt.y, {
-      elevationY: surfaceOffsetY(-322, 195, swampWaterAbs + 0.35),
+      elevationY: surfaceOffsetY(-332, 206, swampWaterAbs + 0.25),
       fxEmitter: {
         ...createDefaultFxEmitterConfig('fog'),
-        areaRadius: 32,
-        areaHeight: 2.2,
-        elevationY: 0.6,
-        startColor: '#92A88B',
-        endColor: '#485947',
-        maxParticles: 48,
-        density: 80,
-        startSize: 5.2,
-        endSize: 6.6,
-        speed: 0.32,
+        areaRadius: 26,
+        areaHeight: 1.4,
+        elevationY: 0.42,
+        startColor: '#9DB296',
+        endColor: '#4E624D',
+        maxParticles: 50,
+        density: 86,
+        startSize: 4.8,
+        endSize: 6.4,
+        speed: 0.26,
       },
     }),
     createEntity('fxEmitter', 'North Deadwood Mist', fogNorthPt.x, fogNorthPt.y, {
-      elevationY: surfaceOffsetY(-428, 152, swampWaterAbs + 0.35),
+      elevationY: surfaceOffsetY(-382, 184, swampWaterAbs + 0.25),
       fxEmitter: {
         ...createDefaultFxEmitterConfig('fog'),
-        areaRadius: 34,
-        areaHeight: 2.3,
-        elevationY: 0.7,
-        startColor: '#8DA388',
-        endColor: '#425243',
-        maxParticles: 50,
-        density: 82,
-        startSize: 5.4,
-        endSize: 6.9,
-        speed: 0.34,
+        areaRadius: 26,
+        areaHeight: 1.45,
+        elevationY: 0.45,
+        startColor: '#99AE93',
+        endColor: '#4A5C4B',
+        maxParticles: 48,
+        density: 84,
+        startSize: 4.9,
+        endSize: 6.4,
+        speed: 0.27,
       },
     }),
     createEntity('fxEmitter', 'Mirejaw Lagoon Mist', fogSouthPt.x, fogSouthPt.y, {
-      elevationY: surfaceOffsetY(-355, 298, swampWaterAbs + 0.35),
+      elevationY: surfaceOffsetY(-358, 272, swampWaterAbs + 0.25),
       fxEmitter: {
         ...createDefaultFxEmitterConfig('fog'),
-        areaRadius: 34,
-        areaHeight: 2.2,
-        elevationY: 0.65,
-        startColor: '#94AB8E',
-        endColor: '#495C49',
-        maxParticles: 52,
-        density: 85,
-        startSize: 5.4,
-        endSize: 6.8,
-        speed: 0.35,
+        areaRadius: 28,
+        areaHeight: 1.45,
+        elevationY: 0.45,
+        startColor: '#9EB598',
+        endColor: '#4D614D',
+        maxParticles: 54,
+        density: 90,
+        startSize: 5.0,
+        endSize: 6.6,
+        speed: 0.28,
       },
     }),
 
@@ -894,6 +930,48 @@ function buildFloatingIslandProject(name: string): GameProject {
     enabledActions: [...StarterActions, 'pickFruit'],
     hud: defaultHUDProfile(),
     currencies: ['Coins', 'Gems', 'Keys'],
+    postProcessing: {
+      enabled: true,
+      bloomEnabled: true,
+      bloomIntensity: 0.34,
+      bloomThreshold: 0.8,
+      bloomRadius: 0.55,
+      lensFlareEnabled: true,
+      lensFlareIntensity: 0.44,
+      lensFlareGhosts: 0.45,
+      lensFlareHalo: 0.4,
+      colorGradingEnabled: true,
+      colorGradingPreset: 'goldenHour',
+      exposure: 1.03,
+      contrast: 0.06,
+      saturation: 0.12,
+      temperature: 0.08,
+      tint: 0.01,
+      highlightsWarmth: 0.14,
+      shadowsCoolness: 0.12,
+      vignetteEnabled: true,
+      vignette: 0.15,
+      vignetteSoftness: 0.62,
+      ssrEnabled: false,
+      ssrIntensity: 0.5,
+      ssrMaxRoughness: 0.45,
+      toneMapping: 'agx',
+      gtaoEnabled: true,
+      gtaoIntensity: 0.65,
+      gtaoRadius: 0.85,
+      godRaysEnabled: true,
+      godRaysIntensity: 0.42,
+      volumetricFogEnabled: true,
+      volumetricFogDensity: 0.92,
+      volumetricFogHeight: 2.4,
+      volumetricFogSoftness: 9.5,
+      volumetricFogSharpness: 0.28,
+      volumetricFogNoise: 0.95,
+      volumetricFogPatchiness: 0.42,
+      volumetricFogSpeed: 0.72,
+      atmosphericDust: 0.65,
+      traaEnabled: false,
+    },
     coverTagline: 'Alpine ranges, bridges, lilyponds, lakes & Witch Morgana’s spooky swamp.',
     difficulty: 'Easy',
     published: false,

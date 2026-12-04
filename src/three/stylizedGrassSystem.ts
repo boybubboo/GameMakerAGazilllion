@@ -62,6 +62,7 @@ import {
 } from '../utils/terrain';
 import { sampleWorldMapAtWorld } from '../utils/worldMap';
 import { isIOSDevice } from './webglUtils';
+import { getOrBuildRegionalClimateTexture } from './regionalClimateMap';
 
 export function createDefaultGrassConfig(): GrassFieldConfig {
   return {
@@ -78,6 +79,7 @@ export function createDefaultGrassConfig(): GrassFieldConfig {
     mixNoiseScale: 1.0,
     carexMix: 0.34,
     tuftClumpiness: 0.56,
+    grassCoverage: 1.0,
   };
 }
 
@@ -465,6 +467,10 @@ function populateTerrainAndColorTextures(
       const aboveWater = THREE.MathUtils.smoothstep(h, waterLevel + 0.28, waterLevel + 1.05);
       mask *= aboveWater;
 
+      // Suppress grass above alpine timberline so snowy granite peaks stay crisp & bare
+      const belowTimberline = 1.0 - THREE.MathUtils.smoothstep(h, 25.5, 35.5);
+      mask *= belowTimberline;
+
       const flatEnough = THREE.MathUtils.smoothstep(ny, 0.74, 0.91);
       mask *= flatEnough;
 
@@ -601,6 +607,7 @@ interface GrassMaterialBundle {
     uMixNoiseScale: { value: number };
     uCarexMix: { value: number };
     uTuftClumpiness: { value: number };
+    uGrassCoverage: { value: number };
     uCameraPos: { value: THREE.Vector3 };
     uTime: { value: number };
     uWindStrength: { value: number };
@@ -628,9 +635,10 @@ interface GrassMaterialBundle {
 }
 
 const gHash21Tsl = Fn(([pIn]: [any]) => {
-  const p = vec2(fract(vec2(pIn).add(vec2(17.31, 43.87)).mul(vec2(127.1, 311.7)))).toVar();
-  p.addAssign(dot(p, p.add(34.345)));
-  return fract(p.x.mul(p.y));
+  const pv = vec2(pIn).add(vec2(17.317, 43.873));
+  const p3 = vec3(fract(vec3(pv.x, pv.y, pv.x).mul(vec3(0.10313, 0.10307, 0.09731)))).toVar();
+  p3.addAssign(dot(p3, vec3(p3.y, p3.z, p3.x).add(33.337)));
+  return fract(p3.x.add(p3.y).mul(p3.z));
 });
 
 const gHash22Tsl = Fn(([p]: [any]) => {
@@ -655,6 +663,7 @@ function createGrassNodeMaterial(opts: {
   terrainTex: THREE.DataTexture;
   groundColorTex: THREE.DataTexture;
   trailTex: THREE.DataTexture;
+  climateTex: THREE.DataTexture;
   terrainTexSize: number;
   trailTexSize: number;
   worldRadius: number;
@@ -679,6 +688,7 @@ function createGrassNodeMaterial(opts: {
   mixNoiseScale?: number;
   carexMix?: number;
   tuftClumpiness?: number;
+  grassCoverage?: number;
 }): GrassMaterialBundle {
   const safeOuterEnd = Math.max(opts.outerEnd, opts.outerStart + 0.01);
   const hasInnerFade = opts.innerEnd > opts.innerStart + 0.001 && opts.innerStart > 0.0;
@@ -701,6 +711,7 @@ function createGrassNodeMaterial(opts: {
   const uMixNoiseScale = uniform(opts.mixNoiseScale ?? 1.0);
   const uCarexMix = uniform(opts.carexMix ?? 0.32);
   const uTuftClumpiness = uniform(opts.tuftClumpiness ?? 0.45);
+  const uGrassCoverage = uniform(opts.grassCoverage ?? 1.0);
 
   const toColorVec3 = (hex: string) => {
     const c = new THREE.Color(hex);
@@ -743,6 +754,7 @@ function createGrassNodeMaterial(opts: {
   const vDualBlend = varying(float());
   const vCloudShade = varying(float());
   const vGroundTint = varying(vec3());
+  const vClimateTint = varying(vec3());
   const vWorldPos = varying(vec3());
   const vTerrainNormal = varying(vec3());
   const vBladeNormal = varying(vec3());
@@ -806,7 +818,7 @@ function createGrassNodeMaterial(opts: {
       const terrainY = float(tData.r);
       const grassMask = float(tData.g);
 
-      If(grassMask.greaterThanEqual(0.08), () => {
+      If(grassMask.mul(max(float(1.0), uGrassCoverage)).greaterThanEqual(0.08), () => {
         const densityRnd = float(gHash21Tsl(hashSeed.add(vec2(17.3, 5.9))));
         // Single shared organic meadow noise drives density drift, LOD breakup, height variation & species patches
         const meadowNoise = gNoise2DTsl(worldXZ.mul(0.14).add(vec2(3.1, 8.7)));
@@ -822,9 +834,11 @@ function createGrassNodeMaterial(opts: {
           clumpGapMod,
           clamp(uTuftClumpiness, 0.0, 1.0).mul(0.68)
         );
-        const maskKeep = densityRnd.lessThanEqual(
-          smoothstep(0.06, 0.72, grassMask).mul(organicDensity)
-        );
+        const covBoost = clamp(uGrassCoverage, 0.25, 2.2);
+        const filledDensity = mix(organicDensity, float(1.0), clamp(covBoost.sub(1.0), 0.0, 0.9));
+        const covMask = smoothstep(0.05, 0.72, grassMask.mul(max(float(1.0), covBoost)));
+        const covKeep = clamp(covMask.mul(filledDensity).mul(min(float(1.0), covBoost)), 0.0, 1.0);
+        const maskKeep = densityRnd.lessThanEqual(covKeep);
 
         If(maskKeep, () => {
           const rootClip = cameraProjectionMatrix
@@ -883,17 +897,26 @@ function createGrassNodeMaterial(opts: {
               const clumpHeightSpan = mix(0.14, 0.54, clamp(uTuftClumpiness, 0.0, 1.0));
               const clumpScaledMul = float(1.0).sub(clumpHeightSpan.mul(0.45)).add(clumpHash.y.mul(clumpHeightSpan));
 
+            // Thinner & taller wispy wild-meadow blade variety (~25% of blades rise slender & airy above the turf)
+            const wispyRnd = gHash21Tsl(hashSeed.add(vec2(61.3, 19.7)));
+            const isWispy = smoothstep(0.68, 0.93, wispyRnd);
+
             const borderShrink = smoothstep(0.08, 0.65, grassMask);
             const tallPatchBoost = clamp(grassMask.sub(1.0).div(0.8), 0.0, 1.0);
-            const speciesHeightMul = mix(0.84, 1.48, isCarex).mul(mix(1.0, 1.72, tallPatchBoost));
+            const speciesHeightMul = mix(0.84, 1.48, isCarex)
+              .mul(mix(1.0, 1.72, tallPatchBoost))
+              .mul(mix(float(1.0), float(1.52).add(bladeRnd.mul(0.52)), isWispy));
             const heightScale = uBladeHeight
               .mul(float(0.58).add(clumpNoise.mul(0.54)).add(bladeRnd.mul(0.28)))
               .mul(clumpScaledMul)
               .mul(speciesHeightMul)
               .mul(borderShrink)
               .mul(lodScale);
+            const covWidthBoost = mix(float(1.0), float(1.22), clamp(uGrassCoverage.sub(1.0), 0.0, 1.0));
             const widthScale = uBladeWidth
               .mul(mix(1.05, 0.78, isCarex))
+              .mul(mix(float(1.0), float(0.46).add(bladeRnd.mul(0.14)), isWispy))
+              .mul(covWidthBoost)
               .mul(float(0.84).add(bladeRnd.mul(0.36)))
               .mul(float(0.7).add(lodScale.mul(0.3)));
 
@@ -929,12 +952,12 @@ function createGrassNodeMaterial(opts: {
               ? float(1.16)
               : float(1.0).add(pow(float(1.0).sub(faceAlign), 2.0).mul(0.88));
 
-            // Per-blade procedural quadratic curvature variation (Carex bends gracefully outward)
+            // Per-blade procedural quadratic curvature variation (Carex & tall wispy stems arch gracefully outward)
             const curveRnd = gHash21Tsl(hashSeed.add(vec2(71.9, 13.4)));
             const archBend = hT
               .mul(hT)
               .mul(heightScale)
-              .mul(float(0.14).add(curveRnd.mul(0.28)).add(isCarex.mul(0.26)));
+              .mul(float(0.14).add(curveRnd.mul(0.28)).add(isCarex.mul(0.26)).add(isWispy.mul(0.26)));
 
             const localZ = positionGeometry.z
               .mul(heightScale)
@@ -1037,6 +1060,13 @@ function createGrassNodeMaterial(opts: {
             vDualBlend.assign(smoothstep(0.22, 0.78, patchNoiseV.mul(0.72).add(isCarex.mul(0.28))));
             vCloudShade.assign(createDriftingCloudShadowNode(vec2(worldPos.x, worldPos.z)));
             vGroundTint.assign(groundSample);
+            const climateData = texture(opts.climateTex, worldNormUv);
+            const cWarmth = float(climateData.g);
+            const cHumidity = float(climateData.b);
+            const cShade = float(climateData.a);
+            const warmGolden = mix(vec3(0.9, 0.96, 0.92), vec3(1.07, 1.04, 0.85), smoothstep(0.32, 0.88, cWarmth));
+            const bogOlive = mix(warmGolden, vec3(0.75, 0.87, 0.66), smoothstep(0.55, 0.94, cHumidity));
+            vClimateTint.assign(bogOlive.mul(mix(float(1.0), float(0.86), cShade)));
             vWorldPos.assign(worldPos);
             vTerrainNormal.assign(terrainN);
             vBladeNormal.assign(bladeN);
@@ -1071,7 +1101,7 @@ function createGrassNodeMaterial(opts: {
       .mul(clamp(uTipGlow, 0.0, 1.4));
     const ridgeShade = float(0.94).add(float(1.0).sub(abs(vSide)).mul(0.1));
     const styledCol = mix(
-      baseTip.mul(warmShift).mul(meadowVar),
+      baseTip.mul(warmShift).mul(meadowVar).mul(vClimateTint),
       uCrestColor,
       clamp(crestMask.mul(0.42), 0.0, 0.55)
     ).mul(ridgeShade);
@@ -1204,6 +1234,7 @@ function createGrassNodeMaterial(opts: {
       uMixNoiseScale,
       uCarexMix,
       uTuftClumpiness,
+      uGrassCoverage,
       uCameraPos,
       uTime,
       uWindStrength,
@@ -1257,30 +1288,30 @@ export function getLodTierSpec(quality: GrassQuality): LodTierSpec {
       };
     case 'dense':
       return {
-        nearCellsPerSide: 22,
-        nearSpacing: GRASS_CHUNK_SIZE / 22, // ~0.818m
+        nearCellsPerSide: 24,
+        nearSpacing: GRASS_CHUNK_SIZE / 24, // 0.75m
         nearBladesPerCell: 3,
-        farCellsPerSide: 11,
-        farSpacing: GRASS_CHUNK_SIZE / 11, // ~1.636m
+        farCellsPerSide: 12,
+        farSpacing: GRASS_CHUNK_SIZE / 12, // 1.50m
         farBladesPerCell: 2,
       };
     case 'ultra':
       return {
-        nearCellsPerSide: 28,
-        nearSpacing: GRASS_CHUNK_SIZE / 28, // ~0.643m
-        nearBladesPerCell: 3,
-        farCellsPerSide: 14,
-        farSpacing: GRASS_CHUNK_SIZE / 14, // ~1.286m
+        nearCellsPerSide: 30,
+        nearSpacing: GRASS_CHUNK_SIZE / 30, // 0.60m
+        nearBladesPerCell: 4,
+        farCellsPerSide: 15,
+        farSpacing: GRASS_CHUNK_SIZE / 15, // 1.20m
         farBladesPerCell: 2,
       };
     case 'lush':
     default:
       return {
-        nearCellsPerSide: 15,
-        nearSpacing: GRASS_CHUNK_SIZE / 15, // 1.20m
+        nearCellsPerSide: 18,
+        nearSpacing: GRASS_CHUNK_SIZE / 18, // 1.00m
         nearBladesPerCell: 2,
-        farCellsPerSide: 8,
-        farSpacing: GRASS_CHUNK_SIZE / 8, // 2.25m
+        farCellsPerSide: 9,
+        farSpacing: GRASS_CHUNK_SIZE / 9, // 2.00m
         farBladesPerCell: 2,
       };
   }
@@ -1432,8 +1463,8 @@ export class StylizedGrassSystem {
     const palette = getBiomeGrassPalette(opts.biome, opts.biomeGroundHex, opts.biomeDetailHex);
     this.densityBias = palette.densityBias;
 
-    const clampedBladeHeight = THREE.MathUtils.clamp(resolved.bladeHeight, 0.25, 1.6);
-    this.maxBladeHeight = clampedBladeHeight * 1.85;
+    const clampedBladeHeight = THREE.MathUtils.clamp(resolved.bladeHeight, 0.25, 1.85);
+    this.maxBladeHeight = clampedBladeHeight * 2.15;
     const maxBladeHeightMilli = Math.round(this.maxBladeHeight * 1000);
 
     const upgraded = ensureUpgradedTerrain(opts.terrain);
@@ -1590,7 +1621,7 @@ export class StylizedGrassSystem {
     this.trailTex.generateMipmaps = false;
     this.trailTex.needsUpdate = true;
 
-    const viewDist = THREE.MathUtils.clamp(resolved.viewDistance, 26, 90);
+    const viewDist = THREE.MathUtils.clamp(resolved.viewDistance, 26, 98);
     const spec = getLodTierSpec(resolved.quality);
 
     // Push Near->Far transition well past the 3rd-person character with wide overlapping diffuse bands
@@ -1609,10 +1640,16 @@ export class StylizedGrassSystem {
     this.nearBaseBlade = createNearBladeGeometry(isLushTier ? 1.24 : 1.14);
     this.farBaseBlade = createFarTuftCardGeometry(isLushTier ? 1.14 : 1.06);
 
+    const grassCoverage = THREE.MathUtils.clamp(resolved.grassCoverage ?? 1.0, 0.25, 2.0);
+    const boostedNearBladesPerCell =
+      !opts.isSoftwareGl && !isIOSDevice() && grassCoverage >= 1.4
+        ? Math.min(4, spec.nearBladesPerCell + 1)
+        : spec.nearBladesPerCell;
+
     const nearInst = buildChunkInstancedGeometry(
       this.nearBaseBlade,
       spec.nearCellsPerSide,
-      spec.nearBladesPerCell,
+      boostedNearBladesPerCell,
       GRASS_CHUNK_SIZE
     );
     const farInst = buildChunkInstancedGeometry(
@@ -1626,7 +1663,7 @@ export class StylizedGrassSystem {
     this.nearInstancesPerChunk = nearInst.instanceCount;
     this.farInstancesPerChunk = farInst.instanceCount;
 
-    const bladeWidthBase = THREE.MathUtils.clamp(resolved.bladeWidth, 0.04, 0.22);
+    const bladeWidthBase = THREE.MathUtils.clamp(resolved.bladeWidth, 0.025, 0.22);
     const windWaveStr = THREE.MathUtils.clamp(resolved.windWaveStrength, 0.1, 2.5);
     const tipGlowVal = THREE.MathUtils.clamp(resolved.tipGlow, 0, 1.4);
     const celMode = opts.visualStyle === 'celToon';
@@ -1636,11 +1673,13 @@ export class StylizedGrassSystem {
     const mixNoiseScale = THREE.MathUtils.clamp(resolved.mixNoiseScale ?? 1.0, 0.2, 3.0);
     const carexMix = THREE.MathUtils.clamp(resolved.carexMix ?? 0.32, 0.0, 1.0);
     const tuftClumpiness = THREE.MathUtils.clamp(resolved.tuftClumpiness ?? 0.45, 0.0, 1.0);
+    const climateTex = getOrBuildRegionalClimateTexture(upgraded);
 
     const nearBundle = createGrassNodeMaterial({
       terrainTex: this.terrainTex,
       groundColorTex: this.groundColorTex,
       trailTex: this.trailTex,
+      climateTex,
       terrainTexSize: this.terrainTexSize,
       trailTexSize: TRAIL_TEX_SIZE,
       worldRadius: this.terrainWorldRadius,
@@ -1665,6 +1704,7 @@ export class StylizedGrassSystem {
       mixNoiseScale,
       carexMix,
       tuftClumpiness,
+      grassCoverage,
     });
     this.nearMat = nearBundle.material;
     this.nearUniforms = nearBundle.uniforms;
@@ -1673,6 +1713,7 @@ export class StylizedGrassSystem {
       terrainTex: this.terrainTex,
       groundColorTex: this.groundColorTex,
       trailTex: this.trailTex,
+      climateTex,
       terrainTexSize: this.terrainTexSize,
       trailTexSize: TRAIL_TEX_SIZE,
       worldRadius: this.terrainWorldRadius,
@@ -1697,6 +1738,7 @@ export class StylizedGrassSystem {
       mixNoiseScale,
       carexMix,
       tuftClumpiness,
+      grassCoverage,
     });
     this.farMat = farBundle.material;
     this.farUniforms = farBundle.uniforms;
@@ -1888,14 +1930,15 @@ export class StylizedGrassSystem {
     const resolved = resolveGrassConfig(cfg);
     this.config = resolved;
     this.group.visible = resolved.enabled && resolved.quality !== 'off';
-    const bladeH = THREE.MathUtils.clamp(resolved.bladeHeight, 0.25, 1.8);
-    const bladeW = THREE.MathUtils.clamp(resolved.bladeWidth, 0.04, 0.22);
+    const bladeH = THREE.MathUtils.clamp(resolved.bladeHeight, 0.25, 1.85);
+    const bladeW = THREE.MathUtils.clamp(resolved.bladeWidth, 0.025, 0.22);
     const windStr = THREE.MathUtils.clamp(resolved.windWaveStrength, 0.1, 2.5);
     const tipGlow = THREE.MathUtils.clamp(resolved.tipGlow, 0, 1.4);
     const useDual = resolved.primaryColor || resolved.secondaryColor ? 1.0 : 0.0;
     const mixScale = THREE.MathUtils.clamp(resolved.mixNoiseScale ?? 1.0, 0.2, 3.0);
     const carex = THREE.MathUtils.clamp(resolved.carexMix ?? 0.32, 0.0, 1.0);
     const clump = THREE.MathUtils.clamp(resolved.tuftClumpiness ?? 0.45, 0.0, 1.0);
+    const coverage = THREE.MathUtils.clamp(resolved.grassCoverage ?? 1.0, 0.25, 2.0);
 
     for (const u of [this.nearUniforms, this.farUniforms]) {
       u.uBladeHeight.value = bladeH;
@@ -1908,6 +1951,7 @@ export class StylizedGrassSystem {
       u.uMixNoiseScale.value = mixScale;
       u.uCarexMix.value = carex;
       u.uTuftClumpiness.value = clump;
+      u.uGrassCoverage.value = coverage;
     }
   }
 

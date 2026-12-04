@@ -25,7 +25,7 @@ import type { FxEmitterConfig, FxEmitterPresetId } from '../types/maker';
 import { ArcaneVfxController, isArcanePreset } from './arcaneVfxSystem';
 import { getCachedAssetSync, loadCustomAssetToCache } from './gltfAssetManager';
 
-type SpriteKind = 'puff' | 'flame' | 'spark' | 'star' | 'droplet' | 'snowflake';
+type SpriteKind = 'puff' | 'flame' | 'spark' | 'star' | 'glow' | 'droplet' | 'snowflake';
 
 const spriteTextureCache = new Map<SpriteKind, THREE.CanvasTexture>();
 
@@ -103,6 +103,18 @@ function getSpriteTexture(kind: SpriteKind): THREE.CanvasTexture {
       ctx.fill();
     }
     ctx.restore();
+  } else if (kind === 'glow') {
+    // Pure soft radial glowing light orb for fireflies (zero star spikes)
+    const orb = ctx.createRadialGradient(half, half, 1, half, half, half * 0.92);
+    orb.addColorStop(0, 'rgba(255,255,245,1)');
+    orb.addColorStop(0.2, 'rgba(255,246,196,0.92)');
+    orb.addColorStop(0.46, 'rgba(255,224,120,0.44)');
+    orb.addColorStop(0.75, 'rgba(255,196,72,0.14)');
+    orb.addColorStop(1, 'rgba(255,180,50,0)');
+    ctx.fillStyle = orb;
+    ctx.beginPath();
+    ctx.arc(half, half, half * 0.92, 0, Math.PI * 2);
+    ctx.fill();
   } else if (kind === 'droplet') {
     const grad = ctx.createRadialGradient(half - 6, half - 8, 4, half, half, half * 0.85);
     grad.addColorStop(0, 'rgba(255,255,255,1)');
@@ -199,8 +211,9 @@ function spriteForPreset(preset: FxEmitterPresetId): SpriteKind {
     case 'sparks':
       return 'spark';
     case 'magic':
-    case 'fireflies':
       return 'star';
+    case 'fireflies':
+      return 'glow';
     case 'waterSplash':
     case 'rain':
       return 'droplet';
@@ -1298,9 +1311,10 @@ export class FxEmitterRuntime {
       color: '#FFFFFF',
       vertexColors: hasVertexColorBody,
       emissive: cfg.glowEnabled ? cfg.startColor : '#000000',
-      emissiveIntensity: cfg.glowEnabled ? (isFirefly ? 0.42 : Math.max(0.8, cfg.emissiveIntensity)) : 0,
-      roughness: isDragonfly ? 0.28 : isBird ? 0.62 : 0.52,
-      metalness: isDragonfly ? 0.42 : 0.08,
+      emissiveIntensity: cfg.glowEnabled ? (isFirefly ? 0.5 : Math.max(0.8, cfg.emissiveIntensity)) : 0,
+      roughness: isBroadWing ? 0.98 : isDragonfly ? 0.28 : isBird ? 0.62 : 0.58,
+      metalness: isBroadWing ? 0.0 : isDragonfly ? 0.42 : 0.06,
+      envMapIntensity: isBroadWing ? 0.0 : 1.0,
       side: isBird || isBroadWing ? THREE.DoubleSide : THREE.FrontSide,
     });
     const bodyMesh = new THREE.InstancedMesh(bodyGeo, bodyMat, cap);
@@ -1340,12 +1354,13 @@ export class FxEmitterRuntime {
     const wingMatL = new THREE.MeshStandardMaterial({
       color: '#FFFFFF',
       vertexColors: hasVertexColorWing,
-      emissive: cfg.glowEnabled ? cfg.endColor : isDragonfly ? cfg.endColor : '#000000',
-      emissiveIntensity: cfg.glowEnabled ? (isFirefly ? 0.2 : 0.55) : isDragonfly ? 0.14 : 0,
-      roughness: isDragonfly ? 0.16 : isBird ? 0.58 : 0.42,
-      metalness: isDragonfly ? 0.32 : 0.04,
+      emissive: cfg.glowEnabled && !isFirefly ? cfg.endColor : isDragonfly ? cfg.endColor : '#000000',
+      emissiveIntensity: cfg.glowEnabled && !isFirefly ? 0.45 : isDragonfly ? 0.14 : 0,
+      roughness: isBroadWing ? 0.99 : isDragonfly ? 0.16 : isBird ? 0.65 : 0.55,
+      metalness: isBroadWing ? 0.0 : isDragonfly ? 0.32 : 0.02,
+      envMapIntensity: isBroadWing ? 0.0 : 1.0,
       transparent: !isBird,
-      opacity: isBroadWing ? 0.94 : isBird ? 0.96 : isDragonfly ? 0.62 : 0.54,
+      opacity: isBroadWing ? 0.95 : isBird ? 0.96 : isDragonfly ? 0.62 : isFirefly ? 0.18 : 0.54,
       side: THREE.DoubleSide,
       depthWrite: isBroadWing || isBird,
     });
@@ -1489,7 +1504,7 @@ export class FxEmitterRuntime {
       gGeo.setAttribute('aVel', dummyVel);
 
       const gHandle = createBillboardShaderMaterial(
-        'star',
+        isFirefly ? 'glow' : 'star',
         true,
         0,
         Math.max(1.2, cfg.emissiveIntensity)
@@ -2592,15 +2607,24 @@ export class FxEmitterRuntime {
       _euler.set(pitch, a.headingYaw, a.bankAngle, 'YXZ');
       _quat.setFromEuler(_euler);
 
+      const bodyScale = isFirefly ? sz * 0.62 : isButterfly ? sz * 0.82 : sz;
       _dummy.position.set(a.x, a.y + bodyBobY, a.z);
       _dummy.quaternion.copy(_quat);
-      _dummy.scale.setScalar(sz);
+      _dummy.scale.setScalar(bodyScale);
       _dummy.updateMatrix();
       this.critterBodyMesh.setMatrixAt(i, _dummy.matrix);
 
       // True symmetric Left & Right wing flapping around body centerline (+Z)!
-      const wingScale = isBird ? sz * 1.15 : isDragonfly ? sz * 1.18 : isFirefly ? sz * 1.05 : sz * 1.38;
-      const wingOffsetY = isBird ? sz * 0.08 : isDragonfly ? sz * 0.035 : sz * 0.04;
+      const wingScale = isBird
+        ? sz * 1.15
+        : isDragonfly
+        ? sz * 1.18
+        : isFirefly
+        ? sz * 0.65
+        : isButterfly
+        ? sz * 0.96
+        : sz * 1.2;
+      const wingOffsetY = isBird ? sz * 0.08 : isDragonfly ? sz * 0.035 : sz * 0.03;
       const wingTuckScaleX = wingFoldBlend > 0.5 ? wingScale * 0.45 : wingScale;
       const wingFoldPitchY = wingFoldBlend > 0.5 ? 0.35 : 0;
 
@@ -2625,15 +2649,15 @@ export class FxEmitterRuntime {
       if (glowOffsets && glowScales && glowColors) {
         let pulse = 0.72 + Math.sin(this.elapsed * 4.5 + a.glowPhase) * 0.22;
         if (isFirefly) {
-          // Natural asynchronous lantern pulse: dark glide -> warm soft glow peak -> slow fade
-          const cycle = (this.elapsed * 0.52 + a.glowPhase) % (Math.PI * 2);
+          // Natural asynchronous warm pulsing glow (smooth lantern rise & slow fade)
+          const cycle = (this.elapsed * 0.58 + a.glowPhase) % (Math.PI * 2);
           const wave = Math.max(0, Math.sin(cycle));
-          pulse = 0.08 + Math.pow(wave, 3.2) * 0.96;
+          pulse = 0.14 + Math.pow(wave, 2.4) * 0.92;
         }
-        const tailOffset = isFirefly ? -sz * 0.22 : 0;
+        const tailOffset = isFirefly ? -sz * 0.12 : 0;
         const gx = a.x + Math.sin(a.headingYaw) * tailOffset;
         const gz = a.z + Math.cos(a.headingYaw) * tailOffset;
-        const gSz = (isFirefly ? sz * 4.4 : sz * 3.8) * (0.65 + pulse * 0.55);
+        const gSz = (isFirefly ? sz * 2.35 : sz * 3.4) * (0.68 + pulse * 0.52);
         _colMix.copy(_colStart).lerp(_colEnd, a.colorMix);
 
         glowOffsets[i * 3] = gx;
