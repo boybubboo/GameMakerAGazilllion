@@ -82,7 +82,6 @@ import {
   createShrubBerryClusterGeometry,
 } from '../treeGeometry';
 import {
-  buildSculptedOverhangChunkGeometry,
   buildSculptedRockGeometry,
   getOrCreateRockPatternTexture,
   inferRockSizeClass,
@@ -2043,72 +2042,7 @@ export function createScatterBuildPlan(
       });
     }
 
-    // Sculpted overhang rock chunks jutting outward from terraced mountain & crag shelf lips
-    const overhangEntries: BatchInstanceSpec[] = [];
-    const overhangPatternTex = getOrCreateRockPatternTexture('stratified', '#6E7A8A', '#4B5565', 0.62);
-    const overhangMat = makeBatchMat({
-      color: '#FFFFFF',
-      roughness: 0.88,
-      diffuseRoughness: 0.92,
-      map: overhangPatternTex,
-      slot: 'rocks',
-      preserveFlatShading: false,
-    });
-    const overhangTintW = slotTintWeight('rocks', 0.16);
-    const worldRad = Math.max(24, getTerrainRadius(terrain));
-    // Sample candidate points along elevated mountain flanks & terraced crag ledges
-    const candidateOverhangCount = 96;
-    for (let oi = 0; oi < candidateOverhangCount; oi++) {
-      const h1 = Math.sin(oi * 19.37 + 3.17) * 43758.5453;
-      const r1 = h1 - Math.floor(h1);
-      const h2 = Math.sin(oi * 61.83 + 7.41) * 29432.173;
-      const r2 = h2 - Math.floor(h2);
-      // Focus 75% along northern alpine spine & foothills, 25% around southern crag shoulders
-      const ox =
-        oi % 4 === 0
-          ? -86 + (r1 - 0.5) * 68
-          : (r1 - 0.5) * worldRad * 1.48;
-      const oz =
-        oi % 4 === 0
-          ? 50 + (r2 - 0.5) * 54
-          : -55 - r2 * (worldRad * 0.72);
-      if (Math.abs(ox) > worldRad - 12 || Math.abs(oz) > worldRad - 12) continue;
-      const oy = sampleTerrainHeight(terrain, ox, oz);
-      if (oy < 5.2 || oy > 42.0) continue;
-      const eps = 1.6;
-      const dhx = sampleTerrainHeight(terrain, ox + eps, oz) - sampleTerrainHeight(terrain, ox - eps, oz);
-      const dhz = sampleTerrainHeight(terrain, ox, oz + eps) - sampleTerrainHeight(terrain, ox, oz - eps);
-      const slopeGrad = Math.hypot(dhx, dhz) / (2 * eps);
-      if (slopeGrad < 0.26) continue;
-      // Orient +Z cantilever outward down the slope face
-      const downhillYaw = Math.atan2(-dhx, -dhz) + (r1 - 0.5) * 0.24;
-      const chunkScale = 1.15 + (oi % 5) * 0.32 + Math.min(0.85, (oy - 5.0) * 0.04);
-      dummy.position.set(ox, oy - 0.18 * chunkScale, oz);
-      dummy.rotation.set(-0.08, downhillYaw, (r2 - 0.5) * 0.12);
-      dummy.scale.set(chunkScale * (0.95 + r1 * 0.25), chunkScale * (0.85 + r2 * 0.22), chunkScale * (1.05 + r1 * 0.3));
-      dummy.updateMatrix();
-      const strataTone = 0.82 + ((oi % 4) - 1.5) * 0.06;
-      overhangEntries.push({
-        geoIndex: oi % 2,
-        matrix: dummy.matrix.clone(),
-        color: blendInstColor(col.setRGB(strataTone * 0.96, strataTone * 0.98, Math.min(1, strataTone * 1.04)), overhangTintW),
-      });
-    }
-    if (overhangEntries.length > 0) {
-      const overhangGeoA = buildSculptedOverhangChunkGeometry(29, 1.28, true);
-      const overhangGeoB = buildSculptedOverhangChunkGeometry(67, 1.22, true);
-      const overhangBatch = buildBatchedGeometryInstances({
-        geometries: [
-          normalizeGeometryForBatch(overhangGeoA, 0, 0),
-          normalizeGeometryForBatch(overhangGeoB, 0, 0),
-        ],
-        material: overhangMat,
-        entries: overhangEntries,
-        castShadow: true,
-        receiveShadow: true,
-      });
-      addBatchMeshes(overhangBatch.batchedMesh);
-    }
+
       },
     });
   }

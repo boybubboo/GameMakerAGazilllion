@@ -649,9 +649,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     sun.shadow.camera.bottom = -140;
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 400;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.02;
-    sun.shadow.autoUpdate = false;
+    sun.shadow.bias = -0.00035;
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.radius = 2.2;
+    sun.shadow.autoUpdate = !isSoftwareGl;
     sun.shadow.needsUpdate = !isSoftwareGl;
     scene.add(sun);
     scene.add(sun.target);

@@ -183,9 +183,9 @@ export function syncBotwStyleUniforms(
     u.uShadowLiftStrength.value = isIndoor ? 0.12 : 0.17;
     u.uTranslucencyStrength.value = 0.38;
   } else {
-    u.uRimStrength.value = (isIndoor ? 0.04 : 0.08) * dayWeight;
-    u.uShadowLiftStrength.value = isIndoor ? 0.03 : 0.06;
-    u.uTranslucencyStrength.value = 0.28;
+    u.uRimStrength.value = (isIndoor ? 0.05 : 0.09) * dayWeight;
+    u.uShadowLiftStrength.value = isIndoor ? 0.10 : 0.15;
+    u.uTranslucencyStrength.value = 0.36;
   }
 
   // Drifting cloud dappled shadows across sunlit open-world meadows & hills
@@ -360,9 +360,9 @@ export function attachBotwPainterlyShader(
       .mul(u.uRimStrength)
       .mul(rimScale);
 
-    // Crisp near shadows that fade with distance: keep near shadows (<28m) rich & crisp, lifting softly into cool blue haze beyond 32..120m
+    // Painterly shadow lift: keep near shadows soft and luminous with cool sky tint, expanding into distant hazy layers
     const camDistToObj = length(cameraPosition.sub(positionWorld));
-    const shadowDistFade = mix(float(0.68), float(1.42), smoothstep(24.0, 118.0, camDistToObj));
+    const shadowDistFade = mix(float(1.0), float(1.42), smoothstep(18.0, 118.0, camDistToObj));
     const shadowMask = clamp(float(0.52).sub(ndl.mul(0.52)), 0.0, 1.0);
     const coolShadowLift = diffuseColor.rgb
       .mul(u.uShadowCoolColor)

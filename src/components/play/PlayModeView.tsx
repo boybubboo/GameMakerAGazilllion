@@ -2845,9 +2845,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     sun.shadow.camera.bottom = -36;
     sun.shadow.camera.near = 2;
     sun.shadow.camera.far = 160;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.02;
-    sun.shadow.autoUpdate = false;
+    sun.shadow.bias = -0.00035;
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.radius = 2.2;
+    sun.shadow.autoUpdate = !isSoftwareGl;
     sun.shadow.needsUpdate = !isSoftwareGl;
     scene.add(sun);
     scene.add(sun.target);
@@ -19060,29 +19061,27 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           }
           hitchProfiler.addSpan(HITCH_SLOTS.WEATHER, performance.now() - _profWeatherStart);
 
-          // Texel-snapped directional shadow camera following hero to prevent shimmer & redundant updates
+          // Texel-snapped directional shadow camera smoothly following hero every frame (zero stutter, zero jumps)
           const shadowSpan = 72;
           const shadowRes = Math.max(256, sun.shadow.mapSize.x || 1024);
           const texelWorld = shadowSpan / shadowRes;
           const snapX = Math.round(heroX / texelWorld) * texelWorld;
           const snapZ = Math.round(heroZ / texelWorld) * texelWorld;
-          if (Math.abs(snapX - lastShadowSnapX) > 0.75 || Math.abs(snapZ - lastShadowSnapZ) > 0.75) {
-            lastShadowSnapX = snapX;
-            lastShadowSnapZ = snapZ;
-            if (!isSoftwareGl && sun.castShadow) {
-              lastShadowUpdateTime = gameElapsed;
-              if (sunCsm) {
-                // CSM cascades track the camera frustum; only mark near cascade dirty when hero moves
-                sunCsm.markDirty(false);
-              } else {
-                sun.target.position.set(snapX, 0, snapZ);
-                sun.position.set(snapX + _sunOffset.x, _sunOffset.y, snapZ + _sunOffset.z);
-                sun.shadow.needsUpdate = true;
-              }
+          if (!isSoftwareGl && sun.castShadow) {
+            if (snapX !== lastShadowSnapX || snapZ !== lastShadowSnapZ) {
+              lastShadowSnapX = snapX;
+              lastShadowSnapZ = snapZ;
+              sun.target.position.set(snapX, 0, snapZ);
+              sun.position.set(snapX + _sunOffset.x, _sunOffset.y, snapZ + _sunOffset.z);
+              sun.target.updateMatrixWorld();
+              sun.updateMatrixWorld();
             }
-          } else if (!isSoftwareGl && sun.castShadow && !sunCsm && gameElapsed - lastShadowUpdateTime >= 0.65) {
-            lastShadowUpdateTime = gameElapsed;
-            sun.shadow.needsUpdate = true;
+            if (sunCsm) {
+              // Keep near cascade smoothly updated with hero motion and animation
+              sunCsm.markDirty(false);
+            } else {
+              sun.shadow.needsUpdate = true;
+            }
           }
 
           // Sync HUD smoothly (~4Hz check, only triggers React re-render when meaningful HUD values change)

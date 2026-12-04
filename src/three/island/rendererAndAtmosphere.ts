@@ -142,7 +142,7 @@ export function createMakerRenderer(isSoftwareGl: boolean, forceWebGL = false): 
     isSoftwareGl || isIOS ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
   );
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   return renderer;
 }
 
