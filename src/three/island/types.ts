@@ -9,6 +9,7 @@ import type {
   MountainProfileConfig,
   ProceduralTerrainConfig,
   RockSizeClass,
+  TerrainData,
   TerrainQualityTier,
   WaterBodyConfig,
   WorldMapData,
@@ -164,6 +165,8 @@ export interface IslandSceneHandles {
   ) => Promise<void>;
   setSceneryVisible?: (visible: boolean) => void;
   updateWaterBodiesUniforms?: (bodies?: WaterBodyConfig[], selectedWaterBodyId?: string | null) => void;
+  rebuildWaterBodiesInPlace?: (bodies?: WaterBodyConfig[], selectedWaterBodyId?: string | null) => void;
+  refreshWaterDepthInPlace?: (terrain: TerrainData) => void;
   updateWorldMapUniforms?: (ctx?: WorldMapRenderContext) => void;
   updateTallGrassColor?: (hex?: string) => void;
   volumetricAtmosphere?: VolumetricAtmosphereSystem;

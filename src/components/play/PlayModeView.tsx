@@ -30,6 +30,19 @@ import {
 import { PlayerBuildingRuntime } from '../../three/playerBuildingRuntime';
 import { PlayerBuilderDock } from './PlayerBuilderDock';
 import {
+  InGameWorldBuilderRuntime,
+  type InGameWorldBuilderHudState,
+} from '../../three/inGameWorldBuilderRuntime';
+import { WorldBuilderLauncherBar } from './WorldBuilderLauncherBar';
+import { InGameWorldBuilderStudio } from './InGameWorldBuilderStudio';
+import {
+  WORLD_BUILDER_DRAG_MIME,
+  resolveBuilderKeyTransition,
+  type WorldBuilderCategory,
+  type WorldBuilderDragPayload,
+  type WorldBuilderPhase,
+} from '../../utils/inGameWorldBuilder';
+import {
   RESOURCE_DISPLAY_NAMES,
   STARTER_BUILDER_POUCH,
 } from '../../data/cottageBuildingCatalog';
@@ -715,6 +728,15 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
   const playerBuildingEnabledRef = useRef(playerBuildingEnabled);
   playerBuildingEnabledRef.current = playerBuildingEnabled;
   const playerBuilderRef = useRef<PlayerBuildingRuntime | null>(null);
+  const worldBuilderRef = useRef<InGameWorldBuilderRuntime | null>(null);
+  const worldBuilderCameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const [worldBuilderPhase, setWorldBuilderPhase] = useState<WorldBuilderPhase>('closed');
+  const worldBuilderPhaseRef = useRef<WorldBuilderPhase>('closed');
+  worldBuilderPhaseRef.current = worldBuilderPhase;
+  const [worldBuilderCategory, setWorldBuilderCategory] = useState<WorldBuilderCategory | null>(null);
+  const worldBuilderCategoryRef = useRef<WorldBuilderCategory | null>(null);
+  worldBuilderCategoryRef.current = worldBuilderCategory;
+  const [worldBuilderHud, setWorldBuilderHud] = useState<InGameWorldBuilderHudState | null>(null);
   const heroPoseForBuilderRef = useRef({ x: 0, y: 0, z: 0, yaw: 0 });
   const [builderHud, setBuilderHud] = useState<BuilderHudSnapshot>(() => ({
     active: false,
@@ -893,6 +915,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     if (!rt || !playerBuildingEnabledRef.current) return;
     if (flagsRef.current.paused || flagsRef.current.finished || flagsRef.current.dead) return;
     const pose = heroPoseForBuilderRef.current;
+    worldBuilderRef.current?.setCategory(null, pose.x, pose.y, pose.z, inputRef.current.cameraYaw);
     rt.openBuilderAtBuildingInFront(
       pose.x,
       pose.y,
@@ -900,6 +923,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       pose.yaw,
       inputRef.current.cameraYaw
     );
+    setWorldBuilderCategory('buildings');
+    setWorldBuilderPhase('active');
     setInventoryOpen(false);
     setWorldMapOpen(false);
   }, []);
@@ -909,6 +934,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     if (!rt || !playerBuildingEnabledRef.current) return;
     if (flagsRef.current.paused || flagsRef.current.finished || flagsRef.current.dead) return;
     const pose = heroPoseForBuilderRef.current;
+    worldBuilderRef.current?.setCategory(null, pose.x, pose.y, pose.z, inputRef.current.cameraYaw);
     rt.openSelectMode(
       pose.x,
       pose.y,
@@ -916,21 +942,114 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       pose.yaw,
       inputRef.current.cameraYaw
     );
+    setWorldBuilderCategory('buildings');
+    setWorldBuilderPhase('active');
     setInventoryOpen(false);
     setWorldMapOpen(false);
   }, []);
 
-  const toggleBuildMode = useCallback(() => {
-    const rt = playerBuilderRef.current;
-    if (!rt || !playerBuildingEnabledRef.current) return;
+  const openWorldBuilderLauncher = useCallback(() => {
+    if (flagsRef.current.paused || flagsRef.current.finished || flagsRef.current.dead || showTitleRef.current) return;
+    const pose = heroPoseForBuilderRef.current;
+    if (playerBuilderRef.current?.isActive()) {
+      playerBuilderRef.current.setActive(false);
+    }
+    if (worldBuilderRef.current?.isActive()) {
+      worldBuilderRef.current.setCategory(null, pose.x, pose.y, pose.z, inputRef.current.cameraYaw);
+    }
+    setInventoryOpen(false);
+    setWorldMapOpen(false);
+    setWorldBuilderPhase('launcher');
+  }, []);
+
+  const closeAllWorldBuilders = useCallback(() => {
+    const pose = heroPoseForBuilderRef.current;
+    if (playerBuilderRef.current?.isActive()) {
+      playerBuilderRef.current.setActive(false);
+    }
+    if (worldBuilderRef.current?.isActive()) {
+      worldBuilderRef.current.setCategory(null, pose.x, pose.y, pose.z, inputRef.current.cameraYaw);
+    }
+    setWorldBuilderPhase('closed');
+    setWorldBuilderCategory(null);
+  }, []);
+
+  const selectWorldBuilderCategory = useCallback((cat: WorldBuilderCategory) => {
     if (flagsRef.current.paused || flagsRef.current.finished || flagsRef.current.dead) return;
     const pose = heroPoseForBuilderRef.current;
-    const nowActive = rt.toggleActive(pose.x, pose.z, inputRef.current.cameraYaw, pose.y);
-    if (nowActive) {
-      setInventoryOpen(false);
-      setWorldMapOpen(false);
+    setInventoryOpen(false);
+    setWorldMapOpen(false);
+    if (cat === 'buildings') {
+      worldBuilderRef.current?.setCategory(null, pose.x, pose.y, pose.z, inputRef.current.cameraYaw);
+      const rt = playerBuilderRef.current;
+      if (rt && playerBuildingEnabledRef.current) {
+        if (!rt.isActive()) {
+          rt.toggleActive(pose.x, pose.z, inputRef.current.cameraYaw, pose.y);
+        }
+        setWorldBuilderCategory('buildings');
+        setWorldBuilderPhase('active');
+      } else {
+        showToastGlobal('Buildings maker is unavailable in this level mode.');
+        setWorldBuilderPhase('closed');
+      }
+      return;
     }
+    if (playerBuilderRef.current?.isActive()) {
+      playerBuilderRef.current.setActive(false);
+    }
+    const wb = worldBuilderRef.current;
+    if (!wb) {
+      showToastGlobal('World terraforming tools are available on open-world terrain levels.');
+      setWorldBuilderPhase('closed');
+      return;
+    }
+    wb.setCategory(cat, pose.x, pose.y, pose.z, inputRef.current.cameraYaw);
+    setWorldBuilderCategory(cat);
+    setWorldBuilderPhase('active');
   }, []);
+
+  useEffect(() => {
+    const isOpen = worldBuilderPhase === 'active';
+    window.dispatchEvent(new CustomEvent('maker-world-builder-studio', { detail: { open: isOpen } }));
+    return () => {
+      window.dispatchEvent(new CustomEvent('maker-world-builder-studio', { detail: { open: false } }));
+    };
+  }, [worldBuilderPhase]);
+
+  const saveWorldBuilderToLevel = useCallback(() => {
+    const wb = worldBuilderRef.current;
+    const pieces = playerBuilderRef.current?.getPieces() ?? [];
+    const snap = wb?.getWorkingSnapshot() ?? null;
+    if (!snap && pieces.length === 0) return;
+
+    store.updateLevel('save in-game world builder changes', (lvl) => {
+      const nonFx = lvl.entities.filter((e) => e.kind !== 'fxEmitter');
+      return {
+        ...lvl,
+        ...(snap
+          ? {
+              terrain: snap.terrain,
+              entities: [...nonFx, ...snap.fxEntities],
+              ...(snap.grassConfig ? { grass: snap.grassConfig } : {}),
+            }
+          : {}),
+        ...(pieces.length > 0 ? { promotedVillagePieces: pieces } : {}),
+      };
+    });
+    wb?.markSaved();
+    showToastGlobal(`Saved in-game world edits permanently to ${currentLevel?.name ?? 'level'}!`);
+  }, [currentLevel?.name, store]);
+
+  const toggleBuildMode = useCallback(() => {
+    if (flagsRef.current.paused || flagsRef.current.finished || flagsRef.current.dead) return;
+    if (worldBuilderPhaseRef.current === 'closed') {
+      openWorldBuilderLauncher();
+    } else if (worldBuilderPhaseRef.current === 'launcher') {
+      closeAllWorldBuilders();
+    } else {
+      openWorldBuilderLauncher();
+    }
+  }, [closeAllWorldBuilders, openWorldBuilderLauncher]);
   const [equipment, setEquipment] = useState<HeroEquipment>({
     heldItemId: 'iron_sword',
     offhandItemId: 'oak_shield',
@@ -2198,16 +2317,73 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       const activeTagKey = (document.activeElement as HTMLElement | null)?.tagName;
       const typingInField = activeTagKey === 'INPUT' || activeTagKey === 'TEXTAREA' || activeTagKey === 'SELECT';
 
-      // KeyB, KeyP, or KeyN in Play Mode opens In-Game Cottage & Village Craft Studio / Select / Paint mode
-      if ((e.code === 'KeyB' || e.code === 'KeyP' || e.code === 'KeyN') && !e.repeat && !typingInField && playerBuildingEnabledRef.current && !playerBuilderRef.current?.isActive()) {
+      // KeyB opens the floating 5-icon World Builder launcher; Digit1-5 selects a category while open
+      if (!e.repeat && !typingInField && !showTitleRef.current && !flagsRef.current.paused && !flagsRef.current.finished && !flagsRef.current.dead) {
+        const canWorldBuild = Boolean(playerBuildingEnabledRef.current || worldBuilderRef.current);
+        if (canWorldBuild && (e.code === 'KeyB' || worldBuilderPhaseRef.current === 'launcher')) {
+          const transition = resolveBuilderKeyTransition(
+            worldBuilderPhaseRef.current,
+            worldBuilderCategoryRef.current,
+            e.code
+          );
+          if (transition.handled) {
+            e.preventDefault();
+            if (transition.phase === 'launcher') {
+              openWorldBuilderLauncher();
+            } else if (transition.phase === 'closed') {
+              closeAllWorldBuilders();
+            } else if (transition.phase === 'active' && transition.category) {
+              selectWorldBuilderCategory(transition.category);
+            }
+            return;
+          }
+        }
+      }
+
+      // Dedicated shortcuts while In-Game World Builder (Terrain / Water / Flora / FX) is active
+      const wbRt = worldBuilderRef.current;
+      if (wbRt?.isActive() && !typingInField) {
+        if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ' && !e.repeat) {
+          e.preventDefault();
+          if (e.shiftKey) wbRt.redo();
+          else wbRt.undo();
+          return;
+        }
+        if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY' && !e.repeat) {
+          e.preventDefault();
+          wbRt.redo();
+          return;
+        }
+        if (e.code === 'KeyQ' && !e.repeat) {
+          e.preventDefault();
+          wbRt.rotateStamp(-30);
+          return;
+        }
+        if (e.code === 'KeyE' && !e.repeat) {
+          e.preventDefault();
+          wbRt.rotateStamp(30);
+          return;
+        }
+        if (e.code === 'BracketLeft' && !e.repeat) {
+          e.preventDefault();
+          wbRt.scaleStamp(-0.15);
+          return;
+        }
+        if (e.code === 'BracketRight' && !e.repeat) {
+          e.preventDefault();
+          wbRt.scaleStamp(0.15);
+          return;
+        }
+      }
+
+      // KeyP or KeyN in Play Mode opens In-Game Cottage & Village Select / Paint mode directly
+      if ((e.code === 'KeyP' || e.code === 'KeyN') && !e.repeat && !typingInField && playerBuildingEnabledRef.current && !playerBuilderRef.current?.isActive() && !worldBuilderRef.current?.isActive()) {
         e.preventDefault();
         if (!showTitleRef.current && !flagsRef.current.paused && !flagsRef.current.finished && !flagsRef.current.dead) {
           if (e.code === 'KeyP') {
             openPaintAtBuildingInFront();
-          } else if (e.code === 'KeyN') {
-            openSelectMode();
           } else {
-            toggleBuildMode();
+            openSelectMode();
           }
         }
         return;
@@ -2527,8 +2703,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           keyCallbacksRef.current.handleHoldItem(picked.id);
         }
       } else if (e.code === 'Escape') {
-        if (playerBuilderRef.current?.isActive()) {
-          playerBuilderRef.current.setActive(false);
+        if (worldBuilderPhaseRef.current !== 'closed' || playerBuilderRef.current?.isActive() || worldBuilderRef.current?.isActive()) {
+          closeAllWorldBuilders();
         } else if (rpgCardModalRef.current) {
           setRpgCardModal(null);
         } else if (activeChestLootRef.current) {
@@ -2697,6 +2873,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     const snowAccum = new SnowAccumulationController();
     let worldInteract: WorldInteractivitySystem | null = null;
     let playerBuilder: PlayerBuildingRuntime | null = null;
+    let worldBuilder: InGameWorldBuilderRuntime | null = null;
+    worldBuilderCameraRef.current = camera;
     let navMeshEngine: PlayNavMeshEngine | null = null;
     let rapierPhysics: HybridRapierPhysicsWorld | null = null;
     let platformerCtrlHandle: PlatformerWorldController | null = null;
@@ -2837,12 +3015,64 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         }
         return;
       }
+      if (worldBuilder?.isActive()) {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        const rect = dom.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          worldBuilder.updatePointerNdc(ndcX, ndcY, camera);
+          const isCamDragBtn = e.button === 2 || e.button === 1 || e.shiftKey || e.altKey || worldBuilder.isWalkMode();
+          if (e.button === 0 && !isCamDragBtn) {
+            e.preventDefault();
+            worldBuilder.beginPrimaryPointerAction(ndcX, ndcY, camera);
+            return;
+          }
+        }
+        buildDownButton = e.button;
+        buildPanModifier = e.shiftKey || e.altKey;
+        draggingCam = true;
+        lastCamX = e.clientX;
+        lastCamY = e.clientY;
+        return;
+      }
       if (!canOrbit) return;
       draggingCam = true;
       lastCamX = e.clientX;
       lastCamY = e.clientY;
     };
     const onPointerMove = (e: PointerEvent) => {
+      if (worldBuilder?.isActive()) {
+        const rect = dom.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          worldBuilder.updatePointerNdc(ndcX, ndcY, camera);
+        }
+        if (draggingCam) {
+          const dx = e.clientX - lastCamX;
+          const dy = e.clientY - lastCamY;
+          lastCamX = e.clientX;
+          lastCamY = e.clientY;
+          if (worldBuilder.isCameraDetached()) {
+            if (buildDownButton === 1 || buildPanModifier) {
+              worldBuilder.panCamera(dx, dy);
+            } else {
+              worldBuilder.orbitCamera(dx * 0.0068, dy * 0.0052);
+            }
+          } else if (canOrbit) {
+            inputRef.current.cameraYaw -= dx * 0.007;
+            inputRef.current.lookPitchOffset = THREE.MathUtils.clamp(
+              inputRef.current.lookPitchOffset + dy * 0.02,
+              -1.0,
+              4.0
+            );
+          }
+        }
+        return;
+      }
       if (playerBuilder?.isActive()) {
         if (activeBuildPointers.has(e.pointerId)) {
           activeBuildPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -3008,17 +3238,39 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           playerBuilder.handlePrimaryClick();
         }
       }
+      if (worldBuilder?.isActive()) {
+        worldBuilder.endPrimaryPointerAction();
+      }
       draggingCam = false;
       buildDownButton = -1;
       buildPanModifier = false;
       buildDragged = false;
     };
     const onContextMenu = (e: MouseEvent) => {
-      if (playerBuilder?.isActive()) {
+      if (playerBuilder?.isActive() || worldBuilder?.isActive()) {
         e.preventDefault();
       }
     };
     const onWheel = (e: WheelEvent) => {
+      if (worldBuilder?.isActive()) {
+        e.preventDefault();
+        const lineScale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+        const normDelta = e.deltaY * lineScale;
+        if (e.shiftKey) {
+          worldBuilder.scaleStamp(normDelta < 0 ? 0.12 : -0.12);
+          return;
+        }
+        if (worldBuilder.isCameraDetached()) {
+          worldBuilder.zoomCamera(normDelta * 0.028);
+        } else if (!isDrivingLevel && resolvedCamModeRef.current !== 'sideScroll' && resolvedCamModeRef.current !== 'firstPerson') {
+          inputRef.current.cameraDistance = THREE.MathUtils.clamp(
+            inputRef.current.cameraDistance + normDelta * 0.01,
+            3.5,
+            activeLevel.gameplayMode === 'rpg' ? 36 : 28
+          );
+        }
+        return;
+      }
       if (playerBuilder?.isActive()) {
         // Intercept wheel AND laptop trackpad pinch-zoom (ctrlKey+wheel) so browser viewport never zooms
         e.preventDefault();
@@ -4933,6 +5185,28 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               );
             }
           }
+        }
+        // Instantiate In-Game World Builder Runtime for live Terrain, Caves, Water, Flora & FX crafting
+        if (env === 'openWorld' || Boolean(activeLevel.terrain)) {
+          worldBuilder = new InGameWorldBuilderRuntime({
+            scene,
+            activeLevel,
+            customAssets: activeAssets,
+            islandHandles,
+            activeFxRuntimes,
+            onStateChange: (nextState) => setWorldBuilderHud(nextState),
+            onHeroLift: () => {
+              const underHeroY = sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
+              if (heroY < underHeroY - 0.01) {
+                heroY = underHeroY;
+                heroVelY = Math.max(0, heroVelY);
+              }
+            },
+            onToast: (msg) => showToast(msg),
+            onSyncWorldLevel: () => {},
+          });
+          worldBuilderRef.current = worldBuilder;
+          worldBuilder.emitState();
         }
         for (const pr of worldInteract.rocks) {
           if (pr.scatterId) pickupRockScatterIds.add(pr.scatterId);
@@ -7643,6 +7917,28 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             inp.jumpPressQueuedCount = 0;
           }
 
+          if (worldBuilder?.isActive() && !worldBuilder.isWalkMode()) {
+            worldBuilder.tickContinuousPaint(dt, camera);
+            if (worldBuilder.isCameraDetached()) {
+              const flyFwd =
+                (inp.keys.has('KeyW') || inp.keys.has('ArrowUp') ? 1 : 0) -
+                (inp.keys.has('KeyS') || inp.keys.has('ArrowDown') ? 1 : 0);
+              const flyRight =
+                (inp.keys.has('KeyD') || inp.keys.has('ArrowRight') ? 1 : 0) -
+                (inp.keys.has('KeyA') || inp.keys.has('ArrowLeft') ? 1 : 0);
+              const flyUp =
+                (inp.keys.has('Space') || inp.keys.has('PageUp') ? 1 : 0) -
+                (inp.keys.has('ShiftLeft') || inp.keys.has('PageDown') ? 1 : 0);
+              if (flyFwd !== 0 || flyRight !== 0 || flyUp !== 0) {
+                worldBuilder.flyPan(flyFwd, flyRight, flyUp, dt);
+              }
+            }
+            moveX = 0;
+            moveZ = 0;
+            inp.jumpQueued = false;
+            inp.jumpPressQueuedCount = 0;
+          }
+
           mag = Math.hypot(moveX, moveZ);
           if (mag > 0.22 && (fishingState.phase === 'waiting' || fishingState.phase === 'bite')) {
             cancelFishing('Reeled in the line.');
@@ -7652,7 +7948,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           const cutawayLocksMove = cutawayHeroLockRef.current;
           const chestLocksMove = Boolean(openingChestId || chestOpeningLockRef.current);
           const knockdownLocksMove = heroKnockdownPhase !== 'none';
-          const builderLocksMove = Boolean(playerBuilder?.isActive());
+          const builderLocksMove = Boolean(
+            playerBuilder?.isActive() || (worldBuilder?.isActive() && !worldBuilder.isWalkMode())
+          );
           const canWalk =
             (enabledSet.has('walk') || enabledSet.has('run')) &&
             !fishingLocksMove &&
@@ -13166,12 +13464,14 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           const _profBeforeBuilder = performance.now();
           hitchProfiler.addSpan(HITCH_SLOTS.HERO_PHYSICS, _profBeforeBuilder - _profHeroStart);
 
+          // Keep latest hero pose synced for both Buildings and World Builder launchers
+          heroPoseForBuilderRef.current.x = heroX;
+          heroPoseForBuilderRef.current.y = heroY;
+          heroPoseForBuilderRef.current.z = heroZ;
+          heroPoseForBuilderRef.current.yaw = heroYaw;
+
           // Player-Built Cottage Doors, Picket Garden Gates, Interactive Furniture & Living Village Residents
           if (playerBuilder && !isDriving) {
-            heroPoseForBuilderRef.current.x = heroX;
-            heroPoseForBuilderRef.current.y = heroY;
-            heroPoseForBuilderRef.current.z = heroZ;
-            heroPoseForBuilderRef.current.yaw = heroYaw;
             if (_diag.villageAndEntities || playerBuilder.isActive()) {
               playerBuilder.update(
                 dt,
@@ -19339,6 +19639,19 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               camera.updateMatrixWorld();
             }
           }
+        } else if (worldBuilder?.isCameraDetached()) {
+          const targetBuildFov = worldBuilder.isBirdEye() ? 45 : 52;
+          const nextBuildFov = THREE.MathUtils.damp(camera.fov, targetBuildFov, 8, dt);
+          if (Math.abs(nextBuildFov - camera.fov) > 0.04) {
+            camera.fov = nextBuildFov;
+            camera.updateProjectionMatrix();
+          }
+          worldBuilder.getCameraPose(_targetCamPos, _lookTarget);
+          const alpha = 1 - Math.exp(-10.5 * Math.min(dt, 0.05));
+          camera.position.lerp(_targetCamPos, alpha);
+          _cutCurrLook.lerp(_lookTarget, alpha);
+          camera.lookAt(_cutCurrLook);
+          camera.updateMatrixWorld();
         } else if (playerBuilder?.isCameraDetached()) {
           // Smooth damped Detached Free-Orbit Build Camera (or Bird's-Eye layout view)
           const targetBuildFov = playerBuilder.isBirdEye() ? 44 : 50;
@@ -20358,6 +20671,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       playerBuilder?.dispose();
       playerBuilder = null;
       playerBuilderRef.current = null;
+      worldBuilder?.dispose();
+      worldBuilder = null;
+      worldBuilderRef.current = null;
+      worldBuilderCameraRef.current = null;
       navMeshEngine?.dispose();
       navMeshEngine = null;
       rapierPhysics?.dispose();
@@ -20733,11 +21050,47 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
   return (
     <div className="fixed inset-0 z-50 bg-black select-none overflow-hidden">
-      {/* 3D Canvas */}
-      <div ref={mountRef} className="w-full h-full touch-none" />
+      {/* 3D Canvas (supports live HTML5 Drag & Drop from In-Game World Builder panels) */}
+      <div
+        ref={mountRef}
+        className="w-full h-full touch-none"
+        onDragOver={(e) => {
+          if (!worldBuilderRef.current?.isActive()) return;
+          if (e.dataTransfer.types.includes(WORLD_BUILDER_DRAG_MIME)) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            const cam = worldBuilderCameraRef.current;
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (cam && rect.width > 0 && rect.height > 0) {
+              const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+              const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+              worldBuilderRef.current.updatePointerNdc(ndcX, ndcY, cam);
+            }
+          }
+        }}
+        onDrop={(e) => {
+          const wb = worldBuilderRef.current;
+          const cam = worldBuilderCameraRef.current;
+          if (!wb?.isActive() || !cam) return;
+          const raw = e.dataTransfer.getData(WORLD_BUILDER_DRAG_MIME);
+          if (!raw) return;
+          e.preventDefault();
+          try {
+            const payload = JSON.parse(raw) as WorldBuilderDragPayload;
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+              const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+              wb.handleDropAtNdc(payload, ndcX, ndcY, cam);
+            }
+          } catch {
+            wb.setActiveDragPayload(null);
+          }
+        }}
+      />
 
       {/* Custom Game HUD & Controls Overlay */}
-      {!showTitle && (
+      {!showTitle && worldBuilderPhase !== 'active' && (
         <div className="pointer-events-none fixed inset-0 z-20">
           {currentProject.hud.widgets.map((w) => {
             if (isRpgMode && w.kind !== 'joystick' && w.kind !== 'actionButton') return null;
@@ -21880,7 +22233,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       />
 
       {/* Quick Misfit Powers + Held-Tool Bar + Subtle Control Hint (Non-RPG modes) */}
-      {controlsActive && !activeBottomSpeech && !isDrivingMode && !isRpgMode && !builderHud.active && (
+      {controlsActive && !activeBottomSpeech && !isDrivingMode && !isRpgMode && !builderHud.active && worldBuilderPhase !== 'active' && (
         <div className="fixed bottom-3 left-1/2 -translate-x-1/2 flex flex-col items-center gap-1.5 z-20">
           {unlockedPowers.length > 0 && (
             <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#11141D]/88 border border-white/15 shadow-lg">
@@ -22573,12 +22926,99 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         </div>
       )}
 
+      {/* Floating 5-Icon World Builder Category Launcher (Press B) */}
+      {worldBuilderPhase === 'launcher' && !showTitle && !dead && !finished && !paused && (
+        <WorldBuilderLauncherBar
+          activeCategory={worldBuilderCategory}
+          dirtyEditCount={worldBuilderHud?.dirtyEditCount ?? 0}
+          onSelectCategory={selectWorldBuilderCategory}
+          onSaveToLevel={saveWorldBuilderToLevel}
+          onClose={closeAllWorldBuilders}
+        />
+      )}
+
+      {/* Contextual In-Game World Builder Panels (Terrain, Caves, Water, Flora & FX) */}
+      {worldBuilderPhase === 'active' &&
+        worldBuilderCategory &&
+        worldBuilderCategory !== 'buildings' &&
+        worldBuilderHud &&
+        !showTitle &&
+        !dead &&
+        !finished &&
+        !paused && (
+          <InGameWorldBuilderStudio
+            state={worldBuilderHud}
+            onOpenLauncher={openWorldBuilderLauncher}
+            onClose={closeAllWorldBuilders}
+            onSaveToLevel={saveWorldBuilderToLevel}
+            onUndo={() => worldBuilderRef.current?.undo()}
+            onRedo={() => worldBuilderRef.current?.redo()}
+            onSetCameraMode={(mode) => {
+              const pose = heroPoseForBuilderRef.current;
+              worldBuilderRef.current?.setCameraMode(mode, pose.x, pose.y, pose.z, inputRef.current.cameraYaw);
+            }}
+            onToggleWalkMode={() => {
+              const wb = worldBuilderRef.current;
+              if (wb) wb.setWalkMode(!wb.isWalkMode());
+            }}
+            onSetTerrainSubTab={(tab) => worldBuilderRef.current?.setTerrainSubTab(tab)}
+            onSetFloraSubTab={(tab) => worldBuilderRef.current?.setFloraSubTab(tab)}
+            onSetInteractionMode={(mode) => worldBuilderRef.current?.setInteractionMode(mode)}
+            onSetTerrainBrush={(b) => worldBuilderRef.current?.setActiveTerrainBrush(b)}
+            onSetWaterBrush={(b) => worldBuilderRef.current?.setActiveWaterBrush(b)}
+            onSetGeoElement={(id) => worldBuilderRef.current?.setActiveGeoElement(id)}
+            onSetFloraItem={(id) => worldBuilderRef.current?.setActiveFloraItem(id)}
+            onSetWaterArchetype={(id, apply) => worldBuilderRef.current?.setActiveWaterArchetype(id, apply)}
+            onSetFxTemplate={(id) => worldBuilderRef.current?.setActiveFxTemplate(id)}
+            onSetBrushSettings={(patch) => worldBuilderRef.current?.setBrushSettings(patch)}
+            onRotateStamp={(deg) => worldBuilderRef.current?.rotateStamp(deg)}
+            onSetRockStyle={(patch) => worldBuilderRef.current?.setRockStyle(patch)}
+            onToggleCaveXRay={() => {
+              if (worldBuilderHud) worldBuilderRef.current?.setCaveXRay(!worldBuilderHud.caveXRay);
+            }}
+            onToggleClayView={() => {
+              if (worldBuilderHud) worldBuilderRef.current?.setClayView(!worldBuilderHud.clayView);
+            }}
+            onSelectWaterBody={(id, focus) => worldBuilderRef.current?.selectWaterBody(id, focus)}
+            onAddWaterBody={(kind) => {
+              const pose = heroPoseForBuilderRef.current;
+              const yaw = inputRef.current.cameraYaw;
+              const tx = pose.x - Math.sin(yaw) * 14;
+              const tz = pose.z - Math.cos(yaw) * 14;
+              worldBuilderRef.current?.addWaterBodyNear(kind, tx, tz);
+            }}
+            onPatchWaterBody={(patch, recarve) => worldBuilderRef.current?.patchSelectedWaterBody(patch, recarve)}
+            onDeleteWaterBody={() => worldBuilderRef.current?.deleteSelectedWaterBody()}
+            onSelectCave={(id, focus) => worldBuilderRef.current?.selectCave(id, focus)}
+            onApplyCavePreset={(preset) => worldBuilderRef.current?.applyCavePreset(preset)}
+            onPatchCave={(patch) => worldBuilderRef.current?.patchSelectedCave(patch)}
+            onDeleteCave={() => worldBuilderRef.current?.deleteSelectedCave()}
+            onRunAutoSlopeWeathering={() => worldBuilderRef.current?.runAutoSlopeWeathering()}
+            onPatchGrassConfig={(patch) => worldBuilderRef.current?.patchGrassConfig(patch)}
+            onSelectFxEntity={(id, focus) => worldBuilderRef.current?.selectFxEntity(id, focus)}
+            onQuickSpawnFx={(tpl) => {
+              const pose = heroPoseForBuilderRef.current;
+              const yaw = inputRef.current.cameraYaw;
+              const tx = pose.x - Math.sin(yaw) * 6.5;
+              const tz = pose.z - Math.cos(yaw) * 6.5;
+              worldBuilderRef.current?.spawnFxTemplateAtWorld(tpl, tx, tz);
+            }}
+            onUpdateSelectedFx={(patch, entPatch) =>
+              worldBuilderRef.current?.updateSelectedFxEntity(patch, entPatch)
+            }
+            onDeleteSelectedFx={() => worldBuilderRef.current?.deleteSelectedFxEntity()}
+            onStartDragPayload={(payload) => worldBuilderRef.current?.setActiveDragPayload(payload)}
+            onEndDragPayload={() => worldBuilderRef.current?.setActiveDragPayload(null)}
+          />
+        )}
+
       {/* In-Game Organic Cottage & Village Builder Dock */}
       {playerBuildingEnabled && builderHud.active && !showTitle && !dead && !finished && !paused && (
         <PlayerBuilderDock
           snapshot={builderHud}
           clusters={builderClusters}
           inventoryStacks={inventoryStacks}
+          onOpenCategoryLauncher={openWorldBuilderLauncher}
           onSelectCategory={(cat) => playerBuilderRef.current?.selectCategory(cat)}
           onSelectPiece={(id) => playerBuilderRef.current?.selectPiece(id)}
           onSelectMaterial={(mat) => playerBuilderRef.current?.selectMaterial(mat)}
@@ -22614,15 +23054,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           onPaste={() => playerBuilderRef.current?.pasteFromClipboard(false)}
           onToggleRemove={() => playerBuilderRef.current?.toggleRemoveMode()}
           onUndo={() => playerBuilderRef.current?.undo()}
-          onCloseBuildMode={() => playerBuilderRef.current?.setActive(false)}
+          onCloseBuildMode={closeAllWorldBuilders}
           onPromoteToLevel={() => {
-            const pieces = playerBuilderRef.current?.getPieces() ?? [];
-            if (pieces.length === 0) return;
-            store.updateLevel('promote player-built village into level', (lvl) => ({
-              ...lvl,
-              promotedVillagePieces: pieces,
-            }));
-            showToastGlobal(`Saved ${pieces.length} cottage pieces permanently into ${currentLevel.name}!`);
+            saveWorldBuilderToLevel();
           }}
           onResetVillage={() => playerBuilderRef.current?.resetVillage()}
           onTogglePaintMode={() => playerBuilderRef.current?.togglePaintMode()}

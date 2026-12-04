@@ -117,6 +117,7 @@ interface PlayerBuilderDockProps {
   ) => void;
   onFlipElement?: () => void;
   onAutoFitElement?: () => void;
+  onOpenCategoryLauncher?: () => void;
 }
 
 export const PlayerBuilderDock: React.FC<PlayerBuilderDockProps> = ({
@@ -164,6 +165,7 @@ export const PlayerBuilderDock: React.FC<PlayerBuilderDockProps> = ({
   onUpdateElementParams,
   onFlipElement,
   onAutoFitElement,
+  onOpenCategoryLauncher,
 }) => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
@@ -818,7 +820,18 @@ export const PlayerBuilderDock: React.FC<PlayerBuilderDockProps> = ({
       )}
 
       {/* Top-Center Interactive Selection, Paint & Full-View Strip */}
-      <div className="fixed top-[60px] left-1/2 -translate-x-1/2 z-[45] pointer-events-auto flex flex-nowrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1e1007]/95 border border-[#f6c166]/70 shadow-[0_6px_24px_rgba(0,0,0,0.65)] backdrop-blur-md max-w-[94vw] whitespace-nowrap">
+      <div className="fixed top-[60px] left-1/2 -translate-x-1/2 z-[45] pointer-events-auto flex flex-nowrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1e1007]/95 border border-[#f6c166]/70 shadow-[0_6px_24px_rgba(0,0,0,0.65)] max-w-[94vw] whitespace-nowrap">
+        {onOpenCategoryLauncher && (
+          <button
+            type="button"
+            onClick={onOpenCategoryLauncher}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#3a2010] border border-[#a26835] text-[11px] font-bold text-[#faedd4] hover:bg-[#533017] hover:border-[#f6c166] transition-colors shrink-0 cursor-pointer"
+            title="Switch world builder category (B)"
+          >
+            <Grid2x2 className="w-3.5 h-3.5 text-[#f6c166]" />
+            <span>Buildings</span>
+          </button>
+        )}
         <span className="flex items-center gap-1.5 text-xs font-bold text-[#faedd4] pl-1 min-w-0">
           <span
             className="w-2 h-2 rounded-full shrink-0"

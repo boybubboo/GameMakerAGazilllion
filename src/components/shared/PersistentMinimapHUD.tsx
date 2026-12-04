@@ -951,7 +951,17 @@ export const PersistentMinimapHUD: React.FC<{ store: MakerStore }> = React.memo(
   );
   const [collapsed, setCollapsed] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [worldBuilderStudioOpen, setWorldBuilderStudioOpen] = useState(false);
   const [fogRevision, setFogRevision] = useState(0);
+
+  useEffect(() => {
+    const onStudioToggle = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ open?: boolean }>).detail;
+      setWorldBuilderStudioOpen(Boolean(detail?.open));
+    };
+    window.addEventListener('maker-world-builder-studio', onStudioToggle);
+    return () => window.removeEventListener('maker-world-builder-studio', onStudioToggle);
+  }, []);
   const [customPos, setCustomPos] = useState<{ x: number; y: number } | null>(() =>
     loadSavedMinimapPos()
   );
@@ -1140,7 +1150,7 @@ export const PersistentMinimapHUD: React.FC<{ store: MakerStore }> = React.memo(
     return buildSvgFogRunPath(snap.data, EXPLORE_GRID_SIZE, minU, maxU, minV, maxV);
   }, [isPlaying, currentProject, displayLevel, fogRevision]);
 
-  if (!currentProject || !currentLevel || !displayLevel || !isPlaying || playModalOpen) {
+  if (!currentProject || !currentLevel || !displayLevel || !isPlaying || playModalOpen || worldBuilderStudioOpen) {
     return null;
   }
 

@@ -525,7 +525,7 @@ export function buildIslandMesh(
   }
 
   // Per-Water-Body Selectable Lakes, Ponds, Rivers & Creeks
-  const waterBodyGroupBundle = buildWaterBodiesGroup(
+  let waterBodyGroupBundle = buildWaterBodiesGroup(
     terrain.waterBodies ?? [],
     waterDepthTex,
     waterDepthTexSize,
@@ -826,6 +826,35 @@ export function buildIslandMesh(
     },
     updateWaterBodiesUniforms: (bodies, selectedWaterBodyId) =>
       waterBodyGroupBundle.updateUniforms(bodies, selectedWaterBodyId),
+    rebuildWaterBodiesInPlace: (bodies, selectedWaterBodyId) => {
+      if (waterBodyGroupBundle.group.parent) {
+        waterBodyGroupBundle.group.parent.remove(waterBodyGroupBundle.group);
+      }
+      disposeObject3D(waterBodyGroupBundle.group);
+      waterBodyGroupBundle = buildWaterBodiesGroup(
+        bodies ?? [],
+        waterDepthTex,
+        waterDepthTexSize,
+        timeUniform,
+        style,
+        worldRadius
+      );
+      if (waterBodyGroupBundle.group.children.length > 0) {
+        islandGroup.add(waterBodyGroupBundle.group);
+      }
+      if (selectedWaterBodyId !== undefined) {
+        waterBodyGroupBundle.updateUniforms(bodies, selectedWaterBodyId);
+      }
+    },
+    refreshWaterDepthInPlace: (nextTerrain: TerrainData) => {
+      if (isWorldMapMode) {
+        chunkedTerrain.sampleWaterDepthGrid(waterDepthTexData, waterDepthTexSize, worldRadius);
+      } else {
+        populateWaterDepthTexture(nextTerrain, waterDepthTexData, waterDepthTexSize);
+      }
+      packFloatRgbaToHalfFloat(waterDepthTexData, waterDepthTexHalfData);
+      waterDepthTex.needsUpdate = true;
+    },
     updateWorldMapUniforms: (ctx) => terrainMatBundle.updateWorldMapUniforms(ctx),
     updateTallGrassColor: (hex) => {
       terrainMatBundle.updateTallGrassColor(hex);
