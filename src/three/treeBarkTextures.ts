@@ -1823,6 +1823,18 @@ let cachedTreeMossPair: ProceduralTexturePair | null = null;
 export function getProceduralTreeMossTextures(): ProceduralTexturePair {
   if (cachedTreeMossPair) return cachedTreeMossPair;
 
+  if (typeof document === 'undefined') {
+    const tex = new THREE.DataTexture(
+      new Uint8Array([201, 214, 182, 255]),
+      1,
+      1
+    ) as unknown as THREE.CanvasTexture;
+    tex.needsUpdate = true;
+    const pair: ProceduralTexturePair = { map: tex, bumpMap: tex, normalMap: tex };
+    cachedTreeMossPair = pair;
+    return pair;
+  }
+
   const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;

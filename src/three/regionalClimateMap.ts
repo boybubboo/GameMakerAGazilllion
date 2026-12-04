@@ -86,62 +86,62 @@ export function evaluateRegionalClimateAt(
   if (isFloatingIslandLayout) {
     const warp = (macro - 0.5) * 42.0;
 
-    // 1. Mirehollow Swamp (-380, 225): damp bog moss, cool misty shade, desaturated peat
-    const dSwamp = Math.hypot((wx - -380 + warp * 0.55) / 185, (wz - 225 - warp * 0.45) / 205);
-    const wSwamp = smoothFalloff(dSwamp, 0.35, 1.05);
+    // 1. Mirehollow Swamp (-380, 225): tight olive-peat & misty bog palette
+    const dSwamp = Math.hypot((wx - -380 + warp * 0.45) / 190, (wz - 225 - warp * 0.38) / 210);
+    const wSwamp = smoothFalloff(dSwamp, 0.48, 0.98);
     if (wSwamp > 0) {
-      lushness = THREE.MathUtils.lerp(lushness, 0.42, wSwamp);
-      warmth = THREE.MathUtils.lerp(warmth, 0.26, wSwamp);
-      humidity = THREE.MathUtils.lerp(humidity, 0.94, wSwamp);
-      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.72, wSwamp);
+      lushness = THREE.MathUtils.lerp(lushness, 0.40, wSwamp);
+      warmth = THREE.MathUtils.lerp(warmth, 0.24, wSwamp);
+      humidity = THREE.MathUtils.lerp(humidity, 0.95, wSwamp);
+      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.74, wSwamp);
     }
 
-    // 2. Wildflower Downs (-15, 265): sun-drenched golden meadow & warm ocean breeze
-    const dDowns = Math.hypot((wx - -15 + warp * 0.4) / 205, (wz - 265 + warp * 0.35) / 165);
-    const wDowns = smoothFalloff(dDowns, 0.32, 1.02);
+    // 2. Wildflower Downs (-15, 265): tight sun-drenched golden-amber meadow palette
+    const dDowns = Math.hypot((wx - -15 + warp * 0.35) / 210, (wz - 265 + warp * 0.3) / 170);
+    const wDowns = smoothFalloff(dDowns, 0.46, 0.96);
     if (wDowns > 0) {
-      lushness = THREE.MathUtils.lerp(lushness, 0.92, wDowns);
-      warmth = THREE.MathUtils.lerp(warmth, 0.89, wDowns);
-      humidity = THREE.MathUtils.lerp(humidity, 0.16, wDowns);
-      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.1, wDowns);
+      lushness = THREE.MathUtils.lerp(lushness, 0.94, wDowns);
+      warmth = THREE.MathUtils.lerp(warmth, 0.91, wDowns);
+      humidity = THREE.MathUtils.lerp(humidity, 0.14, wDowns);
+      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.08, wDowns);
     }
 
-    // 3. Azure Pine Lake (272, -195): cool conifer basin, crisp emerald moss & lake mist
-    const dLake = Math.hypot((wx - 272 - warp * 0.35) / 170, (wz + 195 + warp * 0.3) / 150);
-    const wLake = smoothFalloff(dLake, 0.36, 1.04);
+    // 3. Azure Pine Lake (272, -195): tight cool spruce-emerald & slate conifer palette
+    const dLake = Math.hypot((wx - 272 - warp * 0.3) / 175, (wz + 195 + warp * 0.25) / 155);
+    const wLake = smoothFalloff(dLake, 0.48, 0.98);
     if (wLake > 0) {
-      lushness = THREE.MathUtils.lerp(lushness, 0.76, wLake);
-      warmth = THREE.MathUtils.lerp(warmth, 0.29, wLake);
-      humidity = THREE.MathUtils.lerp(humidity, 0.58, wLake);
-      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.48, wLake);
+      lushness = THREE.MathUtils.lerp(lushness, 0.78, wLake);
+      warmth = THREE.MathUtils.lerp(warmth, 0.27, wLake);
+      humidity = THREE.MathUtils.lerp(humidity, 0.60, wLake);
+      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.52, wLake);
     }
 
-    // 4. Whispering Lilypond (235, 215): dewy jade hillside spring oasis
-    const dPond = Math.hypot(wx - 235 + warp * 0.2, wz - 215 - warp * 0.2);
-    const wPond = smoothFalloff(dPond, 28, 105);
+    // 4. Whispering Lilypond (235, 215): tight dewy jade & spring-moss palette
+    const dPond = Math.hypot(wx - 235 + warp * 0.18, wz - 215 - warp * 0.18);
+    const wPond = smoothFalloff(dPond, 38, 102);
     if (wPond > 0) {
-      lushness = THREE.MathUtils.lerp(lushness, 0.94, wPond);
+      lushness = THREE.MathUtils.lerp(lushness, 0.95, wPond);
       warmth = THREE.MathUtils.lerp(warmth, 0.58, wPond);
-      humidity = THREE.MathUtils.lerp(humidity, 0.68, wPond);
-      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.24, wPond);
+      humidity = THREE.MathUtils.lerp(humidity, 0.70, wPond);
+      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.22, wPond);
     }
 
-    // 5. Riverhaven Valley (-8, 48): inviting heartland sanctuary
+    // 5. Riverhaven Valley (-8, 48): tight verdant pastoral heartland palette
     const dHub = Math.hypot(wx + 8, wz - 48);
-    const wHub = smoothFalloff(dHub, 42, 130);
+    const wHub = smoothFalloff(dHub, 52, 128);
     if (wHub > 0) {
-      lushness = THREE.MathUtils.lerp(lushness, 0.86, wHub);
-      warmth = THREE.MathUtils.lerp(warmth, 0.67, wHub);
-      humidity = THREE.MathUtils.lerp(humidity, 0.36, wHub);
-      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.16, wHub);
+      lushness = THREE.MathUtils.lerp(lushness, 0.88, wHub);
+      warmth = THREE.MathUtils.lerp(warmth, 0.68, wHub);
+      humidity = THREE.MathUtils.lerp(humidity, 0.34, wHub);
+      canopyShade = THREE.MathUtils.lerp(canopyShade, 0.15, wHub);
     }
 
-    // 6. Northern Alpine Peaks (z < -140): brisk thin mountain air & mineral granite ridges
+    // 6. Northern Alpine Peaks (z < -130): tight crisp blue-granite & alpine snow palette
     if (wz < -130) {
       const northBand = smoothFalloff(-wz, 460, 130);
       const alpineNorth = 1 - northBand;
-      warmth = THREE.MathUtils.lerp(warmth, 0.12, alpineNorth * 0.58);
-      lushness = THREE.MathUtils.lerp(lushness, 0.34, alpineNorth * 0.42);
+      warmth = THREE.MathUtils.lerp(warmth, 0.10, alpineNorth * 0.68);
+      lushness = THREE.MathUtils.lerp(lushness, 0.30, alpineNorth * 0.50);
     }
   } else {
     // Non-Floating-Island worlds: gentle coast-to-inland breeze gradient

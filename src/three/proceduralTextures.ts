@@ -177,41 +177,79 @@ function createGrassTextures(): { map: THREE.CanvasTexture; bump: THREE.CanvasTe
   return { map, bump };
 }
 
+function sampleSeamlessFbm(
+  u: number,
+  v: number,
+  seed: number,
+  baseFreq: number,
+  octaves: number,
+  ridged = false
+): number {
+  let amp = 0.5;
+  let freq = baseFreq;
+  let sum = 0;
+  let norm = 0;
+  for (let o = 0; o < octaves; o++) {
+    const a1 = u * Math.PI * 2 * freq;
+    const a2 = v * Math.PI * 2 * freq;
+    const p1 = seed * (o + 1) * 1.37;
+    const p2 = seed * (o + 1) * 2.19;
+    const n =
+      Math.sin(a1 + Math.cos(a2 + p1) * 0.85 + p2) * 0.45 +
+      Math.cos(a2 - Math.sin(a1 - p2) * 0.75 + p1) * 0.35 +
+      Math.sin(a1 + a2 + p1 * 0.7) * 0.2;
+    const val = ridged ? 1.0 - Math.abs(n) : n * 0.5 + 0.5;
+    sum += val * amp;
+    norm += amp;
+    amp *= 0.52;
+    freq *= 2;
+  }
+  return norm > 0 ? sum / norm : 0.5;
+}
+
 function createMossTexture(): THREE.CanvasTexture {
   const size = 256;
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(202);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
 
-  // Soft shaded woodland moss base that blends gently into forest grass without harsh contrast
-  ctx.fillStyle = '#6B9952';
-  ctx.fillRect(0, 0, size, size);
+  // Continuous multi-octave velvety woodland moss carpet (zero circle stamps)
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const macro = sampleSeamlessFbm(u, v, 2.3, 2, 4, false);
+      const cushion = sampleSeamlessFbm(u + 0.17, v - 0.23, 5.1, 5, 3, true);
+      const grain = (rand() - 0.5) * 0.08;
+      const t = Math.max(0, Math.min(1, macro * 0.58 + cushion * 0.42 + grain));
 
+      const r = Math.round(68 + t * 62);
+      const g = Math.round(112 + t * 68);
+      const b = Math.round(52 + t * 38);
+      const idx = (y * size + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Fine fibrous moss fronds & tiny lichen filaments
   for (let i = 0; i < 420; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 10 + rand() * 22;
-    const shade = rand();
-    ctx.fillStyle =
-      shade > 0.62
-        ? 'rgba(136, 184, 98, 0.28)'
-        : shade > 0.28
-        ? 'rgba(94, 146, 74, 0.30)'
-        : 'rgba(72, 118, 60, 0.24)';
-    drawWrappedBounds(size, x - r, x + r, y - r, y + r, (ox, oy) => {
+    const len = 3 + rand() * 6;
+    const ang = rand() * Math.PI * 2;
+    ctx.strokeStyle = rand() > 0.45 ? 'rgba(164, 206, 112, 0.26)' : 'rgba(52, 88, 42, 0.24)';
+    ctx.lineWidth = 1.1;
+    drawWrappedBounds(size, x - len, x + len, y - len, y + len, (ox, oy) => {
       ctx.beginPath();
-      ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(x + ox, y + oy);
+      ctx.lineTo(x + ox + Math.cos(ang) * len, y + oy + Math.sin(ang) * len);
+      ctx.stroke();
     });
-  }
-
-  // Subtle soft clover & moss flecks
-  for (let i = 0; i < 160; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    ctx.fillStyle = 'rgba(182, 218, 126, 0.28)';
-    ctx.beginPath();
-    ctx.arc(x, y, 1.8 + rand() * 2.2, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   return finishColorTexture(canvas);
@@ -221,46 +259,49 @@ function createSandTexture(): THREE.CanvasTexture {
   const size = 256;
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(303);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
 
-  // Rich chocolate / mid-to-dark brown riverbank & shore earth base
-  ctx.fillStyle = '#6A4933';
-  ctx.fillRect(0, 0, size, size);
+  // Continuous riverbank alluvial silt & rich shore earth strata (zero circle stamps)
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const strata = sampleSeamlessFbm(u, v, 3.7, 2, 4, false);
+      const ripple = Math.sin((v * 4 + u * 1 + strata * 0.45) * Math.PI * 2) * 0.5 + 0.5;
+      const grit = (rand() - 0.5) * 0.1;
+      const t = Math.max(0, Math.min(1, strata * 0.65 + ripple * 0.25 + grit + 0.05));
 
-  // Organic damp earth & silt strata waves
-  for (let i = 0; i < 180; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const rx = 16 + rand() * 34;
-    const ry = 8 + rand() * 18;
-    const shade = rand();
-    ctx.fillStyle =
-      shade > 0.62
-        ? 'rgba(128, 92, 66, 0.34)'
-        : shade > 0.28
-        ? 'rgba(84, 56, 38, 0.38)'
-        : 'rgba(62, 41, 27, 0.32)';
-    const pad = Math.max(rx, ry);
-    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
-      ctx.beginPath();
-      ctx.ellipse(x + ox, y + oy, rx, ry, (rand() - 0.5) * 0.8, 0, Math.PI * 2);
-      ctx.fill();
-    });
+      const r = Math.round(74 + t * 58);
+      const g = Math.round(50 + t * 42);
+      const b = Math.round(34 + t * 28);
+      const idx = (y * size + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
   }
+  ctx.putImageData(img, 0, 0);
 
-  // Embedded small river pebbles & mineral grit
-  for (let i = 0; i < 950; i++) {
+  // Small angular mineral stone chips & river gravel flecks
+  for (let i = 0; i < 520; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 1.1 + rand() * 2.4;
+    const sz = 1.2 + rand() * 2.2;
+    const ang = rand() * Math.PI * 2;
     const pTone = rand();
     ctx.fillStyle =
-      pTone > 0.72
-        ? 'rgba(156, 128, 102, 0.52)'
-        : pTone > 0.35
-        ? 'rgba(72, 49, 34, 0.48)'
-        : 'rgba(116, 98, 84, 0.45)';
+      pTone > 0.68
+        ? 'rgba(162, 134, 108, 0.48)'
+        : pTone > 0.34
+        ? 'rgba(66, 44, 30, 0.44)'
+        : 'rgba(118, 98, 82, 0.42)';
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.moveTo(x + Math.cos(ang) * sz, y + Math.sin(ang) * sz);
+    ctx.lineTo(x + Math.cos(ang + 2.1) * sz * 0.85, y + Math.sin(ang + 2.1) * sz * 0.85);
+    ctx.lineTo(x + Math.cos(ang + 4.2) * sz * 0.9, y + Math.sin(ang + 4.2) * sz * 0.9);
+    ctx.closePath();
     ctx.fill();
   }
 
@@ -271,83 +312,134 @@ function createRockTexture(): THREE.CanvasTexture {
   const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(404);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
 
-  // Weathered alpine granite base (cool neutral slate-grey with warm stone undertone)
-  ctx.fillStyle = '#7E8694';
-  ctx.fillRect(0, 0, size, size);
+  // High-contrast chiseled alpine granite & stratified cliff rock field
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const macroRidged = sampleSeamlessFbm(u, v, 4.1, 2, 4, true);
+      const fineCrag = sampleSeamlessFbm(u + 0.31, v - 0.19, 8.3, 5, 3, true);
+      // Horizontal geological strata bands & terraced bedding planes
+      const warpV = v + (macroRidged - 0.5) * 0.14;
+      const strataA = Math.sin(warpV * Math.PI * 2 * 6) * 0.5 + 0.5;
+      const strataB = Math.cos((warpV * 14 + u * 2) * Math.PI * 2) * 0.5 + 0.5;
+      const crevice = Math.pow(Math.max(0, 1.0 - fineCrag * 1.15), 2.2);
+      const mineralGrit = (rand() - 0.5) * 0.08;
 
-  // Soft painterly broad mineral washes (breaks up any tile monotony)
-  for (let i = 0; i < 110; i++) {
-    const cx = rand() * size;
-    const cy = rand() * size;
-    const rx = 38 + rand() * 78;
-    const ry = 22 + rand() * 48;
-    const rot = (rand() - 0.5) * 0.7;
-    const warm = rand() > 0.56;
-    const lum = Math.round(108 + rand() * 48);
-    ctx.fillStyle = warm
-      ? `rgba(${lum + 8}, ${lum + 3}, ${lum - 4}, 0.24)`
-      : `rgba(${lum - 6}, ${lum}, ${Math.min(255, lum + 12)}, 0.26)`;
-    const pad = Math.max(rx, ry) + 4;
-    drawWrappedBounds(size, cx - pad, cx + pad, cy - pad, cy + pad, (ox, oy) => {
-      ctx.beginPath();
-      ctx.ellipse(cx + ox, cy + oy, rx, ry, rot, 0, Math.PI * 2);
-      ctx.fill();
-    });
+      const baseLum =
+        86 +
+        macroRidged * 54 +
+        fineCrag * 38 +
+        (strataA - 0.5) * 28 +
+        (strataB - 0.5) * 16 -
+        crevice * 58 +
+        mineralGrit * 42;
+      const warmVein = strataA > 0.62 ? (strataA - 0.62) * 24 : 0;
+      const coolSlate = strataA < 0.38 ? (0.38 - strataA) * 22 : 0;
+
+      const r = Math.max(24, Math.min(235, Math.round(baseLum + warmVein - coolSlate * 0.5)));
+      const g = Math.max(26, Math.min(238, Math.round(baseLum + warmVein * 0.4 + coolSlate * 0.2)));
+      const b = Math.max(30, Math.min(245, Math.round(baseLum - warmVein * 0.5 + coolSlate * 1.1 + 8)));
+      const idx = (y * size + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
   }
+  ctx.putImageData(img, 0, 0);
 
-  // Organic layered fractured rock faces with soft sunlit upper ledges & cool crevices
-  for (let i = 0; i < 95; i++) {
+  // Chiseled angular rock blocks & faceted cliff plates with sunlit upper ledges and deep underside crevices
+  for (let i = 0; i < 135; i++) {
     const cx = rand() * size;
     const cy = rand() * size;
-    const rx = 24 + rand() * 52;
-    const ry = 14 + rand() * 30;
-    const lum = Math.round(98 + rand() * 58);
-    const coolBias = Math.round((rand() - 0.35) * 14);
-    const j1 = (rand() - 0.5) * 0.32;
-    const j2 = (rand() - 0.5) * 0.32;
-    const j3 = (rand() - 0.5) * 0.32;
-    const pad = Math.max(rx, ry) * 1.25 + 6;
+    const rx = 20 + rand() * 48;
+    const ry = 11 + rand() * 26;
+    const lum = Math.round(82 + rand() * 86);
+    const coolBias = Math.round((rand() - 0.42) * 16);
+    const j1 = (rand() - 0.5) * 0.36;
+    const j2 = (rand() - 0.5) * 0.36;
+    const j3 = (rand() - 0.5) * 0.36;
+    const pad = Math.max(rx, ry) * 1.3 + 8;
     drawWrappedBounds(size, cx - pad, cx + pad, cy - pad, cy + pad, (ox, oy) => {
+      const p0x = cx + ox - rx * (0.96 + j1);
+      const p0y = cy + oy + ry * 0.06;
+      const p1x = cx + ox - rx * (0.36 - j2);
+      const p1y = cy + oy - ry * (0.94 + j3);
+      const p2x = cx + ox + rx * (0.52 + j1);
+      const p2y = cy + oy - ry * (0.78 - j2);
+      const p3x = cx + ox + rx * (0.98 - j3);
+      const p3y = cy + oy - ry * 0.04;
+      const p4x = cx + ox + rx * (0.60 + j2);
+      const p4y = cy + oy + ry * (0.88 + j1);
+      const p5x = cx + ox - rx * (0.44 - j3);
+      const p5y = cy + oy + ry * (0.82 - j1);
+
       ctx.beginPath();
-      ctx.moveTo(cx + ox - rx * (0.95 + j1), cy + oy + ry * 0.08);
-      ctx.lineTo(cx + ox - rx * (0.35 - j2), cy + oy - ry * (0.92 + j3));
-      ctx.lineTo(cx + ox + rx * (0.48 + j1), cy + oy - ry * (0.76 - j2));
-      ctx.lineTo(cx + ox + rx * (0.96 - j3), cy + oy - ry * 0.05);
-      ctx.lineTo(cx + ox + rx * (0.58 + j2), cy + oy + ry * (0.86 + j1));
-      ctx.lineTo(cx + ox - rx * (0.42 - j3), cy + oy + ry * (0.78 - j1));
+      ctx.moveTo(p0x, p0y);
+      ctx.lineTo(p1x, p1y);
+      ctx.lineTo(p2x, p2y);
+      ctx.lineTo(p3x, p3y);
+      ctx.lineTo(p4x, p4y);
+      ctx.lineTo(p5x, p5y);
       ctx.closePath();
-      ctx.fillStyle = `rgba(${lum - coolBias}, ${lum}, ${Math.min(255, lum + coolBias + 8)}, 0.34)`;
+      ctx.fillStyle = `rgba(${lum - coolBias}, ${lum}, ${Math.min(255, lum + coolBias + 10)}, 0.52)`;
       ctx.fill();
 
-      // Subtle sunlit upper rim & recessed underside crevice
-      ctx.strokeStyle = 'rgba(218, 224, 234, 0.16)';
-      ctx.lineWidth = 1.6;
+      // Crisp sunlit upper shelf bevel
+      ctx.strokeStyle = 'rgba(228, 236, 246, 0.42)';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
-      ctx.moveTo(cx + ox - rx * (0.88 + j1), cy + oy);
-      ctx.lineTo(cx + ox - rx * (0.35 - j2), cy + oy - ry * (0.88 + j3));
-      ctx.lineTo(cx + ox + rx * (0.48 + j1), cy + oy - ry * (0.72 - j2));
+      ctx.moveTo(p0x, p0y);
+      ctx.lineTo(p1x, p1y);
+      ctx.lineTo(p2x, p2y);
+      ctx.lineTo(p3x, p3y);
+      ctx.stroke();
+
+      // Deep dark rock fracture undercut shadow along bottom edge
+      ctx.strokeStyle = 'rgba(24, 29, 38, 0.58)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(p3x, p3y);
+      ctx.lineTo(p4x, p4y);
+      ctx.lineTo(p5x, p5y);
+      ctx.lineTo(p0x, p0y);
       ctx.stroke();
     });
   }
 
-  // Subtle undulating sedimentary fissure lines (fully periodic in X)
-  for (let i = 0; i < 18; i++) {
-    const baseY = ((i + rand() * 0.7) / 18) * size;
-    const amp1 = 6 + rand() * 14;
-    const amp2 = 3 + rand() * 7;
+  // Pronounced sedimentary fissure cracks & terraced strata seams (periodic in X)
+  for (let i = 0; i < 26; i++) {
+    const baseY = ((i + rand() * 0.65) / 26) * size;
+    const amp1 = 5 + rand() * 14;
+    const amp2 = 2 + rand() * 7;
     const ph1 = rand() * Math.PI * 2;
     const ph2 = rand() * Math.PI * 2;
-    const isLight = i % 3 === 0;
     for (const oy of [-size, 0, size]) {
       if (oy < 0 && baseY + amp1 + amp2 <= size) continue;
       if (oy > 0 && baseY - amp1 - amp2 >= 0) continue;
-      ctx.strokeStyle = isLight ? 'rgba(196, 204, 216, 0.18)' : 'rgba(54, 60, 72, 0.24)';
-      ctx.lineWidth = 1.4 + rand() * 2.2;
+      // Dark fissure seam
+      ctx.strokeStyle = 'rgba(26, 31, 40, 0.54)';
+      ctx.lineWidth = 1.8 + rand() * 2.4;
       ctx.beginPath();
-      for (let x = 0; x <= size; x += 12) {
+      for (let x = 0; x <= size; x += 10) {
         const t = (x / size) * Math.PI * 2;
         const y = baseY + oy + Math.sin(t + ph1) * amp1 + Math.cos(t * 2 + ph2) * amp2;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      // Bright quartz/granite lip immediately below the fissure
+      ctx.strokeStyle = 'rgba(214, 222, 234, 0.34)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 10) {
+        const t = (x / size) * Math.PI * 2;
+        const y = baseY + oy + 2.2 + Math.sin(t + ph1) * amp1 + Math.cos(t * 2 + ph2) * amp2;
         if (x === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
@@ -362,38 +454,63 @@ function createSnowTexture(): THREE.CanvasTexture {
   const size = 512;
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(505);
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
 
-  ctx.fillStyle = '#EFF5FC';
-  ctx.fillRect(0, 0, size, size);
+  // Wind-carved alpine snow with sastrugi wave ridges and cool shadow troughs
+  for (let y = 0; y < size; y++) {
+    const v = y / size;
+    for (let x = 0; x < size; x++) {
+      const u = x / size;
+      const drift = sampleSeamlessFbm(u, v, 6.4, 2, 4, false);
+      const sastrugi = sampleSeamlessFbm(u * 1.5, v + (drift - 0.5) * 0.18, 9.2, 4, 3, true);
+      const sparkle = (rand() - 0.5) * 0.04;
+      const shade = Math.max(0, Math.min(1, drift * 0.48 + sastrugi * 0.52 + sparkle));
 
-  // Soft layered wind-swept snow drifts & powdery hollows (seamless, zero sharp edges)
-  for (let i = 0; i < 140; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const rx = 38 + rand() * 82;
-    const ry = 16 + rand() * 34;
-    const rot = 0.22 + (rand() - 0.5) * 0.36;
-    const isCrest = rand() > 0.45;
-    const pad = Math.max(rx, ry) + 4;
-    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
-      const grad = ctx.createRadialGradient(x + ox, y + oy, 2, x + ox, y + oy, rx);
-      if (isCrest) {
-        grad.addColorStop(0, 'rgba(255, 255, 255, 0.44)');
-        grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
-      } else {
-        grad.addColorStop(0, 'rgba(196, 214, 238, 0.28)');
-        grad.addColorStop(1, 'rgba(196, 214, 238, 0.0)');
-      }
-      ctx.save();
-      ctx.translate(x + ox, y + oy);
-      ctx.rotate(rot);
-      ctx.scale(1, ry / rx);
-      ctx.fillStyle = grad;
+      const r = Math.round(196 + shade * 56);
+      const g = Math.round(212 + shade * 42);
+      const b = Math.round(234 + shade * 21);
+      const idx = (y * size + x) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  // Crisp wind-swept sastrugi crust ribs (periodic across tile)
+  for (let i = 0; i < 22; i++) {
+    const baseY = ((i + rand() * 0.6) / 22) * size;
+    const amp1 = 8 + rand() * 16;
+    const amp2 = 3 + rand() * 8;
+    const ph1 = rand() * Math.PI * 2;
+    const ph2 = rand() * Math.PI * 2;
+    for (const oy of [-size, 0, size]) {
+      if (oy < 0 && baseY + amp1 + amp2 <= size) continue;
+      if (oy > 0 && baseY - amp1 - amp2 >= 0) continue;
+      ctx.strokeStyle = 'rgba(164, 188, 218, 0.34)';
+      ctx.lineWidth = 2.4 + rand() * 2.2;
       ctx.beginPath();
-      ctx.arc(0, 0, rx, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    });
+      for (let x = 0; x <= size; x += 12) {
+        const t = (x / size) * Math.PI * 2;
+        const y = baseY + oy + Math.sin(t + ph1) * amp1 + Math.cos(t * 2 + ph2) * amp2;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.52)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let x = 0; x <= size; x += 12) {
+        const t = (x / size) * Math.PI * 2;
+        const y = baseY + oy - 2.0 + Math.sin(t + ph1) * amp1 + Math.cos(t * 2 + ph2) * amp2;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
   }
 
   return finishColorTexture(canvas);
@@ -404,38 +521,122 @@ function createCobbleTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(606);
 
-  // Mossy mortar base
-  ctx.fillStyle = '#4B564C';
+  // Recessed mossy & earthy flagstone mortar bed
+  ctx.fillStyle = '#3F463E';
   ctx.fillRect(0, 0, size, size);
 
-  const cols = 6;
+  // Hand-fitted polygonal quarried flagstone courses (zero circular stones!)
   const rows = 6;
-  const cellW = size / cols;
-  const cellH = size / rows;
+  const cols = 5;
+  const rowH = size / rows;
+  const colW = size / cols;
+
+  // Build a periodic grid of jittered corner vertices so neighboring flagstones fit together cleanly
+  const vxGrid: number[][] = [];
+  const vyGrid: number[][] = [];
+  for (let r = 0; r < rows; r++) {
+    vxGrid[r] = [];
+    vyGrid[r] = [];
+    const stagger = (r % 2) * (colW * 0.46);
+    for (let c = 0; c < cols; c++) {
+      vxGrid[r][c] = c * colW + stagger + (rand() - 0.5) * (colW * 0.24);
+      vyGrid[r][c] = r * rowH + (rand() - 0.5) * (rowH * 0.22);
+    }
+  }
+
+  const getCorner = (r: number, c: number): [number, number] => {
+    const wr = ((r % rows) + rows) % rows;
+    const wc = ((c % cols) + cols) % cols;
+    const wrapX = Math.floor(c / cols) * size;
+    const wrapY = Math.floor(r / rows) * size;
+    const rowShift = ((r - wr) / rows) * ((rows % 2) * (colW * 0.46));
+    return [vxGrid[wr][wc] + wrapX + rowShift, vyGrid[wr][wc] + wrapY];
+  };
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      const stagger = (r % 2) * (cellW * 0.45);
-      const cx = (c * cellW + stagger + (rand() - 0.5) * 4) % size;
-      const cy = r * cellH + cellH * 0.5 + (rand() - 0.5) * 3;
-      const rw = cellW * (0.37 + rand() * 0.06);
-      const rh = cellH * (0.35 + rand() * 0.06);
-      const tone = Math.round(135 + rand() * 48);
-      const warm = Math.round((rand() - 0.5) * 14);
+      const [x0, y0] = getCorner(r, c);
+      const [x1, y1] = getCorner(r, c + 1);
+      const [x2, y2] = getCorner(r + 1, c + 1);
+      const [x3, y3] = getCorner(r + 1, c);
+      const cx = (x0 + x1 + x2 + x3) * 0.25;
+      const cy = (y0 + y1 + y2 + y3) * 0.25;
 
-      const rotAngle = (rand() - 0.5) * 0.25;
-      const pad = Math.max(rw, rh);
-      drawWrappedBounds(size, cx - pad, cx + pad, cy - pad, cy + pad, (ox, oy) => {
-        ctx.fillStyle = `rgb(${tone + warm}, ${tone + 2}, ${tone - warm + 6})`;
+      // Inset each corner slightly for mortar gap + chamfered 6-to-8-point chiseled flagstone polygon
+      const inset = 0.84;
+      const m01x = (x0 + x1) * 0.5 + (rand() - 0.5) * 3.2;
+      const m01y = (y0 + y1) * 0.5 + (rand() - 0.5) * 2.2;
+      const m23x = (x2 + x3) * 0.5 + (rand() - 0.5) * 3.2;
+      const m23y = (y2 + y3) * 0.5 + (rand() - 0.5) * 2.2;
+      const rawPts: [number, number][] = [
+        [x0, y0],
+        [m01x, m01y],
+        [x1, y1],
+        [x2, y2],
+        [m23x, m23y],
+        [x3, y3],
+      ];
+      const poly: [number, number][] = rawPts.map(([px, py]) => [
+        cx + (px - cx) * inset,
+        cy + (py - cy) * inset,
+      ]);
+
+      const tone = Math.round(126 + rand() * 44);
+      const warm = Math.round((rand() - 0.42) * 16);
+      const rCol = tone + warm;
+      const gCol = tone + Math.round(warm * 0.35);
+      const bCol = tone - Math.round(warm * 0.55) + 4;
+
+      const minX = Math.min(...poly.map((p) => p[0])) - 4;
+      const maxX = Math.max(...poly.map((p) => p[0])) + 4;
+      const minY = Math.min(...poly.map((p) => p[1])) - 4;
+      const maxY = Math.max(...poly.map((p) => p[1])) + 4;
+
+      drawWrappedBounds(size, minX, maxX, minY, maxY, (ox, oy) => {
+        // Dark mortar recess shadow
+        ctx.fillStyle = 'rgba(26, 30, 26, 0.55)';
         ctx.beginPath();
-        ctx.ellipse(cx + ox, cy + oy, rw, rh, rotAngle, 0, Math.PI * 2);
+        poly.forEach(([px, py], idx) => {
+          if (idx === 0) ctx.moveTo(px + ox + 1.5, py + oy + 1.8);
+          else ctx.lineTo(px + ox + 1.5, py + oy + 1.8);
+        });
+        ctx.closePath();
         ctx.fill();
 
-        // Soft stone bevel highlight
-        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+        // Main chiseled flagstone body
+        ctx.fillStyle = `rgb(${rCol}, ${gCol}, ${bCol})`;
         ctx.beginPath();
-        ctx.ellipse(cx + ox - 2, cy + oy - 3, rw * 0.55, rh * 0.4, 0, 0, Math.PI * 2);
+        poly.forEach(([px, py], idx) => {
+          if (idx === 0) ctx.moveTo(px + ox, py + oy);
+          else ctx.lineTo(px + ox, py + oy);
+        });
+        ctx.closePath();
         ctx.fill();
+
+        // Chiseled top-left bevel highlight edge (polygonal, never circular)
+        ctx.strokeStyle = 'rgba(232, 228, 218, 0.34)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(poly[5][0] + ox, poly[5][1] + oy);
+        ctx.lineTo(poly[0][0] + ox, poly[0][1] + oy);
+        ctx.lineTo(poly[1][0] + ox, poly[1][1] + oy);
+        ctx.lineTo(poly[2][0] + ox, poly[2][1] + oy);
+        ctx.stroke();
+
+        // Subtle stone cleavage hairline across slab face
+        ctx.strokeStyle = 'rgba(58, 54, 48, 0.22)';
+        ctx.lineWidth = 1.0;
+        ctx.beginPath();
+        ctx.moveTo(
+          cx + ox + (poly[0][0] - cx) * 0.55,
+          cy + oy + (poly[0][1] - cy) * 0.55
+        );
+        ctx.lineTo(cx + ox, cy + oy + (rand() - 0.5) * 4);
+        ctx.lineTo(
+          cx + ox + (poly[3][0] - cx) * 0.55,
+          cy + oy + (poly[3][1] - cy) * 0.55
+        );
+        ctx.stroke();
       });
     }
   }
@@ -747,37 +948,50 @@ function createDirtTrailTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(1212);
 
-  // Clean sunlit warm earth trail color
-  ctx.fillStyle = '#9C7E62';
-  ctx.fillRect(0, 0, size, size);
-
-  // Soft stylized broad loamy brushstrokes
-  for (let i = 0; i < 110; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const r = 16 + rand() * 28;
-    const tone = rand();
-    ctx.fillStyle =
-      tone > 0.58
-        ? 'rgba(176, 146, 114, 0.34)'
-        : 'rgba(128, 100, 74, 0.30)';
-    drawWrappedBounds(size, x - r, x + r, y - r, y + r, (ox, oy) => {
-      ctx.beginPath();
-      ctx.arc(x + ox, y + oy, r, 0, Math.PI * 2);
-      ctx.fill();
-    });
+  // Continuous multi-octave sunlit compacted trail earth with subtle track striations (no circles)
+  const imgData = ctx.createImageData(size, size);
+  const data = imgData.data;
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const n1 = sampleSeamlessFbm(u, v, 1212, 3, 4, false);
+      const n2 = sampleSeamlessFbm(u + 0.31, v + 0.47, 1229, 7, 3, true);
+      const striation = sampleSeamlessFbm(u * 0.65, v * 2.4, 1247, 5, 2, false);
+      const blend = n1 * 0.52 + n2 * 0.28 + striation * 0.2;
+      const r = Math.max(82, Math.min(206, Math.round(118 + blend * 56)));
+      const g = Math.max(64, Math.min(176, Math.round(93 + blend * 46)));
+      const b = Math.max(46, Math.min(144, Math.round(69 + blend * 36)));
+      const idx = (py * size + px) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
   }
+  ctx.putImageData(imgData, 0, 0);
 
-  // Smooth flat stylized stepping pebbles
-  for (let i = 0; i < 75; i++) {
+  // Angular crushed stone & flint grit embedded in trail surface
+  for (let i = 0; i < 115; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const rx = 2.5 + rand() * 4.5;
-    const ry = 2.0 + rand() * 3.0;
-    ctx.fillStyle = rand() > 0.45 ? 'rgba(196, 186, 174, 0.42)' : 'rgba(116, 94, 74, 0.36)';
-    ctx.beginPath();
-    ctx.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
+    const w = 2.0 + rand() * 4.2;
+    const h = 1.4 + rand() * 2.8;
+    const ang = rand() * Math.PI;
+    ctx.fillStyle = rand() > 0.45 ? 'rgba(198, 186, 170, 0.38)' : 'rgba(104, 82, 62, 0.34)';
+    drawWrappedBounds(size, x - 5, x + 5, y - 5, y + 5, (ox, oy) => {
+      ctx.save();
+      ctx.translate(x + ox, y + oy);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.5, -h * 0.35);
+      ctx.lineTo(w * 0.18, -h * 0.52);
+      ctx.lineTo(w * 0.52, h * 0.12);
+      ctx.lineTo(-w * 0.15, h * 0.48);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    });
   }
 
   return finishColorTexture(canvas);
@@ -852,48 +1066,48 @@ function createClumpyDirtTexture(): THREE.CanvasTexture {
   const [canvas, ctx] = makeTileCanvas(size);
   const rand = mulberry32(1419);
 
-  // Dark rich forest loam & muddy wheel-rut earth
-  ctx.fillStyle = '#473323';
-  ctx.fillRect(0, 0, size, size);
-
-  // Dark clumpy earth mounds with crisp highlight/shadow rims
-  for (let i = 0; i < 160; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const rx = 6 + rand() * 14;
-    const ry = 4.5 + rand() * 10;
-    const ang = rand() * Math.PI;
-    const pad = Math.max(rx, ry) + 2;
-    const lum = Math.round(52 + rand() * 34);
-    drawWrappedBounds(size, x - pad, x + pad, y - pad, y + pad, (ox, oy) => {
-      ctx.save();
-      ctx.translate(x + ox, y + oy);
-      ctx.rotate(ang);
-      ctx.fillStyle = 'rgba(20, 13, 8, 0.45)';
-      ctx.beginPath();
-      ctx.ellipse(1.5, 2.0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = `rgb(${lum + 14}, ${lum + 2}, ${Math.max(12, lum - 10)})`;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(138, 108, 78, 0.24)';
-      ctx.beginPath();
-      ctx.ellipse(-rx * 0.2, -ry * 0.25, rx * 0.55, ry * 0.45, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    });
+  // Dark rich forest loam & compacted earth strata via continuous ridged FBM (eliminates circular ellipses)
+  const imgData = ctx.createImageData(size, size);
+  const data = imgData.data;
+  for (let py = 0; py < size; py++) {
+    const v = py / size;
+    for (let px = 0; px < size; px++) {
+      const u = px / size;
+      const nBroad = sampleSeamlessFbm(u, v, 1419, 3, 4, false);
+      const nRidged = sampleSeamlessFbm(u + 0.19, v + 0.27, 1433, 6, 3, true);
+      const nMicro = sampleSeamlessFbm(u + 0.43, v + 0.61, 1451, 12, 2, false);
+      const shade = nBroad * 0.46 + nRidged * 0.36 + nMicro * 0.18;
+      const r = Math.max(38, Math.min(126, Math.round(52 + shade * 54)));
+      const g = Math.max(26, Math.min(96, Math.round(37 + shade * 42)));
+      const b = Math.max(16, Math.min(72, Math.round(25 + shade * 31)));
+      const idx = (py * size + px) * 4;
+      data[idx] = r;
+      data[idx + 1] = g;
+      data[idx + 2] = b;
+      data[idx + 3] = 255;
+    }
   }
+  ctx.putImageData(imgData, 0, 0);
 
-  // Grit & dark pebbles
-  for (let i = 0; i < 180; i++) {
+  // Fine organic root fibrils & angular soil crumbs
+  for (let i = 0; i < 95; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const r = 1.2 + rand() * 2.6;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(98, 86, 74, 0.55)' : 'rgba(26, 18, 12, 0.52)';
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
+    const len = 6 + rand() * 14;
+    const ang = rand() * Math.PI * 2;
+    ctx.strokeStyle = rand() > 0.45 ? 'rgba(30, 20, 12, 0.38)' : 'rgba(112, 86, 62, 0.28)';
+    ctx.lineWidth = 1.1 + rand() * 1.1;
+    drawWrappedBounds(size, x - len, x + len, y - len, y + len, (ox, oy) => {
+      ctx.beginPath();
+      ctx.moveTo(x + ox, y + oy);
+      ctx.quadraticCurveTo(
+        x + ox + Math.cos(ang + 0.35) * (len * 0.55),
+        y + oy + Math.sin(ang + 0.35) * (len * 0.55),
+        x + ox + Math.cos(ang) * len,
+        y + oy + Math.sin(ang) * len
+      );
+      ctx.stroke();
+    });
   }
 
   return finishColorTexture(canvas);

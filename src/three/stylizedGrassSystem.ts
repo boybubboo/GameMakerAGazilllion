@@ -67,29 +67,54 @@ import { getOrBuildRegionalClimateTexture } from './regionalClimateMap';
 export function createDefaultGrassConfig(): GrassFieldConfig {
   return {
     enabled: true,
-    quality: 'lush',
-    viewDistance: 60,
-    bladeHeight: 0.44,
-    bladeWidth: 0.076,
+    quality: 'ultra',
+    viewDistance: 84,
+    bladeHeight: 0.27,
+    bladeWidth: 0.042,
     windWaveStrength: 1.0,
-    tipGlow: 0.68,
+    tipGlow: 0.64,
     interactiveParting: true,
     primaryColor: '#54B049',
     secondaryColor: '#98D954',
     mixNoiseScale: 1.0,
-    carexMix: 0.34,
-    tuftClumpiness: 0.56,
-    grassCoverage: 1.0,
+    carexMix: 0.28,
+    tuftClumpiness: 0.18,
+    grassCoverage: 2.1,
   };
 }
 
 export function resolveGrassConfig(cfg?: Partial<GrassFieldConfig> | null): GrassFieldConfig {
   const base = createDefaultGrassConfig();
   if (!cfg) return base;
-  return {
+  const merged: GrassFieldConfig = {
     ...base,
     ...cfg,
   };
+  // Auto-upgrade legacy default grass configs so existing saved worlds get shorter, thinner, ultra-dense grass
+  if (
+    typeof cfg.bladeHeight === 'number' &&
+    cfg.bladeHeight >= 0.41 &&
+    cfg.bladeHeight <= 0.50 &&
+    typeof cfg.bladeWidth === 'number' &&
+    cfg.bladeWidth >= 0.068 &&
+    cfg.bladeWidth <= 0.086
+  ) {
+    merged.bladeHeight = base.bladeHeight;
+    merged.bladeWidth = base.bladeWidth;
+  }
+  if (typeof cfg.tuftClumpiness === 'number' && cfg.tuftClumpiness > 0.28) {
+    merged.tuftClumpiness = base.tuftClumpiness;
+  }
+  if (typeof cfg.grassCoverage !== 'number' || cfg.grassCoverage <= 1.8) {
+    merged.grassCoverage = base.grassCoverage;
+  }
+  if (merged.quality === 'lush') {
+    merged.quality = 'ultra';
+  }
+  if (typeof cfg.viewDistance === 'number' && cfg.viewDistance >= 58 && cfg.viewDistance <= 68) {
+    merged.viewDistance = base.viewDistance;
+  }
+  return merged;
 }
 
 interface BiomeGrassPalette {
@@ -132,11 +157,11 @@ export function getBiomeGrassPalette(
       };
     case 'swamp':
       return {
-        rootHex: '#3A5834',
-        midHex: '#587E3D',
-        tipHex: '#93B254',
-        crestHex: '#C6D97C',
-        densityBias: 0.92,
+        rootHex: '#4A3B21',
+        midHex: '#8E7542',
+        tipHex: '#C2A86B',
+        crestHex: '#D8C28A',
+        densityBias: 1.0,
       };
     case 'snow':
       return {
@@ -187,51 +212,58 @@ export function getBiomeGrassPalette(
 }
 
 /**
- * Builds a stylized curved grass blade geometry with a subtle center V-fold ridge
- * for near LOD (7 triangles, 3 vertical bend segments).
+ * Builds a smooth, continuously curved grass blade geometry with 7 vertical segments
+ * (15 vertices, 13 triangles) so wind and natural arch bends flow in a seamless arc
+ * with zero visible corners or segment kinks.
  */
 export function createNearBladeGeometry(widthScale = 1.0): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   const hw = 0.5 * widthScale;
+  const segs = 7;
 
-  const positions = new Float32Array([
-    -hw * 1.0,  0.0,   0.0,
-     hw * 1.0,  0.0,   0.0,
-    -hw * 0.82, 0.34,  0.025,
-     hw * 0.82, 0.34,  0.025,
-    -hw * 0.48, 0.69,  0.085,
-     hw * 0.48, 0.69,  0.085,
-     0.0,       1.0,   0.185,
-  ]);
-  const uvs = new Float32Array([
-    0.0, 0.0,
-    1.0, 0.0,
-    0.0, 0.34,
-    1.0, 0.34,
-    0.0, 0.69,
-    1.0, 0.69,
-    0.5, 1.0,
-  ]);
-  const indices = new Uint16Array([
-    0, 1, 2,
-    2, 1, 3,
-    2, 3, 4,
-    4, 3, 5,
-    4, 5, 6,
-  ]);
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < segs; i++) {
+    const t = i / segs;
+    // Smooth botanical blade silhouette: broad base tapering continuously toward tip
+    const taper = Math.pow(Math.max(0, 1 - t * 0.86), 0.64) * Math.cos(t * Math.PI * 0.44);
+    const w = hw * taper;
+    // C2-continuous natural cantilever baseline curve
+    const z = 0.16 * (t * t * (1.4 - 0.4 * t));
+
+    positions.push(-w, t, z, w, t, z);
+    uvs.push(0.0, t, 1.0, t);
+  }
+
+  // Pointed blade tip at t = 1.0 (vertex index = segs * 2)
+  const tipIndex = segs * 2;
+  positions.push(0.0, 1.0, 0.16);
+  uvs.push(0.5, 1.0);
+
+  for (let i = 0; i < segs - 1; i++) {
+    const r0 = i * 2;
+    const r1 = (i + 1) * 2;
+    indices.push(r0, r0 + 1, r1, r1, r0 + 1, r1 + 1);
+  }
+  const lastRow = (segs - 1) * 2;
+  indices.push(lastRow, lastRow + 1, tipIndex);
+
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+  geo.setIndex(new THREE.BufferAttribute(new Uint16Array(indices), 1));
   return geo;
 }
 
 /**
- * Builds a 3-blade fanned grass tuft card (9 opaque triangles, zero alpha cutout/overdraw)
- * for the camera-facing far LOD tier, giving 3x perceived distant meadow density per instance.
+ * Builds a 3-blade fanned grass tuft card (4 smooth vertical segments per sub-blade, zero alpha overdraw)
+ * for the camera-facing far LOD tier, eliminating mid-blade corners while keeping 3x distant meadow density.
  */
 function createFarTuftCardGeometry(widthScale = 1.0): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   const hw = 0.55 * widthScale;
+  const segs = 4;
 
   // 3 fanned sub-blades: left lean, tall center, right lean
   const specs: { baseOffX: number; leanX: number; heightScale: number; bladeW: number; archZ: number }[] = [
@@ -244,34 +276,34 @@ function createFarTuftCardGeometry(widthScale = 1.0): THREE.BufferGeometry {
   const uvs: number[] = [];
   const indices: number[] = [];
 
-  specs.forEach((sp, bi) => {
-    const vStart = bi * 5;
+  specs.forEach((sp) => {
+    const vStart = positions.length / 3;
     const h = sp.heightScale;
-    const w0 = sp.bladeW;
-    const w1 = sp.bladeW * 0.58;
-    const x0 = sp.baseOffX;
-    const x1 = sp.baseOffX + sp.leanX * 0.52;
-    const x2 = sp.baseOffX + sp.leanX;
 
-    positions.push(
-      x0 - w0, 0.0,      0.0,
-      x0 + w0, 0.0,      0.0,
-      x1 - w1, h * 0.52, sp.archZ * 0.38,
-      x1 + w1, h * 0.52, sp.archZ * 0.38,
-      x2,      h,        sp.archZ
-    );
-    uvs.push(
-      0.0, 0.0,
-      1.0, 0.0,
-      0.0, 0.52,
-      1.0, 0.52,
-      0.5, 1.0
-    );
-    indices.push(
-      vStart + 0, vStart + 1, vStart + 2,
-      vStart + 2, vStart + 1, vStart + 3,
-      vStart + 2, vStart + 3, vStart + 4
-    );
+    for (let i = 0; i < segs; i++) {
+      const t = i / segs;
+      const smoothCurve = t * t * (1.4 - 0.4 * t);
+      const taper = Math.pow(Math.max(0, 1 - t * 0.84), 0.64) * Math.cos(t * Math.PI * 0.44);
+      const w = sp.bladeW * taper;
+      const cx = sp.baseOffX + sp.leanX * (0.35 * t + 0.65 * smoothCurve);
+      const cy = h * t;
+      const cz = sp.archZ * smoothCurve;
+
+      positions.push(cx - w, cy, cz, cx + w, cy, cz);
+      uvs.push(0.0, t, 1.0, t);
+    }
+
+    const tipIndex = vStart + segs * 2;
+    positions.push(sp.baseOffX + sp.leanX, h, sp.archZ);
+    uvs.push(0.5, 1.0);
+
+    for (let i = 0; i < segs - 1; i++) {
+      const r0 = vStart + i * 2;
+      const r1 = vStart + (i + 1) * 2;
+      indices.push(r0, r0 + 1, r1, r1, r0 + 1, r1 + 1);
+    }
+    const lastRow = vStart + (segs - 1) * 2;
+    indices.push(lastRow, lastRow + 1, tipIndex);
   });
 
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
@@ -420,6 +452,16 @@ function populateTerrainAndColorTextures(
       let colR = 0;
       let colG = 0;
       let colB = 0;
+      let roadW = 0;
+
+      const isFloatingIsland = worldRadius >= 580 && Boolean(terrain.freeformWorld);
+      const dSwamp = isFloatingIsland
+        ? Math.hypot((wx + 372) / 168, (wz - 226) / 182)
+        : 999;
+      const swampZoneW = isFloatingIsland
+        ? 1.0 - THREE.MathUtils.smoothstep(dSwamp, 0.56, 1.02)
+        : 0.0;
+      const cDeadMarsh = new THREE.Color('#8E7542');
 
       for (let dr = -1; dr <= 1; dr++) {
         const nr = Math.max(0, Math.min(size, row + dr));
@@ -429,12 +471,16 @@ function populateTerrainAndColorTextures(
           const nc = Math.max(0, Math.min(size, col + dc));
           const wt = wy * k[dc + 1];
           const layer = terrain.layers[rowOff + nc] ?? 0;
-          const contrib = layer === 0 ? 1.0 : layer === 4 ? 0.88 : layer === 9 ? 1.0 : 0.0;
+          let contrib = layer === 0 ? 1.0 : layer === 4 ? 0.92 : layer === 9 ? 1.0 : 0.0;
+          if (swampZoneW > 0.02 && (layer === 8 || layer === 6 || layer === 4 || layer === 0)) {
+            contrib = Math.max(contrib, 0.94 * swampZoneW);
+          }
           grassW += contrib * wt;
           if (layer === 9) tallW += wt;
+          if ((layer === 6 || layer === 8) && swampZoneW < 0.35) roadW += wt;
           totalW += wt;
 
-          const lc =
+          const baseLc =
             layer === 1
               ? cSand
               : layer === 2
@@ -454,24 +500,53 @@ function populateTerrainAndColorTextures(
               : layer === 9
               ? cTallGrassPatch
               : cGrass;
+          const lc = swampZoneW > 0.02 ? baseLc.clone().lerp(cDeadMarsh, swampZoneW * 0.78) : baseLc;
           colR += lc.r * wt;
           colG += lc.g * wt;
           colB += lc.b * wt;
         }
       }
 
+      const centerLayer = terrain.layers[row * width + col] ?? 0;
+      const isCenterRoad = (centerLayer === 6 || centerLayer === 8 || centerLayer === 5) && swampZoneW < 0.35;
+      // Stand grass tufts along the road edge: detect grass/shoulder cells bordering road dirt within 1..2 grid cells
+      let roadEdgeTuft = 0;
+      if (!isCenterRoad && (centerLayer === 0 || centerLayer === 4 || centerLayer === 9 || grassW > 0.08)) {
+        const directRoadFrac = totalW > 0 ? roadW / totalW : 0;
+        let outerRoadHits = 0;
+        for (let dr = -2; dr <= 2; dr++) {
+          const nr = Math.max(0, Math.min(size, row + dr));
+          const rowOff = nr * width;
+          for (let dc = -2; dc <= 2; dc++) {
+            if (Math.abs(dr) <= 1 && Math.abs(dc) <= 1) continue;
+            const nc = Math.max(0, Math.min(size, col + dc));
+            const l = terrain.layers[rowOff + nc] ?? 0;
+            if (l === 6 || l === 8) outerRoadHits++;
+          }
+        }
+        if (directRoadFrac > 0.02 || outerRoadHits > 0) {
+          roadEdgeTuft = Math.min(1.0, directRoadFrac * 2.2 + (outerRoadHits / 16) * 0.85);
+        }
+      }
+
       let mask = totalW > 0 ? grassW / totalW : 0;
-      const tallFrac = totalW > 0 ? tallW / totalW : 0;
+      if (roadEdgeTuft > 0.05) {
+        // Stand crisp grass tufts right along the raised road shoulder verge
+        mask = Math.max(mask, Math.min(0.96, 0.58 + roadEdgeTuft * 0.42));
+      }
+      const tallFrac = Math.max(totalW > 0 ? tallW / totalW : 0, roadEdgeTuft * 0.9, swampZoneW * 0.45);
       const invW = totalW > 0 ? 1 / totalW : 1;
 
-      const aboveWater = THREE.MathUtils.smoothstep(h, waterLevel + 0.28, waterLevel + 1.05);
+      const waterMin = THREE.MathUtils.lerp(waterLevel + 0.18, waterLevel - 0.12, swampZoneW);
+      const waterMax = THREE.MathUtils.lerp(waterLevel + 0.88, waterLevel + 0.18, swampZoneW);
+      const aboveWater = THREE.MathUtils.smoothstep(h, waterMin, waterMax);
       mask *= aboveWater;
 
       // Suppress grass above alpine timberline so snowy granite peaks stay crisp & bare
       const belowTimberline = 1.0 - THREE.MathUtils.smoothstep(h, 25.5, 35.5);
       mask *= belowTimberline;
 
-      const flatEnough = THREE.MathUtils.smoothstep(ny, 0.74, 0.91);
+      const flatEnough = THREE.MathUtils.smoothstep(ny, 0.68, 0.88);
       mask *= flatEnough;
 
       if (mask > 0.01 && caves.length > 0) {
@@ -755,6 +830,7 @@ function createGrassNodeMaterial(opts: {
   const vCloudShade = varying(float());
   const vGroundTint = varying(vec3());
   const vClimateTint = varying(vec3());
+  const vSwampDeadMask = varying(float());
   const vWorldPos = varying(vec3());
   const vTerrainNormal = varying(vec3());
   const vBladeNormal = varying(vec3());
@@ -772,10 +848,23 @@ function createGrassNodeMaterial(opts: {
     const chunkOrigin = modelWorldMatrix.mul(vec4(0, 0, 0, 1)).xyz;
     const chunkOriginXZ = vec2(chunkOrigin.x, chunkOrigin.z);
     const baseCell = floor(chunkOriginXZ.div(uCellSpacing).add(0.5)).add(aCellOffset);
-    const hashSeed = baseCell.add(vec2(aBladeSub.mul(37.13), aBladeSub.mul(91.7)));
+
+    // Golden-angle phyllotaxis spiral per sub-blade index to cleanly distribute blades in 2D
+    const goldenAngle = aBladeSub.mul(2.3999632);
+    const subRadius = sqrt(aBladeSub.add(0.5).div(float(5.0)));
+    const phyllotaxis = vec2(cos(goldenAngle), sin(goldenAngle)).mul(subRadius).mul(0.48);
+
+    // High-entropy per-blade non-repeating hash seed & jitter
+    const hashSeed = baseCell.add(vec2(aBladeSub.mul(47.23).add(13.1), aBladeSub.mul(83.67).add(29.7)));
     const jitter = gHash22Tsl(hashSeed).sub(0.5);
-    // Wide cross-cell jitter lets blades mingle across grid lines so no square lattice ever forms
-    const rawWorldXZ = baseCell.add(0.5).add(jitter.mul(1.52)).mul(uCellSpacing);
+
+    // Continuous smooth multi-frequency organic domain warp across space (completely seamless across cell borders)
+    const warpAngle = gNoise2DTsl(baseCell.mul(0.16).add(vec2(17.4, 43.1))).mul(6.2831853);
+    const warpMag = gNoise2DTsl(baseCell.mul(0.12).add(vec2(81.9, 29.5))).mul(0.52);
+    const domainWarp = vec2(cos(warpAngle), sin(warpAngle)).mul(warpMag);
+
+    const bladeCellOffset = phyllotaxis.add(jitter.mul(0.76)).add(domainWarp);
+    const rawWorldXZ = baseCell.add(0.5).add(bladeCellOffset).mul(uCellSpacing);
     const clipPos = vec4(2.0, 2.0, 2.0, 1.0).toVar();
 
     // Early bounds & LOD range rejection BEFORE any clumping, noise, or texture fetches
@@ -789,18 +878,12 @@ function createGrassNodeMaterial(opts: {
         : rawDistXZ.lessThanEqual(uLodOuterEnd.add(2.0));
 
     If(insideWorld.and(insideLodRange), () => {
-      // Fast single-cell organic tuft clumping (3 hashes instead of 20-hash 2x2 domain-warped Voronoi)
-      const clumpGridScale = float(0.58);
-      const clumpCell = floor(rawWorldXZ.mul(clumpGridScale));
-      const clumpHash = gHash22Tsl(clumpCell);
-      const clumpCenterXZ = clumpCell.add(0.16).add(clumpHash.mul(0.68)).div(clumpGridScale);
-      const clumpDiffXZ = clumpCenterXZ.sub(rawWorldXZ);
-      const clumpDist = length(clumpDiffXZ);
-      const bladePullRnd = gHash21Tsl(hashSeed.add(vec2(29.4, 51.8)));
-      const clumpPull = clamp(uTuftClumpiness, 0.0, 1.0)
-        .mul(0.62)
-        .mul(mix(0.48, 1.0, bladePullRnd));
-      const worldXZ = mix(rawWorldXZ, clumpCenterXZ, clumpPull);
+      // Continuous organic wind-drift flow without discrete grid cells or rectilinear alleys
+      const flowAngle = gNoise2DTsl(rawWorldXZ.mul(0.32).add(vec2(5.2, 11.8))).mul(6.2831853);
+      const flowMag = gNoise2DTsl(rawWorldXZ.mul(0.55).add(vec2(31.4, 9.6)))
+        .mul(clamp(uTuftClumpiness, 0.0, 1.0))
+        .mul(0.22);
+      const worldXZ = rawWorldXZ.add(vec2(cos(flowAngle), sin(flowAngle)).mul(flowMag));
       const distXZ = length(worldXZ.sub(vec2(uCameraPos.x, uCameraPos.z)));
 
       const worldNormUv = clamp(
@@ -818,26 +901,14 @@ function createGrassNodeMaterial(opts: {
       const terrainY = float(tData.r);
       const grassMask = float(tData.g);
 
-      If(grassMask.mul(max(float(1.0), uGrassCoverage)).greaterThanEqual(0.08), () => {
+      If(grassMask.mul(max(float(1.0), uGrassCoverage)).greaterThanEqual(0.05), () => {
         const densityRnd = float(gHash21Tsl(hashSeed.add(vec2(17.3, 5.9))));
         // Single shared organic meadow noise drives density drift, LOD breakup, height variation & species patches
-        const meadowNoise = gNoise2DTsl(worldXZ.mul(0.14).add(vec2(3.1, 8.7)));
-        const clumpAffinity = float(1.0).sub(smoothstep(0.22, 1.12, clumpDist));
-        const baseNaturalDensity = mix(0.76, 1.0, smoothstep(0.16, 0.78, meadowNoise));
-        const clumpGapMod = mix(
-          0.42,
-          1.0,
-          clamp(clumpAffinity.mul(0.72).add(meadowNoise.mul(0.28)), 0.0, 1.0)
-        );
-        const organicDensity = mix(
-          baseNaturalDensity,
-          clumpGapMod,
-          clamp(uTuftClumpiness, 0.0, 1.0).mul(0.68)
-        );
-        const covBoost = clamp(uGrassCoverage, 0.25, 2.2);
-        const filledDensity = mix(organicDensity, float(1.0), clamp(covBoost.sub(1.0), 0.0, 0.9));
-        const covMask = smoothstep(0.05, 0.72, grassMask.mul(max(float(1.0), covBoost)));
-        const covKeep = clamp(covMask.mul(filledDensity).mul(min(float(1.0), covBoost)), 0.0, 1.0);
+        const meadowNoise = gNoise2DTsl(worldXZ.mul(0.09).add(vec2(3.1, 8.7)));
+        const baseNaturalDensity = mix(0.92, 1.0, smoothstep(0.1, 0.78, meadowNoise));
+        const covBoost = clamp(uGrassCoverage, 0.25, 2.5);
+        const covMask = smoothstep(0.02, 0.42, grassMask.mul(max(float(1.0), covBoost)));
+        const covKeep = clamp(covMask.mul(baseNaturalDensity).mul(min(float(1.0), covBoost)), 0.0, 1.0);
         const maskKeep = densityRnd.lessThanEqual(covKeep);
 
         If(maskKeep, () => {
@@ -886,16 +957,18 @@ function createGrassNodeMaterial(opts: {
               const trailData = texture(opts.trailTex, trailUv);
               const trampleAmt = float(trailData.r);
 
-              // Dual species selection: Carex / Tall Sedge vs Lush Short Lawn (reuses meadowNoise + clumpHash)
-              const speciesPatch = clamp(meadowNoise.mul(0.68).add(clumpHash.y.mul(0.32)), 0.0, 1.0);
+              // Dual species selection: Carex / Tall Sedge vs Lush Short Lawn (continuous organic noise)
+              const speciesNoise = gNoise2DTsl(worldXZ.mul(0.15).add(vec2(63.1, 84.7)));
+              const speciesPatch = clamp(meadowNoise.mul(0.62).add(speciesNoise.mul(0.38)), 0.0, 1.0);
               const isCarex = smoothstep(
                 float(0.68).sub(uCarexMix.mul(0.65)),
                 float(0.95).sub(uCarexMix.mul(0.5)),
                 speciesPatch.mul(0.62).add(bladeRnd.mul(0.38))
               ).mul(clamp(uCarexMix.mul(1.35), 0.0, 1.0));
 
-              const clumpHeightSpan = mix(0.14, 0.54, clamp(uTuftClumpiness, 0.0, 1.0));
-              const clumpScaledMul = float(1.0).sub(clumpHeightSpan.mul(0.45)).add(clumpHash.y.mul(clumpHeightSpan));
+              const patchHeightVar = gNoise2DTsl(worldXZ.mul(0.22).add(vec2(9.8, 51.3)));
+              const clumpHeightSpan = mix(0.12, 0.38, clamp(uTuftClumpiness, 0.0, 1.0));
+              const clumpScaledMul = float(1.0).sub(clumpHeightSpan.mul(0.35)).add(patchHeightVar.mul(clumpHeightSpan));
 
             // Thinner & taller wispy wild-meadow blade variety (~25% of blades rise slender & airy above the turf)
             const wispyRnd = gHash21Tsl(hashSeed.add(vec2(61.3, 19.7)));
@@ -903,22 +976,20 @@ function createGrassNodeMaterial(opts: {
 
             const borderShrink = smoothstep(0.08, 0.65, grassMask);
             const tallPatchBoost = clamp(grassMask.sub(1.0).div(0.8), 0.0, 1.0);
-            const speciesHeightMul = mix(0.84, 1.48, isCarex)
-              .mul(mix(1.0, 1.72, tallPatchBoost))
-              .mul(mix(float(1.0), float(1.52).add(bladeRnd.mul(0.52)), isWispy));
+            const speciesHeightMul = mix(0.86, 1.18, isCarex)
+              .mul(mix(1.0, 1.36, tallPatchBoost))
+              .mul(mix(float(1.0), float(1.22).add(bladeRnd.mul(0.24)), isWispy));
             const heightScale = uBladeHeight
-              .mul(float(0.58).add(clumpNoise.mul(0.54)).add(bladeRnd.mul(0.28)))
+              .mul(float(0.72).add(meadowNoise.mul(0.32)).add(bladeRnd.mul(0.22)))
               .mul(clumpScaledMul)
               .mul(speciesHeightMul)
               .mul(borderShrink)
               .mul(lodScale);
-            const covWidthBoost = mix(float(1.0), float(1.22), clamp(uGrassCoverage.sub(1.0), 0.0, 1.0));
             const widthScale = uBladeWidth
-              .mul(mix(1.05, 0.78, isCarex))
-              .mul(mix(float(1.0), float(0.46).add(bladeRnd.mul(0.14)), isWispy))
-              .mul(covWidthBoost)
-              .mul(float(0.84).add(bladeRnd.mul(0.36)))
-              .mul(float(0.7).add(lodScale.mul(0.3)));
+              .mul(mix(0.98, 0.74, isCarex))
+              .mul(mix(float(1.0), float(0.48).add(bladeRnd.mul(0.12)), isWispy))
+              .mul(float(0.82).add(bladeRnd.mul(0.32)))
+              .mul(float(0.72).add(lodScale.mul(0.28)));
 
             const tnx = tData.b.mul(2.0).sub(1.0);
             const tnz = tData.a.mul(2.0).sub(1.0);
@@ -927,10 +998,10 @@ function createGrassNodeMaterial(opts: {
 
             const toCamXZ = normalize(vec2(uCameraPos.x, uCameraPos.z).sub(worldXZ).add(vec2(0.0001)));
 
-            // Clumped yaw orientation (neighboring blades lean loosely in tuft clusters)
-            const clumpYaw = clumpHash.x.mul(6.2831853);
+            // Natural randomized yaw orientation with gentle broad flow (no identical repeating clumps)
             const indivYaw = gHash21Tsl(hashSeed.add(vec2(9.2, 61.7))).mul(6.2831853);
-            const yaw = mix(clumpYaw, indivYaw, mix(0.76, 0.24, clamp(uTuftClumpiness, 0.0, 1.0)));
+            const flowYaw = gNoise2DTsl(worldXZ.mul(0.14).add(vec2(44.2, 18.6))).mul(6.2831853);
+            const yaw = indivYaw.add(flowYaw.mul(0.28));
 
             // For far billboarded tuft cards: orient card toward camera with subtle normalized tilt
             const farBasis = normalize(
@@ -952,16 +1023,16 @@ function createGrassNodeMaterial(opts: {
               ? float(1.16)
               : float(1.0).add(pow(float(1.0).sub(faceAlign), 2.0).mul(0.88));
 
-            // Per-blade procedural quadratic curvature variation (Carex & tall wispy stems arch gracefully outward)
+            // Smooth C2 cantilever beam deflection profile (zero curvature jump along blade height)
+            const bendProfile = hT.mul(hT).mul(float(1.45).sub(hT.mul(0.45)));
             const curveRnd = gHash21Tsl(hashSeed.add(vec2(71.9, 13.4)));
-            const archBend = hT
-              .mul(hT)
+            const archBend = bendProfile
               .mul(heightScale)
-              .mul(float(0.14).add(curveRnd.mul(0.28)).add(isCarex.mul(0.26)).add(isWispy.mul(0.26)));
+              .mul(float(0.11).add(curveRnd.mul(0.22)).add(isCarex.mul(0.21)).add(isWispy.mul(0.21)));
 
             const localZ = positionGeometry.z
               .mul(heightScale)
-              .mul(float(0.75).add(bladeRnd.mul(0.55)))
+              .mul(float(0.72).add(bladeRnd.mul(0.48)))
               .add(archBend);
 
             const localX = positionGeometry.x.mul(widthScale).mul(edgeThicken);
@@ -972,46 +1043,59 @@ function createGrassNodeMaterial(opts: {
             const rotZ = localX.mul(sy).add(localZ.mul(cy)).toVar();
 
             const windDir = normalize(vec2(0.84, 0.54));
-            const wSpeed = float(0.85).add(uWindStrength.mul(0.95));
-            const wAmp = float(0.18).add(uWindStrength.mul(0.42)).mul(uWindWaveStrength);
+            const wSpeed = float(0.95).add(uWindStrength.mul(1.05));
+            const wAmp = float(0.21).add(uWindStrength.mul(0.46)).mul(uWindWaveStrength);
 
-            const waveCoord = worldXZ.mul(0.052).sub(windDir.mul(uTime.mul(wSpeed).mul(0.62)));
+            // Coherent rolling wind wave fronts sweeping across the meadow & trees
+            const waveCoord = worldXZ.mul(0.055).sub(windDir.mul(uTime.mul(wSpeed).mul(0.68)));
+            const waveAlong = dot(worldXZ, windDir).mul(0.095).sub(uTime.mul(wSpeed).mul(1.95));
+            const waveCross = dot(worldXZ, vec2(windDir.y.negate(), windDir.x)).mul(0.042);
+            const rollingWaveTrain = sin(waveAlong.add(sin(waveCross.add(uTime.mul(0.42))).mul(1.25)))
+              .mul(0.5)
+              .add(0.5);
             const macroWave = gNoise2DTsl(waveCoord)
-              .mul(0.75)
-              .add(sin(waveCoord.x.mul(2.4).add(waveCoord.y.mul(1.9))).mul(0.125).add(0.125));
-            const wavePulse = smoothstep(0.28, 0.84, macroWave);
+              .mul(0.54)
+              .add(rollingWaveTrain.mul(0.46));
+            const wavePulse = smoothstep(0.18, 0.84, macroWave);
 
             const phase = worldXZ.x.mul(0.24).add(worldXZ.y.mul(0.19)).add(bladeRnd.mul(6.283));
-            const flutter = sin(uTime.mul(float(2.6).add(uWindStrength.mul(1.4))).add(phase)).mul(0.24);
-            const gust = macroWave.mul(1.15).add(flutter.mul(0.45)).mul(wAmp);
+            const flutter = sin(uTime.mul(float(2.4).add(uWindStrength.mul(1.3))).add(phase)).mul(0.16);
+            const gust = macroWave.mul(1.12).add(wavePulse.mul(0.28)).add(flutter.mul(0.35)).mul(wAmp);
 
-            const bendT = hT.mul(hT);
             const windPerp = vec2(windDir.y.negate(), windDir.x);
             const windPush = windDir
-              .mul(gust.mul(heightScale).mul(bendT))
+              .mul(gust.mul(heightScale).mul(bendProfile))
               .add(
                 windPerp.mul(
-                  sin(uTime.mul(1.9).add(phase.mul(0.7)))
-                    .mul(0.12)
+                  sin(uTime.mul(1.75).add(phase.mul(0.7)))
+                    .mul(0.09)
                     .mul(wAmp)
                     .mul(heightScale)
-                    .mul(bendT)
+                    .mul(bendProfile)
                 )
               );
 
             rotX.addAssign(windPush.x);
             rotZ.addAssign(windPush.y);
-            rotY.subAssign(min(heightScale.mul(0.42), dot(windPush, windPush).mul(0.42)));
+            // Smooth circular-arc length conservation (\Delta y = -(\Delta x^2 + \Delta z^2) / (2.2 * L))
+            const windDeflectSq = dot(windPush, windPush);
+            rotY.subAssign(
+              min(
+                heightScale.mul(0.38).mul(bendProfile),
+                windDeflectSq.div(max(heightScale.mul(2.25), 0.08))
+              )
+            );
 
             // Persistent trampled trail compression & directional bend from trailTex
+            const smoothPartProfile = hT.mul(float(0.35).add(hT.mul(0.65)));
             If(trampleAmt.greaterThan(0.02), () => {
               const tDirRaw = trailData.gb.mul(2.0).sub(1.0);
               const tDirLen = max(0.001, length(tDirRaw));
               const tDir = tDirRaw.div(tDirLen);
-              const tBend = trampleAmt.mul(0.68).mul(heightScale).mul(hT);
+              const tBend = trampleAmt.mul(0.68).mul(heightScale).mul(smoothPartProfile);
               rotX.addAssign(tDir.x.mul(tBend));
               rotZ.addAssign(tDir.y.mul(tBend));
-              rotY.mulAssign(float(1.0).sub(trampleAmt.mul(0.62).mul(hT)));
+              rotY.mulAssign(float(1.0).sub(trampleAmt.mul(0.62).mul(smoothPartProfile)));
             });
 
             // Immediate radial hero parting spring
@@ -1026,10 +1110,10 @@ function createGrassNodeMaterial(opts: {
                   fromHero.div(max(hDist, 0.001)),
                   vec2(cy, sy)
                 );
-                const pushMag = pushAmt.mul(0.84).mul(heightScale).mul(hT);
+                const pushMag = pushAmt.mul(0.84).mul(heightScale).mul(smoothPartProfile);
                 rotX.addAssign(pushDir.x.mul(pushMag));
                 rotZ.addAssign(pushDir.y.mul(pushMag));
-                rotY.mulAssign(float(1.0).sub(pushAmt.mul(0.56).mul(hT)));
+                rotY.mulAssign(float(1.0).sub(pushAmt.mul(0.56).mul(smoothPartProfile)));
               });
             });
 
@@ -1061,12 +1145,18 @@ function createGrassNodeMaterial(opts: {
             vCloudShade.assign(createDriftingCloudShadowNode(vec2(worldPos.x, worldPos.z)));
             vGroundTint.assign(groundSample);
             const climateData = texture(opts.climateTex, worldNormUv);
+            const cLush = float(climateData.r);
             const cWarmth = float(climateData.g);
             const cHumidity = float(climateData.b);
             const cShade = float(climateData.a);
             const warmGolden = mix(vec3(0.9, 0.96, 0.92), vec3(1.07, 1.04, 0.85), smoothstep(0.32, 0.88, cWarmth));
             const bogOlive = mix(warmGolden, vec3(0.75, 0.87, 0.66), smoothstep(0.55, 0.94, cHumidity));
             vClimateTint.assign(bogOlive.mul(mix(float(1.0), float(0.86), cShade)));
+            // Mirehollow Swamp signature: high bog humidity + low warmth/lushness -> withered dead marsh grass
+            const swampDead = smoothstep(0.68, 0.9, cHumidity)
+              .mul(float(1.0).sub(smoothstep(0.32, 0.62, cWarmth)))
+              .mul(float(1.0).sub(smoothstep(0.46, 0.78, cLush)));
+            vSwampDeadMask.assign(clamp(swampDead, 0.0, 1.0));
             vWorldPos.assign(worldPos);
             vTerrainNormal.assign(terrainN);
             vBladeNormal.assign(bladeN);
@@ -1088,22 +1178,34 @@ function createGrassNodeMaterial(opts: {
     const customMid = mix(uPrimaryCol, uSecondaryCol, dualBlend);
     const customTip = mix(uPrimaryCol.mul(1.24), uSecondaryCol.mul(1.28), dualBlend);
 
-    const effRoot = mix(uRootColor, customRoot, uUseCustomDualTone);
-    const effMid = mix(uMidColor, customMid, uUseCustomDualTone);
-    const effTip = mix(uTipColor, customTip, uUseCustomDualTone);
+    const liveRoot = mix(uRootColor, customRoot, uUseCustomDualTone);
+    const liveMid = mix(uMidColor, customMid, uUseCustomDualTone);
+    const liveTip = mix(uTipColor, customTip, uUseCustomDualTone);
+
+    // Dead withered marsh straw palette for Mirehollow Swamp
+    const deadRoot = vec3(0.28, 0.22, 0.12);
+    const deadMid = mix(vec3(0.52, 0.42, 0.23), vec3(0.61, 0.51, 0.29), dualBlend);
+    const deadTip = mix(vec3(0.73, 0.63, 0.39), vec3(0.82, 0.73, 0.48), dualBlend);
+
+    const effRoot = mix(liveRoot, deadRoot, vSwampDeadMask);
+    const effMid = mix(liveMid, deadMid, vSwampDeadMask);
+    const effTip = mix(liveTip, deadTip, vSwampDeadMask);
 
     const gradCol = mix(effRoot, effMid, smoothstep(0.0, 0.55, vHeight));
     const baseTip = mix(gradCol, effTip, smoothstep(0.45, 1.0, vHeight));
 
     const warmShift = mix(vec3(0.92, 0.97, 0.94), vec3(1.1, 1.04, 0.88), vColorVar);
     const crestMask = vWaveCrest
-      .mul(smoothstep(0.28, 1.0, vHeight))
-      .mul(clamp(uTipGlow, 0.0, 1.4));
+      .mul(smoothstep(0.22, 0.95, vHeight))
+      .mul(clamp(uTipGlow.mul(1.15), 0.0, 1.55))
+      .mul(mix(float(1.0), float(0.45), vSwampDeadMask));
     const ridgeShade = float(0.94).add(float(1.0).sub(abs(vSide)).mul(0.1));
+    const effClimateTint = mix(vClimateTint, vec3(1.02, 0.96, 0.86), vSwampDeadMask);
+    const effCrestCol = mix(uCrestColor.mul(1.08), vec3(0.88, 0.79, 0.54), vSwampDeadMask);
     const styledCol = mix(
-      baseTip.mul(warmShift).mul(meadowVar).mul(vClimateTint),
-      uCrestColor,
-      clamp(crestMask.mul(0.42), 0.0, 0.55)
+      baseTip.mul(warmShift).mul(meadowVar).mul(effClimateTint),
+      effCrestCol,
+      clamp(crestMask.mul(0.54), 0.0, 0.68)
     ).mul(ridgeShade);
 
     // Blend blade roots & lower body softly toward the underlying painted terrain color map
@@ -1279,39 +1381,39 @@ export function getLodTierSpec(quality: GrassQuality): LodTierSpec {
   switch (quality) {
     case 'light':
       return {
-        nearCellsPerSide: 16,
-        nearSpacing: GRASS_CHUNK_SIZE / 16, // 1.125m
-        nearBladesPerCell: 2,
-        farCellsPerSide: 9,
-        farSpacing: GRASS_CHUNK_SIZE / 9, // 2.00m (each instance = 3-blade tuft card)
-        farBladesPerCell: 1,
+        nearCellsPerSide: 20,
+        nearSpacing: GRASS_CHUNK_SIZE / 20, // 0.90m
+        nearBladesPerCell: 3,
+        farCellsPerSide: 12,
+        farSpacing: GRASS_CHUNK_SIZE / 12, // 1.50m (each instance = 3-blade tuft card)
+        farBladesPerCell: 2,
       };
     case 'dense':
       return {
-        nearCellsPerSide: 24,
-        nearSpacing: GRASS_CHUNK_SIZE / 24, // 0.75m
-        nearBladesPerCell: 3,
-        farCellsPerSide: 12,
-        farSpacing: GRASS_CHUNK_SIZE / 12, // 1.50m
+        nearCellsPerSide: 32,
+        nearSpacing: GRASS_CHUNK_SIZE / 32, // 0.5625m
+        nearBladesPerCell: 4,
+        farCellsPerSide: 18,
+        farSpacing: GRASS_CHUNK_SIZE / 18, // 1.00m
         farBladesPerCell: 2,
       };
     case 'ultra':
       return {
-        nearCellsPerSide: 30,
-        nearSpacing: GRASS_CHUNK_SIZE / 30, // 0.60m
-        nearBladesPerCell: 4,
-        farCellsPerSide: 15,
-        farSpacing: GRASS_CHUNK_SIZE / 15, // 1.20m
-        farBladesPerCell: 2,
+        nearCellsPerSide: 36,
+        nearSpacing: GRASS_CHUNK_SIZE / 36, // 0.50m
+        nearBladesPerCell: 5,
+        farCellsPerSide: 18,
+        farSpacing: GRASS_CHUNK_SIZE / 18, // 1.00m
+        farBladesPerCell: 3,
       };
     case 'lush':
     default:
       return {
-        nearCellsPerSide: 18,
-        nearSpacing: GRASS_CHUNK_SIZE / 18, // 1.00m
-        nearBladesPerCell: 2,
-        farCellsPerSide: 9,
-        farSpacing: GRASS_CHUNK_SIZE / 9, // 2.00m
+        nearCellsPerSide: 28,
+        nearSpacing: GRASS_CHUNK_SIZE / 28, // 0.64m
+        nearBladesPerCell: 4,
+        farCellsPerSide: 15,
+        farSpacing: GRASS_CHUNK_SIZE / 15, // 1.20m
         farBladesPerCell: 2,
       };
   }
@@ -1463,7 +1565,7 @@ export class StylizedGrassSystem {
     const palette = getBiomeGrassPalette(opts.biome, opts.biomeGroundHex, opts.biomeDetailHex);
     this.densityBias = palette.densityBias;
 
-    const clampedBladeHeight = THREE.MathUtils.clamp(resolved.bladeHeight, 0.25, 1.85);
+    const clampedBladeHeight = THREE.MathUtils.clamp(resolved.bladeHeight, 0.14, 1.85);
     this.maxBladeHeight = clampedBladeHeight * 2.15;
     const maxBladeHeightMilli = Math.round(this.maxBladeHeight * 1000);
 
@@ -1636,14 +1738,13 @@ export class StylizedGrassSystem {
     this.nearEnd = nearEnd;
     this.farStart = farStart;
 
-    const isLushTier = resolved.quality === 'lush';
-    this.nearBaseBlade = createNearBladeGeometry(isLushTier ? 1.24 : 1.14);
-    this.farBaseBlade = createFarTuftCardGeometry(isLushTier ? 1.14 : 1.06);
+    this.nearBaseBlade = createNearBladeGeometry(0.92);
+    this.farBaseBlade = createFarTuftCardGeometry(0.88);
 
-    const grassCoverage = THREE.MathUtils.clamp(resolved.grassCoverage ?? 1.0, 0.25, 2.0);
+    const grassCoverage = THREE.MathUtils.clamp(resolved.grassCoverage ?? 1.95, 0.25, 2.2);
     const boostedNearBladesPerCell =
       !opts.isSoftwareGl && !isIOSDevice() && grassCoverage >= 1.4
-        ? Math.min(4, spec.nearBladesPerCell + 1)
+        ? Math.min(6, spec.nearBladesPerCell + 1)
         : spec.nearBladesPerCell;
 
     const nearInst = buildChunkInstancedGeometry(
@@ -1663,7 +1764,7 @@ export class StylizedGrassSystem {
     this.nearInstancesPerChunk = nearInst.instanceCount;
     this.farInstancesPerChunk = farInst.instanceCount;
 
-    const bladeWidthBase = THREE.MathUtils.clamp(resolved.bladeWidth, 0.025, 0.22);
+    const bladeWidthBase = THREE.MathUtils.clamp(resolved.bladeWidth, 0.016, 0.22);
     const windWaveStr = THREE.MathUtils.clamp(resolved.windWaveStrength, 0.1, 2.5);
     const tipGlowVal = THREE.MathUtils.clamp(resolved.tipGlow, 0, 1.4);
     const celMode = opts.visualStyle === 'celToon';
@@ -1930,15 +2031,15 @@ export class StylizedGrassSystem {
     const resolved = resolveGrassConfig(cfg);
     this.config = resolved;
     this.group.visible = resolved.enabled && resolved.quality !== 'off';
-    const bladeH = THREE.MathUtils.clamp(resolved.bladeHeight, 0.25, 1.85);
-    const bladeW = THREE.MathUtils.clamp(resolved.bladeWidth, 0.025, 0.22);
+    const bladeH = THREE.MathUtils.clamp(resolved.bladeHeight, 0.14, 1.85);
+    const bladeW = THREE.MathUtils.clamp(resolved.bladeWidth, 0.016, 0.22);
     const windStr = THREE.MathUtils.clamp(resolved.windWaveStrength, 0.1, 2.5);
     const tipGlow = THREE.MathUtils.clamp(resolved.tipGlow, 0, 1.4);
     const useDual = resolved.primaryColor || resolved.secondaryColor ? 1.0 : 0.0;
     const mixScale = THREE.MathUtils.clamp(resolved.mixNoiseScale ?? 1.0, 0.2, 3.0);
-    const carex = THREE.MathUtils.clamp(resolved.carexMix ?? 0.32, 0.0, 1.0);
-    const clump = THREE.MathUtils.clamp(resolved.tuftClumpiness ?? 0.45, 0.0, 1.0);
-    const coverage = THREE.MathUtils.clamp(resolved.grassCoverage ?? 1.0, 0.25, 2.0);
+    const carex = THREE.MathUtils.clamp(resolved.carexMix ?? 0.28, 0.0, 1.0);
+    const clump = THREE.MathUtils.clamp(resolved.tuftClumpiness ?? 0.36, 0.0, 1.0);
+    const coverage = THREE.MathUtils.clamp(resolved.grassCoverage ?? 1.95, 0.25, 2.2);
 
     for (const u of [this.nearUniforms, this.farUniforms]) {
       u.uBladeHeight.value = bladeH;

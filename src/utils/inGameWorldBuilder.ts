@@ -8,9 +8,12 @@ import type {
   RockShapeKind,
   RockSizeClass,
   ScatterItem,
+  StylizedCanopyConfig,
   TerrainBrush,
   TerrainBrushFalloff,
   TerrainData,
+  TreeMossConfig,
+  TreeMossPlacement,
   WaterBodyConfig,
   WaterBodyKind,
 } from '../types/maker';
@@ -347,11 +350,13 @@ export interface FloraAssetItemMeta {
 }
 
 export const IN_GAME_FLORA_CATALOG: FloraAssetItemMeta[] = [
-  // Trees
+  // Trees & Tree Moss Painter
   { id: 'tree_oak', tab: 'trees', label: 'Meadow Oak', blurb: 'Lush BotW-style birch-leaf oak', swatch: '#4D9048', scatterKind: 'oak', defaultScale: 1.25 },
   { id: 'tree_pine', tab: 'trees', label: 'Alpine Conifer', blurb: 'Tall pine & low-sweeping spruce', swatch: '#2D6A4F', scatterKind: 'pine', defaultScale: 1.3 },
   { id: 'tree_birch', tab: 'trees', label: 'Silver Birch', blurb: 'Airy white-barked woodland birch', swatch: '#7CB342', scatterKind: 'birch', defaultScale: 1.15 },
   { id: 'tree_dead', tab: 'trees', label: 'Weathered Snag', blurb: 'Gnarled swamp & crag deadwood', swatch: '#7C624C', scatterKind: 'deadTree', defaultScale: 1.1 },
+  { id: 'tree_moss_paint', tab: 'trees', label: 'Paint Tree Moss', blurb: 'Brush 3D velvety moss onto trees', swatch: '#5D8E34', defaultScale: 1.0 },
+  { id: 'tree_moss_clear', tab: 'trees', label: 'Clear Tree Moss', blurb: 'Brush moss away from tree trunks', swatch: '#8D5B34', defaultScale: 1.0 },
   // Ground Plants & Flowers
   { id: 'plant_fern', tab: 'groundPlants', label: 'Woodland Fern', blurb: 'Soft forest floor frond clump', swatch: '#3B7A3B', scatterKind: 'fern', defaultScale: 1.0 },
   { id: 'plant_bush', tab: 'groundPlants', label: 'Meadow Shrub', blurb: 'Rounded leafy hedgerow bush', swatch: '#4B8B3B', scatterKind: 'bush', defaultScale: 1.05 },
@@ -407,6 +412,7 @@ export interface WorldBuilderSessionSnapshot {
   terrain: TerrainData;
   fxEntities: LevelEntity[];
   grassConfig?: GrassFieldConfig;
+  canopyEngine?: StylizedCanopyConfig;
 }
 
 export interface WorldBuilderHistoryState {
@@ -429,7 +435,10 @@ export function cloneTerrainForUndo(terrain: TerrainData): TerrainData {
     heights: [...terrain.heights],
     layers: [...terrain.layers],
     weathering: terrain.weathering ? [...terrain.weathering] : undefined,
-    scatter: terrain.scatter.map((s) => ({ ...s })),
+    scatter: terrain.scatter.map((s) => ({
+      ...s,
+      mossOverride: s.mossOverride ? { ...s.mossOverride } : undefined,
+    })),
     caves: (terrain.caves ?? []).map((c) => ({
       ...c,
       tunnelNodes: c.tunnelNodes ? c.tunnelNodes.map((n) => ({ ...n })) : undefined,
@@ -458,6 +467,9 @@ export function pushBuilderHistory(
     terrain: cloneTerrainForUndo(snapshot.terrain),
     fxEntities: cloneFxEntitiesForUndo(snapshot.fxEntities),
     grassConfig: snapshot.grassConfig ? { ...snapshot.grassConfig } : undefined,
+    canopyEngine: snapshot.canopyEngine
+      ? (JSON.parse(JSON.stringify(snapshot.canopyEngine)) as StylizedCanopyConfig)
+      : undefined,
   };
   const nextUndo = [...history.undoStack, cloned];
   if (nextUndo.length > history.maxEntries) {
@@ -482,6 +494,10 @@ export function popBuilderUndo(
   const currentCloned: WorldBuilderSessionSnapshot = {
     terrain: cloneTerrainForUndo(current.terrain),
     fxEntities: cloneFxEntitiesForUndo(current.fxEntities),
+    grassConfig: current.grassConfig ? { ...current.grassConfig } : undefined,
+    canopyEngine: current.canopyEngine
+      ? (JSON.parse(JSON.stringify(current.canopyEngine)) as StylizedCanopyConfig)
+      : undefined,
   };
   const nextRedo = [...history.redoStack, currentCloned].slice(-history.maxEntries);
   return {
@@ -506,6 +522,10 @@ export function popBuilderRedo(
   const currentCloned: WorldBuilderSessionSnapshot = {
     terrain: cloneTerrainForUndo(current.terrain),
     fxEntities: cloneFxEntitiesForUndo(current.fxEntities),
+    grassConfig: current.grassConfig ? { ...current.grassConfig } : undefined,
+    canopyEngine: current.canopyEngine
+      ? (JSON.parse(JSON.stringify(current.canopyEngine)) as StylizedCanopyConfig)
+      : undefined,
   };
   const nextUndo = [...history.undoStack, currentCloned].slice(-history.maxEntries);
   return {
@@ -891,3 +911,195 @@ export function applyCavePresetToGrotto(
     ...presets[preset],
   };
 }
+
+export function isTreeScatterKind(kind: ScatterItem['kind']): boolean {
+  return (
+    kind === 'tree' ||
+    kind === 'pine' ||
+    kind === 'oak' ||
+    kind === 'birch' ||
+    kind === 'deadTree'
+  );
+}
+
+export function createDefaultInGameTreeMossConfig(): Required<TreeMossConfig> {
+  return {
+    enabled: true,
+    mode: 'lots',
+    treeChance: 0.65,
+    placement: 'lowerTrunk',
+    thickness: 1.0,
+    density: 0.72,
+    heightReach: 0.65,
+    color: '#5D8E34',
+    sideAngleDeg: 35,
+  };
+}
+
+/**
+ * Applies 3D velvety moss to all tree scatter items inside the brush radius.
+ * Respects `treeChance` (0..1) deterministically per tree so painting with e.g. 60% Amount of Trees
+ * coats 60% of trees inside the stroke (or 100% when treeChance === 1 or only 1 tree is under the brush).
+ */
+export function paintTreeMossInRadius(
+  scatter: ScatterItem[],
+  x: number,
+  z: number,
+  radius: number,
+  mossConfig: TreeMossConfig
+): { scatter: ScatterItem[]; modifiedCount: number } {
+  const r = Math.max(0.5, radius);
+  const chance = Math.max(0.05, Math.min(1, mossConfig.treeChance ?? 1));
+  const candidateIndices: number[] = [];
+  for (let i = 0; i < scatter.length; i++) {
+    const item = scatter[i];
+    if (!isTreeScatterKind(item.kind)) continue;
+    if (Math.hypot(item.x - x, item.z - z) <= r) {
+      candidateIndices.push(i);
+    }
+  }
+  if (candidateIndices.length === 0) {
+    return { scatter, modifiedCount: 0 };
+  }
+
+  const next = [...scatter];
+  let modifiedCount = 0;
+  for (let k = 0; k < candidateIndices.length; k++) {
+    const idx = candidateIndices[k];
+    const item = scatter[idx];
+    // If only 1 tree is directly under the brush, always paint it; otherwise respect Amount of Trees %
+    let shouldApply = true;
+    if (candidateIndices.length > 1 && chance < 0.999) {
+      let h = 2166136261;
+      for (let c = 0; c < item.id.length; c++) {
+        h ^= item.id.charCodeAt(c);
+        h = Math.imul(h, 16777619);
+      }
+      const u = ((h >>> 0) % 10000) / 10000;
+      shouldApply = u < chance;
+    }
+    if (!shouldApply) continue;
+
+    const nextOverride: TreeMossConfig = {
+      enabled: true,
+      mode: 'all',
+      treeChance: 1,
+      placement: (mossConfig.placement ?? 'lowerTrunk') as TreeMossPlacement,
+      thickness: Math.max(0.15, Math.min(2.0, mossConfig.thickness ?? 1.0)),
+      density: Math.max(0.15, Math.min(1.0, mossConfig.density ?? 0.72)),
+      heightReach: Math.max(0.15, Math.min(1.0, mossConfig.heightReach ?? 0.65)),
+      color: mossConfig.color ?? '#5D8E34',
+      sideAngleDeg: mossConfig.sideAngleDeg ?? 35,
+    };
+
+    const prev = item.mossOverride;
+    const unchanged =
+      prev &&
+      prev.enabled === true &&
+      prev.placement === nextOverride.placement &&
+      Math.abs((prev.thickness ?? 1) - (nextOverride.thickness ?? 1)) < 0.01 &&
+      Math.abs((prev.density ?? 0.7) - (nextOverride.density ?? 0.7)) < 0.01 &&
+      Math.abs((prev.heightReach ?? 0.6) - (nextOverride.heightReach ?? 0.6)) < 0.01 &&
+      (prev.color ?? '').toLowerCase() === (nextOverride.color ?? '').toLowerCase() &&
+      Math.abs((prev.sideAngleDeg ?? 35) - (nextOverride.sideAngleDeg ?? 35)) < 1;
+
+    if (!unchanged) {
+      next[idx] = {
+        ...item,
+        mossOverride: nextOverride,
+      };
+      modifiedCount++;
+    }
+  }
+
+  return {
+    scatter: modifiedCount > 0 ? next : scatter,
+    modifiedCount,
+  };
+}
+
+/**
+ * Clears tree moss from all tree scatter items inside the brush radius.
+ */
+export function clearTreeMossInRadius(
+  scatter: ScatterItem[],
+  x: number,
+  z: number,
+  radius: number
+): { scatter: ScatterItem[]; modifiedCount: number } {
+  const r = Math.max(0.5, radius);
+  let modifiedCount = 0;
+  const next = scatter.map((item) => {
+    if (!isTreeScatterKind(item.kind)) return item;
+    if (Math.hypot(item.x - x, item.z - z) > r) return item;
+    if (item.mossOverride && item.mossOverride.enabled === false) return item;
+    modifiedCount++;
+    return {
+      ...item,
+      mossOverride: {
+        enabled: false,
+        mode: 'none' as const,
+        treeChance: 0,
+      },
+    };
+  });
+  return {
+    scatter: modifiedCount > 0 ? next : scatter,
+    modifiedCount,
+  };
+}
+
+/**
+ * Applies or clears 3D tree moss across all trees in the forest scatter list according to `treeChance` (0..1).
+ */
+export function applyTreeMossToForestScatter(
+  scatter: ScatterItem[],
+  mossConfig: TreeMossConfig
+): { scatter: ScatterItem[]; mossyTreeCount: number; totalTrees: number } {
+  const chance =
+    mossConfig.enabled === false || mossConfig.mode === 'none'
+      ? 0
+      : Math.max(0, Math.min(1, mossConfig.treeChance ?? 0.65));
+  let mossyTreeCount = 0;
+  let totalTrees = 0;
+
+  const next = scatter.map((item, idx) => {
+    if (!isTreeScatterKind(item.kind)) return item;
+    totalTrees++;
+    let h = 2166136261 ^ (idx * 16777619);
+    for (let c = 0; c < item.id.length; c++) {
+      h ^= item.id.charCodeAt(c);
+      h = Math.imul(h, 16777619);
+    }
+    const unit = ((h >>> 0) % 10000) / 10000;
+    const getsMoss = chance > 0.001 && (chance >= 0.999 || unit < chance);
+    if (getsMoss) {
+      mossyTreeCount++;
+      return {
+        ...item,
+        mossOverride: {
+          enabled: true,
+          mode: 'all' as const,
+          treeChance: 1,
+          placement: (mossConfig.placement ?? 'lowerTrunk') as TreeMossPlacement,
+          thickness: Math.max(0.15, Math.min(2.0, mossConfig.thickness ?? 1.0)),
+          density: Math.max(0.15, Math.min(1.0, mossConfig.density ?? 0.72)),
+          heightReach: Math.max(0.15, Math.min(1.0, mossConfig.heightReach ?? 0.65)),
+          color: mossConfig.color ?? '#5D8E34',
+          sideAngleDeg: mossConfig.sideAngleDeg ?? 35,
+        },
+      };
+    }
+    return {
+      ...item,
+      mossOverride: {
+        enabled: false,
+        mode: 'none' as const,
+        treeChance: 0,
+      },
+    };
+  });
+
+  return { scatter: next, mossyTreeCount, totalTrees };
+}
+

@@ -139,22 +139,31 @@ export function migrateProject(proj: GameProject): GameProject {
     const needsFloatingIslandTerrainRepair =
       (lvl.worldRadius ?? 0) >= 580 &&
       Boolean(lvl.terrain) &&
-      !lvl.terrain!.freeformWorld &&
-      lvl.terrain!.size <= IslandTerrain.gridSize &&
-      Boolean(lvl.entities?.some((e) => e.name === 'Skipper the Islander'));
+      Boolean(lvl.entities?.some((e) => e.name === 'Skipper the Islander')) &&
+      ((!lvl.terrain!.freeformWorld && lvl.terrain!.size <= IslandTerrain.gridSize) ||
+        (lvl.terrain!.revision ?? 0) < 5);
     const defaultCanopy =
       !lvl.canopyEngine && env === 'openWorld'
         ? buildCanopyConfigFromUserDefaults(undefined)
         : lvl.canopyEngine;
+    let migratedTerrain = lvl.terrain;
+    if (needsFloatingIslandTerrainRepair) {
+      const freshIsland = createFloatingIslandTerrain();
+      const customScatter = (lvl.terrain?.scatter ?? []).filter((s) => s.kind === 'custom');
+      migratedTerrain =
+        customScatter.length > 0
+          ? { ...freshIsland, scatter: [...freshIsland.scatter, ...customScatter] }
+          : freshIsland;
+    } else {
+      migratedTerrain = ensureUpgradedTerrain(lvl.terrain);
+    }
     return {
       ...lvl,
       environmentType: env,
       visualStyle,
       cameraMode: lvl.cameraMode ?? (env === 'sideScroller' ? 'sideScroll' : 'front'),
       ...(defaultCanopy ? { canopyEngine: defaultCanopy } : {}),
-      terrain: needsFloatingIslandTerrainRepair
-        ? createFloatingIslandTerrain()
-        : ensureUpgradedTerrain(lvl.terrain),
+      terrain: migratedTerrain,
     };
   });
 

@@ -1031,6 +1031,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               terrain: snap.terrain,
               entities: [...nonFx, ...snap.fxEntities],
               ...(snap.grassConfig ? { grass: snap.grassConfig } : {}),
+              ...(snap.canopyEngine ? { canopyEngine: snap.canopyEngine } : {}),
             }
           : {}),
         ...(pieces.length > 0 ? { promotedVillagePieces: pieces } : {}),
@@ -8142,7 +8143,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             dist: number;
             tree?: (typeof islandHandles.choppableTrees)[number];
           } | null = null;
-          if (!isSitting && !isWarmingHearth && !isSleeping && !isSwimming && canWalk && !worldInteract?.carriedRock) {
+          if (!isSitting && !isWarmingHearth && !isSleeping && !isSwimming && !isGliding && canWalk && !worldInteract?.carriedRock) {
             for (const rt of runtimeEntities) {
               if (!rt.alive) continue;
               if (!getEntityAttrs(rt).includes('climbVertical')) continue;
@@ -8214,7 +8215,13 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               const curH = sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
               const aheadH = sampleLevelHeight(activeLevel, heroX + fwdX * 0.9, heroZ + fwdZ * 0.9, heroY);
               const slope = (aheadH - curH) / 0.9;
-              if (slope > 0.78 && Math.max(aheadH, curH) >= 2.6) {
+              // Require heroY to actually be near the rockface ground height (never latch in mid-air while gliding/falling high above a slope!)
+              if (
+                slope > 0.78 &&
+                Math.max(aheadH, curH) >= 2.6 &&
+                heroY <= aheadH + 0.55 &&
+                heroY >= curH - 1.2
+              ) {
                 climbCandidate = {
                   kind: 'mountain',
                   label: 'Rockface',
@@ -8280,7 +8287,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             env === 'sideScroller'
               ? inp.keys.has('KeyW') || inp.keys.has('ArrowUp')
               : -moveZ > 0.22;
-          if (!isClimbing && !isSitting && !isSwimming && canWalk && climbCandidate) {
+          if (!isClimbing && !isSitting && !isSwimming && !isGliding && canWalk && climbCandidate) {
             if (env === 'sideScroller' && climbUpHeld) {
               isClimbing = true;
               climbKind = climbCandidate.kind;
@@ -8524,7 +8531,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 heroY
               );
               const curSlopeH = sampleLevelHeight(activeLevel, heroX, heroZ, heroY);
-              if ((aheadSlopeH - curSlopeH) / 0.9 < 0.35 && heroY <= curSlopeH + 0.35) {
+              if (
+                ((aheadSlopeH - curSlopeH) / 0.9 < 0.35 && heroY <= curSlopeH + 0.35) ||
+                heroY > Math.max(aheadSlopeH, curSlopeH) + 1.4
+              ) {
                 isClimbing = false;
               }
             }
@@ -9228,13 +9238,23 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           }
           prevJumpHeldFrame = jumpHeld;
 
+          const hasParachuteBlanket = inventoryStacksRef.current.some(
+            (s) => s.itemId === 'parachute_blanket' && s.qty > 0
+          );
+          const clearanceBelow =
+            heroY -
+            Math.max(
+              floorY,
+              env === 'openWorld' && waterDepth > 0.35 ? waterSurfaceY : floorY
+            );
+
           if (freshJumpPresses > 0) {
             airJumpPresses += freshJumpPresses;
-            if (airJumpPresses >= 2 && jumpHeld) {
+            if ((airJumpPresses >= 2 || clearanceBelow > 1.25) && jumpHeld) {
               secondJumpHoldTime = Math.max(secondJumpHoldTime, 0.001);
             }
           }
-          if (jumpHeld && airJumpPresses >= 2) {
+          if (jumpHeld && (airJumpPresses >= 2 || (airJumpPresses >= 1 && clearanceBelow > 1.25))) {
             secondJumpHoldTime += dt;
           } else {
             secondJumpHoldTime = 0;
@@ -9298,19 +9318,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             }
           }
 
-          const hasParachuteBlanket = inventoryStacksRef.current.some(
-            (s) => s.itemId === 'parachute_blanket' && s.qty > 0
-          );
-          const clearanceBelow =
-            heroY -
-            Math.max(
-              floorY,
-              env === 'openWorld' && waterDepth > 0.35 ? waterSurfaceY : floorY
-            );
           const readyToOpenOnHold =
-            airJumpPresses >= 2 &&
             clearanceBelow > 0.35 &&
-            (secondJumpHoldTime >= 0.08 || (heroVelY < -2.2 && secondJumpHoldTime >= 0.02));
+            ((airJumpPresses >= 2 && (secondJumpHoldTime >= 0.08 || (heroVelY < -2.2 && secondJumpHoldTime >= 0.02))) ||
+              (airJumpPresses >= 1 && clearanceBelow > 1.25 && (secondJumpHoldTime >= 0.1 || heroVelY < -2.0)));
 
           if (!isSitting && !isWarmingHearth && !isSleeping && !isClimbing && !isSwimming && canWalk && hasParachuteBlanket && jumpHeld) {
             if (!isGliding && readyToOpenOnHold) {
@@ -22995,6 +23006,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             onDeleteCave={() => worldBuilderRef.current?.deleteSelectedCave()}
             onRunAutoSlopeWeathering={() => worldBuilderRef.current?.runAutoSlopeWeathering()}
             onPatchGrassConfig={(patch) => worldBuilderRef.current?.patchGrassConfig(patch)}
+            onSetTreeMossConfig={(patch) => worldBuilderRef.current?.setTreeMossConfig(patch)}
+            onApplyTreeMossToForest={() => worldBuilderRef.current?.applyTreeMossToForest()}
             onSelectFxEntity={(id, focus) => worldBuilderRef.current?.selectFxEntity(id, focus)}
             onQuickSpawnFx={(tpl) => {
               const pose = heroPoseForBuilderRef.current;

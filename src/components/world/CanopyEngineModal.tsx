@@ -46,12 +46,15 @@ import {
   createDefaultEzTreeParams,
   createDefaultSpeciesConfig,
   FEATURE_FREQUENCY_OPTIONS,
+  featureFrequencyToChance,
   FOLIAGE_TEXTURE_OPTIONS,
   FRUIT_DISTRIBUTION_OPTIONS,
   LEAF_SEASON_PRESETS,
   resolveEzTreeParams,
   resolveSpeciesConfig,
   TREE_BARK_STYLE_OPTIONS,
+  TREE_MOSS_COLOR_SWATCHES,
+  TREE_MOSS_PLACEMENT_OPTIONS,
   TREE_SPECIES_OPTIONS,
   type CanopyStylePreset,
   type EzTreePresetMeta,
@@ -1367,7 +1370,7 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
 
   const tabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
     { id: 'base', label: 'Base', icon: <Trees size={12} /> },
-    { id: 'roots', label: 'Roots', icon: <GitBranch size={12} /> },
+    { id: 'roots', label: 'Roots & Moss', icon: <GitBranch size={12} /> },
     { id: 'canopy', label: 'Canopy', icon: <Cloud size={12} /> },
     { id: 'leaves', label: 'Leaves', icon: <Leaf size={12} /> },
     { id: 'color', label: 'Color', icon: <Palette size={12} /> },
@@ -2501,6 +2504,202 @@ export const CanopyEngineModal: React.FC<CanopyEngineModalProps> = ({
                             display={`${Math.round((cfg.rootRandomness ?? 0.45) * 100)}%`}
                             onChange={(v) => updateConfig({ rootRandomness: v })}
                           />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 3D Velvety Tree Moss Painter */}
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-[#1B202C] border border-[#20B46A]/35 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <span className="text-xs font-extrabold text-[#20B46A] block">
+                          Tree Moss Painter
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-400">
+                          3D velvety moss cushions on roots, trunk &amp; boughs
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-extrabold tabular-nums px-2 py-0.5 rounded-lg bg-[#20B46A]/15 text-[#20B46A]">
+                        {(cfg.mossMode ?? 'none') === 'none'
+                          ? 'Off'
+                          : `${Math.round(
+                              (cfg.mossTreeChance ?? featureFrequencyToChance(cfg.mossMode)) * 100
+                            )}% of trees`}
+                      </span>
+                    </div>
+
+                    {/* Amount of Trees (Frequency Presets) */}
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-bold text-slate-500 dark:text-slate-300 block">
+                        Amount of Trees with Moss
+                      </span>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {FEATURE_FREQUENCY_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateConfig(
+                                {
+                                  mossMode: opt.id as FeatureFrequency,
+                                  mossTreeChance: featureFrequencyToChance(opt.id as FeatureFrequency),
+                                },
+                                `tree moss frequency ${opt.label}`,
+                                true
+                              )
+                            }
+                            className={`py-1.5 rounded-lg text-xs font-bold border transition-colors ${
+                              (cfg.mossMode ?? 'none') === opt.id
+                                ? 'bg-[#20B46A]/15 border-[#20B46A] text-[#20B46A]'
+                                : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {(cfg.mossMode ?? 'none') !== 'none' && (
+                      <div className="space-y-3 pt-1">
+                        <SliderRow
+                          label="Forest Moss Coverage (% of Trees)"
+                          value={Math.round(
+                            (cfg.mossTreeChance ?? featureFrequencyToChance(cfg.mossMode)) * 100
+                          )}
+                          min={5}
+                          max={100}
+                          step={5}
+                          display={`${Math.round(
+                            (cfg.mossTreeChance ?? featureFrequencyToChance(cfg.mossMode)) * 100
+                          )}%`}
+                          hint="Controls what percentage of forest trees grow moss cushions so groves look natural."
+                          onChange={(v) => {
+                            const frac = v / 100;
+                            const nextMode: FeatureFrequency =
+                              frac >= 0.98 ? 'all' : frac >= 0.58 ? 'lots' : 'some';
+                            updateConfig({ mossTreeChance: frac, mossMode: nextMode });
+                          }}
+                        />
+
+                        {/* Placement Selector */}
+                        <div className="space-y-1.5">
+                          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-300 block">
+                            Moss Placement on Tree
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                            {TREE_MOSS_PLACEMENT_OPTIONS.map((opt) => {
+                              const isSelected = (cfg.mossPlacement ?? 'lowerTrunk') === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  title={opt.blurb}
+                                  onClick={() =>
+                                    updateConfig(
+                                      { mossPlacement: opt.id },
+                                      `moss placement ${opt.label}`,
+                                      true
+                                    )
+                                  }
+                                  className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
+                                    isSelected
+                                      ? 'bg-[#20B46A]/15 border-[#20B46A] text-[#20B46A]'
+                                      : 'bg-white dark:bg-[#171A23] border-slate-200/80 dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                          <SliderRow
+                            label="Moss Thickness"
+                            value={cfg.mossThickness ?? 0.95}
+                            min={0.2}
+                            max={2.0}
+                            step={0.05}
+                            display={`${(cfg.mossThickness ?? 0.95).toFixed(2)}×`}
+                            onChange={(v) => updateConfig({ mossThickness: v })}
+                          />
+                          <SliderRow
+                            label="Patch Coverage"
+                            value={cfg.mossDensity ?? 0.68}
+                            min={0.2}
+                            max={1.0}
+                            step={0.02}
+                            display={`${Math.round((cfg.mossDensity ?? 0.68) * 100)}%`}
+                            onChange={(v) => updateConfig({ mossDensity: v })}
+                          />
+                          <SliderRow
+                            label="Height Reach"
+                            value={cfg.mossHeightReach ?? 0.62}
+                            min={0.18}
+                            max={1.0}
+                            step={0.02}
+                            display={`${Math.round((cfg.mossHeightReach ?? 0.62) * 100)}%`}
+                            onChange={(v) => updateConfig({ mossHeightReach: v })}
+                          />
+                          {(cfg.mossPlacement ?? 'lowerTrunk') === 'shadedSide' && (
+                            <SliderRow
+                              label="Shaded Side Angle"
+                              value={cfg.mossSideAngleDeg ?? 35}
+                              min={0}
+                              max={360}
+                              step={5}
+                              display={`${Math.round(cfg.mossSideAngleDeg ?? 35)}°`}
+                              onChange={(v) => updateConfig({ mossSideAngleDeg: v })}
+                            />
+                          )}
+                        </div>
+
+                        {/* Moss Color Swatches & Picker */}
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-300">
+                              Velvet Moss Color
+                            </span>
+                            <input
+                              type="color"
+                              value={cfg.mossColor ?? '#5D8E34'}
+                              onChange={(e) => updateConfig({ mossColor: e.target.value })}
+                              className="w-6 h-6 rounded cursor-pointer border border-slate-300 dark:border-white/15"
+                            />
+                          </div>
+                          <div className="grid grid-cols-4 gap-1.5">
+                            {TREE_MOSS_COLOR_SWATCHES.map((sw) => {
+                              const active =
+                                (cfg.mossColor ?? '#5D8E34').toLowerCase() === sw.hex.toLowerCase();
+                              return (
+                                <button
+                                  key={sw.id}
+                                  type="button"
+                                  onClick={() =>
+                                    updateConfig(
+                                      { mossColor: sw.hex },
+                                      `moss color ${sw.label}`,
+                                      true
+                                    )
+                                  }
+                                  className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[10px] font-bold transition-colors ${
+                                    active
+                                      ? 'border-[#20B46A] bg-[#20B46A]/15 text-[#20B46A]'
+                                      : 'border-slate-200/80 dark:border-white/[0.08] bg-white dark:bg-[#171A23] text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  <span
+                                    className="w-3 h-3 rounded-full shrink-0 border border-black/20"
+                                    style={{ backgroundColor: sw.hex }}
+                                  />
+                                  <span className="truncate">{sw.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
                     )}

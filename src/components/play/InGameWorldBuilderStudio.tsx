@@ -38,9 +38,14 @@ import type {
   RockShapeKind,
   TerrainBrush,
   TerrainBrushFalloff,
+  TreeMossConfig,
   WaterBodyConfig,
   WaterBodyKind,
 } from '../../types/maker';
+import {
+  TREE_MOSS_COLOR_SWATCHES,
+  TREE_MOSS_PLACEMENT_OPTIONS,
+} from '../../data/canopyEnginePresets';
 import {
   BUILTIN_FX_EFFECT_LIBRARY,
   FX_LIBRARY_CATEGORY_LABELS,
@@ -109,6 +114,8 @@ interface InGameWorldBuilderStudioProps {
   onDeleteCave: () => void;
   onRunAutoSlopeWeathering: () => void;
   onPatchGrassConfig: (patch: Partial<GrassFieldConfig>) => void;
+  onSetTreeMossConfig: (patch: Partial<TreeMossConfig>) => void;
+  onApplyTreeMossToForest: () => void;
   onSelectFxEntity: (id: string, focus?: boolean) => void;
   onQuickSpawnFx: (tpl: FxLibraryTemplate) => void;
   onUpdateSelectedFx: (
@@ -165,6 +172,8 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
   onDeleteCave,
   onRunAutoSlopeWeathering,
   onPatchGrassConfig,
+  onSetTreeMossConfig,
+  onApplyTreeMossToForest,
   onSelectFxEntity,
   onQuickSpawnFx,
   onUpdateSelectedFx,
@@ -1788,6 +1797,218 @@ export const InGameWorldBuilderStudio: React.FC<InGameWorldBuilderStudioProps> =
                   </label>
                 </div>
               </div>
+
+              {/* Tree Moss Painter Live Controls */}
+              {state.floraSubTab === 'trees' && (
+                <div className="p-2.5 rounded-xl bg-[#132616] border border-[#22C55E]/40 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[11px] font-bold text-[#dcfce7]">
+                      Tree Moss Painter
+                    </div>
+                    <span className="text-[9.5px] font-semibold px-1.5 py-0.5 rounded bg-[#22C55E]/20 text-[#86efac]">
+                      {state.activeFloraItemId === 'tree_moss_paint'
+                        ? 'Brush Active'
+                        : state.activeFloraItemId === 'tree_moss_clear'
+                          ? 'Eraser Active'
+                          : 'Forest & Brush'}
+                    </span>
+                  </div>
+
+                  {/* Quick tool selector inside the card */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSetFloraItem('tree_moss_paint');
+                        onSetInteractionMode('paint');
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                        state.activeFloraItemId === 'tree_moss_paint'
+                          ? 'bg-[#22C55E] text-[#08170b] border-[#86efac] shadow-sm'
+                          : 'bg-[#0d1c10] text-[#bbf7d0] border-[#22C55E]/30 hover:border-[#22C55E]/60'
+                      }`}
+                    >
+                      Paint Tree Moss
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSetFloraItem('tree_moss_clear');
+                        onSetInteractionMode('paint');
+                      }}
+                      className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                        state.activeFloraItemId === 'tree_moss_clear'
+                          ? 'bg-[#f97316] text-[#1c0c04] border-[#fdba74] shadow-sm'
+                          : 'bg-[#0d1c10] text-[#bbf7d0] border-[#22C55E]/30 hover:border-[#22C55E]/60'
+                      }`}
+                    >
+                      Clear Tree Moss
+                    </button>
+                  </div>
+
+                  {/* Placement selector */}
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold text-[#bbf7d0]">
+                      Moss Placement on Trunk &amp; Boughs
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {TREE_MOSS_PLACEMENT_OPTIONS.map((opt) => {
+                        const active = state.treeMossConfig.placement === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => onSetTreeMossConfig({ placement: opt.id })}
+                            title={opt.blurb}
+                            className={`px-1.5 py-1 rounded-md text-left text-[9.5px] font-semibold border transition cursor-pointer ${
+                              active
+                                ? 'bg-[#166534] text-white border-[#4ade80]'
+                                : 'bg-[#0d1c10] text-[#bbf7d0]/90 border-[#22C55E]/20 hover:border-[#22C55E]/50'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Amount of Trees (%) */}
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[10.5px] text-[#bbf7d0]">
+                      <span>Amount of Trees</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((state.treeMossConfig.treeChance ?? 0.55) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={state.treeMossConfig.treeChance ?? 0.55}
+                      onChange={(e) =>
+                        onSetTreeMossConfig({
+                          enabled: Number(e.target.value) > 0,
+                          treeChance: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-[#22C55E] h-1.5 cursor-pointer"
+                    />
+                  </label>
+
+                  {/* Moss Thickness */}
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[10.5px] text-[#bbf7d0]">
+                      <span>Moss Thickness</span>
+                      <span className="font-mono tabular-nums">
+                        {(state.treeMossConfig.thickness ?? 0.85).toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={2.0}
+                      step={0.05}
+                      value={state.treeMossConfig.thickness ?? 0.85}
+                      onChange={(e) =>
+                        onSetTreeMossConfig({ thickness: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#22C55E] h-1.5 cursor-pointer"
+                    />
+                  </label>
+
+                  {/* Coverage Density */}
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[10.5px] text-[#bbf7d0]">
+                      <span>Patch Coverage</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((state.treeMossConfig.density ?? 0.78) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.2}
+                      max={1.0}
+                      step={0.05}
+                      value={state.treeMossConfig.density ?? 0.78}
+                      onChange={(e) =>
+                        onSetTreeMossConfig({ density: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#22C55E] h-1.5 cursor-pointer"
+                    />
+                  </label>
+
+                  {/* Height Reach */}
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[10.5px] text-[#bbf7d0]">
+                      <span>Height Reach</span>
+                      <span className="font-mono tabular-nums">
+                        {Math.round((state.treeMossConfig.heightReach ?? 0.65) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.18}
+                      max={1.0}
+                      step={0.04}
+                      value={state.treeMossConfig.heightReach ?? 0.65}
+                      onChange={(e) =>
+                        onSetTreeMossConfig({ heightReach: Number(e.target.value) })
+                      }
+                      className="w-full accent-[#22C55E] h-1.5 cursor-pointer"
+                    />
+                  </label>
+
+                  {/* Velvet Moss Color swatches */}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] text-[#bbf7d0]">
+                      <span>Velvet Moss Color</span>
+                      <input
+                        type="color"
+                        value={state.treeMossConfig.color ?? '#4D7C32'}
+                        onChange={(e) => onSetTreeMossConfig({ color: e.target.value })}
+                        className="w-5 h-5 border-0 bg-transparent cursor-pointer"
+                      />
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {TREE_MOSS_COLOR_SWATCHES.map((sw) => {
+                        const active =
+                          (state.treeMossConfig.color ?? '#4D7C32').toLowerCase() ===
+                          sw.hex.toLowerCase();
+                        return (
+                          <button
+                            key={sw.id}
+                            type="button"
+                            onClick={() => onSetTreeMossConfig({ color: sw.hex })}
+                            title={sw.label}
+                            className={`px-1 py-1 rounded text-[8.5px] font-bold border transition cursor-pointer flex items-center gap-1 ${
+                              active
+                                ? 'border-white bg-[#166534] text-white'
+                                : 'border-[#22C55E]/25 bg-[#0d1c10] text-[#bbf7d0]'
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/40"
+                              style={{ backgroundColor: sw.hex }}
+                            />
+                            <span className="truncate">{sw.label.split(' ')[0]}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 1-click Apply to Forest Trees */}
+                  <button
+                    type="button"
+                    onClick={onApplyTreeMossToForest}
+                    className="w-full py-1.5 px-2.5 rounded-lg bg-gradient-to-r from-[#166534] to-[#15803d] hover:from-[#15803d] hover:to-[#16a34a] text-white text-[10.5px] font-bold border border-[#4ade80]/50 shadow-sm transition cursor-pointer"
+                  >
+                    Apply Moss to Forest Trees ({Math.round((state.treeMossConfig.treeChance ?? 0.55) * 100)}%)
+                  </button>
+                </div>
+              )}
             </>
           )}
 

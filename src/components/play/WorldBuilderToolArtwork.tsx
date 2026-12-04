@@ -217,6 +217,14 @@ const TOOL_RICH_COPY: Record<string, ToolRichCopy> = {
     description: 'Plant gnarled weathered snags for eerie swamps, windswept cliffs, and ancient ruins.',
     tip: 'Looks awesome standing knee-deep in a Murky Swamp Mire!',
   },
+  tree_moss_paint: {
+    description: 'Brush lush, 3D velvety moss cushions onto tree roots, trunks, shaded bark, and upper boughs!',
+    tip: 'Hold Left-Click & sweep over trees · Tune Placement, Thickness & Amount of Trees on the right!',
+  },
+  tree_moss_clear: {
+    description: 'Gently brush moss cushions off tree trunks and roots to reveal clean woodland bark underneath.',
+    tip: 'Sweep across mossy trees anytime to tidy up their bark.',
+  },
   plant_fern: {
     description: 'Tuck soft emerald woodland ferns beneath trees, boulders, and mossy cliff edges.',
     tip: 'Brush gently under forests to make the woodland floor feel lush and alive.',
@@ -1021,6 +1029,41 @@ function renderToolSvgContent(id: string, swatch: string, secondarySwatch: strin
           <rect width="112" height="58" fill="#221e1b" />
           <path d="M0 48 L112 48 L112 58 L0 58 Z" fill="#46442f" />
           <path d="M56 50 L54 28 L40 16 M54 28 L66 14 M55 36 L72 28 M47 22 L46 12" stroke="#8b7059" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+        </>
+      );
+
+    case 'tree_moss_paint':
+      return (
+        <>
+          <rect width="112" height="58" fill="#1b2619" />
+          <path d="M0 47 L112 47 L112 58 L0 58 Z" fill="#3a5928" />
+          {/* Carved oak trunk with flared roots */}
+          <path d="M36 52 C44 46 47 36 47 10 L65 10 C65 36 68 46 76 52 Z" fill="#784f30" />
+          <path d="M52 10 L52 48 M60 12 L60 46" stroke="#5c3a21" strokeWidth="1.6" opacity="0.65" />
+          {/* Lush 3D velvety moss cushions hugging roots & trunk */}
+          <ellipse cx="44" cy="47" rx="11" ry="5.5" fill="#4d7c2b" />
+          <ellipse cx="67" cy="48" rx="10" ry="5" fill="#3f6a23" />
+          <ellipse cx="55" cy="44" rx="12" ry="6" fill="#659e38" />
+          <ellipse cx="49" cy="34" rx="8.5" ry="6" fill="#5d9233" />
+          <ellipse cx="61" cy="27" rx="7.5" ry="5.5" fill="#74ad42" />
+          <ellipse cx="52" cy="20" rx="6.5" ry="4.5" fill="#88c44e" />
+          {/* Warm orange brush ring highlight */}
+          <ellipse cx="56" cy="49" rx="34" ry="4.2" fill="none" stroke="#ff9f38" strokeWidth="1.8" opacity="0.9" />
+        </>
+      );
+
+    case 'tree_moss_clear':
+      return (
+        <>
+          <rect width="112" height="58" fill="#241c15" />
+          <path d="M0 47 L112 47 L112 58 L0 58 Z" fill="#4d3b27" />
+          {/* Clean bark trunk */}
+          <path d="M38 52 C45 46 48 36 48 10 L64 10 C64 36 67 46 74 52 Z" fill="#8b5d38" />
+          <path d="M53 10 L53 48 M59 12 L59 46" stroke="#664123" strokeWidth="1.6" opacity="0.7" />
+          {/* Sparkle sweep lines */}
+          <path d="M30 28 Q56 18 82 28" fill="none" stroke="#ffd08a" strokeWidth="2.2" strokeLinecap="round" strokeDasharray="4 3" />
+          <circle cx="76" cy="22" r="2.5" fill="#ff9f38" />
+          <circle cx="36" cy="22" r="2" fill="#ffd08a" />
         </>
       );
 

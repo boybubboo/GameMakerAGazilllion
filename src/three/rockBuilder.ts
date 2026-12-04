@@ -544,3 +544,73 @@ export function buildSculptedRockGeometry(
   geo.computeBoundingSphere();
   return geo;
 }
+
+/**
+ * Builds a cantilevered, terraced cliff overhang chunk geometry that juts outward (+Z)
+ * with a ridged shelf top, stratified bevels, and an undercut lower belly.
+ */
+export function buildSculptedOverhangChunkGeometry(
+  seed = 29,
+  baseRadius = 1.25,
+  nonIndexed = true
+): THREE.BufferGeometry {
+  const rng = createRockRng(seed);
+  const raw = new THREE.BoxGeometry(baseRadius * 2.25, baseRadius * 1.42, baseRadius * 2.1, 4, 3, 4);
+  const geo = nonIndexed && raw.index ? raw.toNonIndexed() : raw;
+  if (geo !== raw) raw.dispose();
+
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    let vx = pos.getX(i);
+    let vy = pos.getY(i);
+    let vz = pos.getZ(i);
+
+    const normY = THREE.MathUtils.clamp((vy / (baseRadius * 0.71) + 1) * 0.5, 0, 1);
+    const normZ = THREE.MathUtils.clamp((vz / (baseRadius * 1.05) + 1) * 0.5, 0, 1);
+
+    // Cantilever forward along +Z near the upper shelf lip; undercut the lower belly
+    const overhangCantilever =
+      normY > 0.42
+        ? Math.pow((normY - 0.42) / 0.58, 0.82) * baseRadius * 0.78
+        : -(0.42 - normY) * baseRadius * 0.52;
+    vz += overhangCantilever * (0.35 + normZ * 0.65);
+
+    // Taper width slightly toward the protruding nose and undercut base
+    const noseTaper = 1.0 - normZ * 0.22 * (1.0 - normY * 0.35);
+    const bellyTaper = 0.68 + normY * 0.38;
+    vx *= noseTaper * bellyTaper;
+
+    // Terraced ridged shelf step on the upper surface + fractured rock facet noise
+    const ridgeWave =
+      Math.sin(vx * 2.4 + seed * 0.7) * 0.11 +
+      Math.cos(vz * 2.1 - seed * 1.1) * 0.09 +
+      Math.sin((vx - vz) * 3.8 + seed) * 0.05;
+    if (normY > 0.78) {
+      // Flat terraced shelf top with a slightly raised outer rim ridge
+      const lipRidge = normZ > 0.55 ? Math.sin(((normZ - 0.55) / 0.45) * Math.PI) * baseRadius * 0.14 : 0;
+      vy = baseRadius * 0.64 + lipRidge + ridgeWave * baseRadius * 0.45;
+    } else {
+      vy += ridgeWave * baseRadius * 0.55;
+    }
+
+    // Stratified horizontal step-ledge indentation along the cliff face
+    const strataStep = Math.sin(normY * Math.PI * 3.0 + seed * 0.4) * baseRadius * 0.08;
+    vz += strataStep;
+    vx += Math.cos(normY * Math.PI * 2.5 - seed * 0.6) * baseRadius * 0.07 * (rng() * 0.4 + 0.8);
+
+    pos.setXYZ(i, vx, vy, vz);
+  }
+
+  pos.needsUpdate = true;
+  geo.computeBoundingBox();
+  if (geo.boundingBox) {
+    // Anchor slightly embedded at the back (-Z) and base (-Y) so the chunk juts out cleanly from steep slopes
+    const liftY = -geo.boundingBox.min.y * 0.52;
+    geo.translate(0, liftY, baseRadius * 0.24);
+  }
+  geo.computeVertexNormals();
+  applyRockBoxUVs(geo, 0.64);
+  geo.computeBoundingSphere();
+  return geo;
+}
+

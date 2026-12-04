@@ -3,6 +3,7 @@ import { Dices, Paintbrush, Sliders, Trees } from 'lucide-react';
 import {
   CANOPY_LEAF_SHAPE_OPTIONS,
   createDefaultSpeciesConfig,
+  TREE_MOSS_PLACEMENT_OPTIONS,
   TREE_SPECIES_OPTIONS,
 } from '../../data/canopyEnginePresets';
 import type { MakerStore } from '../../store/useMakerStore';
@@ -361,6 +362,63 @@ export const CanopyTreeInspector: React.FC<CanopyTreeInspectorProps> = ({
           )}
         </>
       )}
+
+      {/* Tree Moss Quick Controls */}
+      <div className="p-2.5 rounded-xl bg-slate-100/80 dark:bg-[#1F2430] border border-slate-200/70 dark:border-white/[0.07] space-y-2">
+        <label className="flex items-center justify-between text-[11px] font-bold cursor-pointer">
+          <span>Velvety Tree Moss</span>
+          <input
+            type="checkbox"
+            checked={(cfg.mossMode ?? 'none') !== 'none'}
+            onChange={(e) =>
+              patchTree(
+                e.target.checked
+                  ? { mossMode: 'all', mossTreeChance: 1 }
+                  : { mossMode: 'none', mossTreeChance: 0 },
+                true
+              )
+            }
+            className="accent-[#20B46A]"
+          />
+        </label>
+        {(cfg.mossMode ?? 'none') !== 'none' && (
+          <div className="space-y-2 pt-0.5">
+            <div className="grid grid-cols-3 gap-1">
+              {TREE_MOSS_PLACEMENT_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => patchTree({ mossPlacement: opt.id }, true)}
+                  className={`py-1 px-1.5 rounded text-[10px] font-bold truncate border ${
+                    (cfg.mossPlacement ?? 'lowerTrunk') === opt.id
+                      ? 'bg-[#20B46A]/15 border-[#20B46A] text-[#20B46A]'
+                      : 'bg-white dark:bg-[#171A23] border-slate-200/70 dark:border-white/[0.08] text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] font-semibold">
+                <span>Moss Thickness</span>
+                <span className="tabular-nums text-slate-500">
+                  {(cfg.mossThickness ?? 0.95).toFixed(2)}×
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.2}
+                max={2.0}
+                step={0.05}
+                value={cfg.mossThickness ?? 0.95}
+                onChange={(e) => patchTree({ mossThickness: Number(e.target.value) })}
+                className="w-full accent-[#20B46A]"
+              />
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Hue Shift */}
       <div className="space-y-1">

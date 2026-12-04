@@ -775,8 +775,22 @@ export const IslandTerrain = {
       if (r2 < 1) {
         // C2-smooth quintic foothill curve transitioning seamlessly from flat meadow into sculpted peaks
         const bell = quinticSmooth(1 - Math.sqrt(r2));
-        const ridgeDetail = 1 + 0.06 * Math.sin(x * 0.12 + z * 0.08) * (1 - r2);
-        hillSum = Math.max(hillSum, hill.height * Math.pow(bell, 0.84) * ridgeDetail);
+        const ridgeWave = 1 - Math.abs(Math.sin(x * 0.11 + z * 0.09) * Math.cos(z * 0.08 - x * 0.06));
+        const ridgeDetail = 0.92 + 0.16 * ridgeWave * (1 - r2);
+        let hPeak = hill.height * Math.pow(bell, 0.84) * ridgeDetail;
+        // Terraced, ridged shelves on mid-to-upper hill/mountain flanks
+        if (hPeak > 2.6) {
+          const stepH = 2.35;
+          const phase = (hPeak - 2.6) / stepH;
+          const fl = Math.floor(phase);
+          const fr = phase - fl;
+          // Flat terrace shelf top + crisp riser lip
+          const shelfFrac = fr - Math.sin(fr * Math.PI * 2) * 0.24;
+          const terracedH = 2.6 + (fl + shelfFrac) * stepH;
+          const terraceBlend = Math.min(0.68, (hPeak - 2.6) / 7.5);
+          hPeak = hPeak * (1 - terraceBlend) + terracedH * terraceBlend;
+        }
+        hillSum = Math.max(hillSum, hPeak);
       }
     }
 
@@ -791,16 +805,22 @@ export const IslandTerrain = {
     // Slight undulating forest floor variation
     result += Math.sin(x * 0.09) * Math.cos(z * 0.09) * 0.22;
 
-    // Recessed Dirt Forest Trail (carved -0.42m below adjacent ground with smooth quintic grass shoulders)
-    if (tDist < 4.2 && rInfo.dist > 6.0) {
+    // Carved Dirt Forest Road: sunken centre (-0.46m trough) + raised shoulders (+0.16m flanking berm)
+    if (tDist < 4.8 && rInfo.dist > 6.0) {
       const inner = 1.75;
-      const outer = 4.2;
+      const shoulderPeak = 2.65;
+      const outer = 4.8;
       if (tDist <= inner) {
-        result -= 0.42;
+        const u = tDist / inner;
+        // Sunken centre deepest along the center rut, rising slightly toward the inner curb
+        result -= 0.46 - 0.11 * (u * u);
+      } else if (tDist <= shoulderPeak) {
+        const s = quinticSmooth((tDist - inner) / (shoulderPeak - inner));
+        // Transition from sunken track edge (-0.35m) up onto the raised shoulder berm (+0.16m)
+        result += -0.35 * (1 - s) + 0.16 * s;
       } else {
-        const s = (tDist - inner) / (outer - inner);
-        const smooth = 1 - quinticSmooth(s);
-        result -= 0.42 * smooth;
+        const s = quinticSmooth((tDist - shoulderPeak) / (outer - shoulderPeak));
+        result += 0.16 * (1 - s);
       }
     }
 
@@ -2214,7 +2234,8 @@ export function createInitialTerrain(): TerrainData {
       } else if (lz > 0.8 && lz <= 7.5 && Math.abs(lx) <= 3.8) {
         layers[idx] = 8; // dark earthy mossy forest trail leading into cave mouth
       } else if (tDist < 2.25 && rDist > 5.8) {
-        layers[idx] = 6; // recessed worn dirt forest trail
+        // Worn, darker dirt layer (8) in the sunken road centre, regular road dirt (6) on outer track
+        layers[idx] = tDist < 1.15 ? 8 : 6;
       } else if (h < IslandTerrain.waterLevel + 0.35 || dist > worldRadius * 0.91 || rDist < 6.8) {
         layers[idx] = 1; // riverbanks, riverbed & coastal sand
       } else if (h > 8.2) {

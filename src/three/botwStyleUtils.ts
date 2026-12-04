@@ -13,6 +13,7 @@ import {
   exponentialHeightFogFactor,
   float,
   fog,
+  length,
   materialColor,
   materialEmissive,
   materialOpacity,
@@ -30,6 +31,7 @@ import {
   vec3,
   vec4,
   vertexColor,
+  texture,
 } from 'three/tsl';
 import type { TerrainQualityTier, VisualStyleId } from '../types/maker';
 import { upgradeToNodeMaterial } from './nodeMaterialUtils';
@@ -358,13 +360,16 @@ export function attachBotwPainterlyShader(
       .mul(u.uRimStrength)
       .mul(rimScale);
 
-    // Cool sky-blue shadow temperature shift (keeps shadows airy & vibrant)
+    // Crisp near shadows that fade with distance: keep near shadows (<28m) rich & crisp, lifting softly into cool blue haze beyond 32..120m
+    const camDistToObj = length(cameraPosition.sub(positionWorld));
+    const shadowDistFade = mix(float(0.68), float(1.42), smoothstep(24.0, 118.0, camDistToObj));
     const shadowMask = clamp(float(0.52).sub(ndl.mul(0.52)), 0.0, 1.0);
     const coolShadowLift = diffuseColor.rgb
       .mul(u.uShadowCoolColor)
       .mul(shadowMask)
       .mul(u.uShadowLiftStrength)
-      .mul(shadowScale);
+      .mul(shadowScale)
+      .mul(shadowDistFade);
 
     let built = rimGlow.add(coolShadowLift);
 
@@ -460,15 +465,21 @@ export function adaptMaterialForVisualStyle(
     phys.envMapIntensity = Math.min(phys.envMapIntensity ?? 1.0, 0.32);
     phys.diffuseRoughness = THREE.MathUtils.clamp(Math.max(0.88, phys.diffuseRoughness ?? 0.88), 0, 1);
     if (!phys.colorNode) {
-      const baseRgb = phys.vertexColors
+      let baseRgb = phys.vertexColors
         ? materialColor.rgb.mul(vertexColor().rgb)
         : materialColor.rgb;
+      if (phys.map) {
+        baseRgb = baseRgb.mul(texture(phys.map).rgb);
+      }
       if (phys.vertexColors) {
         phys.vertexColors = false;
       }
+      const alphaNode = phys.map
+        ? texture(phys.map).a.mul(materialOpacity)
+        : materialOpacity;
       phys.colorNode = vec4(
         applyWorldSnowRgbTsl(baseRgb, { isFoliage: true, isEvergreen: opts.isEvergreen }),
-        materialOpacity
+        alphaNode
       );
     }
   } else if (style === 'celToon') {

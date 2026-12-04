@@ -53,13 +53,13 @@ export function attachSunCSM(
 
   try {
     const cascades = options?.cascades ?? 2;
-    const maxFar = options?.maxFar ?? 165;
+    const maxFar = options?.maxFar ?? 138;
     const lightMargin = options?.lightMargin ?? 75;
-    const mapSize = options?.mapSize ?? 768;
+    const mapSize = options?.mapSize ?? 1024;
 
     sunLight.shadow.mapSize.set(mapSize, mapSize);
-    sunLight.shadow.bias = -0.00035;
-    sunLight.shadow.normalBias = 0.025;
+    sunLight.shadow.bias = -0.00028;
+    sunLight.shadow.normalBias = 0.018;
     // Clone cascades with autoUpdate = false so each cascade only re-renders when flagged dirty
     sunLight.shadow.autoUpdate = false;
     sunLight.shadow.needsUpdate = true;
@@ -67,7 +67,17 @@ export function attachSunCSM(
     const csm = new CSMShadowNode(sunLight, {
       cascades,
       maxFar,
-      mode: 'practical',
+      mode: 'custom',
+      customSplitsCallback: (cascadeCount: number, nearDist: number, farDist: number, target: number[]) => {
+        if (cascadeCount === 2) {
+          // Tight 28m near cascade for razor-crisp close shadows, fading out smoothly across the far cascade
+          target.push(Math.min(0.22, Math.max(nearDist / farDist, 28 / farDist)), 1.0);
+        } else {
+          for (let i = 1; i <= cascadeCount; i++) {
+            target.push(Math.pow(i / cascadeCount, 1.65));
+          }
+        }
+      },
       lightMargin,
     });
     csm.fade = true;

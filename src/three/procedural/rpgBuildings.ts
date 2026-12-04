@@ -21,6 +21,11 @@ import {
 } from '../stylizedVfxMaterials';
 import { instantiateHumanoidMiniFigure } from '../floatingIslandHumanoidCast';
 import type { CustomModelInstance } from '../gltfAssetManager';
+import {
+  polygonizeSdfToGeometry,
+  SdfFieldEvaluator,
+  type SdfPrimitive,
+} from '../sdfMarchingCubes';
 
 export function buildRpgRewardCardsShrineMesh(entity: LevelEntity): THREE.Group {
   const root = new THREE.Group();
@@ -1021,16 +1026,31 @@ export function updateRpgLivingVillageAnimations(mesh: THREE.Object3D, elapsed: 
     (ud.spinningWindmillRotor as THREE.Group).rotation.z = elapsed * 0.85;
   }
 
-  // 6. Pasture Livestock (Grazing Cows & Rooting Pigs)
+  // 6. Pasture Livestock (Grazing Cows, Rooting Pigs & Pecking Chickens)
   if (ud.grazingCow) {
-    const gc = ud.grazingCow as { headPivot: THREE.Group; tailPivot: THREE.Group; phase: number };
-    gc.headPivot.rotation.x = 0.24 + Math.sin(elapsed * 1.2 + gc.phase) * 0.18;
+    const gc = ud.grazingCow as { headPivot: THREE.Object3D; tailPivot: THREE.Object3D; phase: number };
+    gc.headPivot.rotation.x = 0.22 + Math.sin(elapsed * 1.2 + gc.phase) * 0.18;
     gc.tailPivot.rotation.z = Math.sin(elapsed * 2.8 + gc.phase) * 0.24;
   }
   if (ud.rootingPig) {
-    const rp = ud.rootingPig as { headPivot: THREE.Group; phase: number };
-    rp.headPivot.rotation.x = 0.18 + Math.sin(elapsed * 3.2 + rp.phase) * 0.16;
-    rp.headPivot.rotation.y = Math.cos(elapsed * 1.7 + rp.phase) * 0.12;
+    const rp = ud.rootingPig as {
+      headPivot: THREE.Object3D;
+      tailPivot?: THREE.Object3D;
+      phase: number;
+    };
+    rp.headPivot.rotation.x = 0.16 + Math.sin(elapsed * 3.1 + rp.phase) * 0.17;
+    rp.headPivot.rotation.y = Math.cos(elapsed * 1.65 + rp.phase) * 0.14;
+    if (rp.tailPivot) {
+      rp.tailPivot.rotation.z = Math.sin(elapsed * 5.2 + rp.phase) * 0.28;
+      rp.tailPivot.rotation.x = Math.cos(elapsed * 3.4 + rp.phase) * 0.12;
+    }
+  }
+  if (ud.wanderingChicken && mesh.children.length > 0) {
+    const wp = typeof ud.wanderPhase === 'number' ? ud.wanderPhase : 0;
+    const chickenMesh = mesh.children[0];
+    if (chickenMesh && (chickenMesh as THREE.Mesh).isMesh) {
+      chickenMesh.rotation.x = Math.max(0, Math.sin(elapsed * 3.6 + wp)) * 0.22;
+    }
   }
 }
 
@@ -1496,35 +1516,9 @@ export function buildRpgCustomPropOrBuildingMesh(entity: LevelEntity): THREE.Gro
     return root;
   }
 
-  // 9. Wandering Village Chicken
+  // 9. Wandering Village Chicken (organic SDF Marching-Cubes creature with pecking & wandering animation)
   if (lowerName.includes('chicken') || lowerNotes.includes('chicken')) {
-    const featherMat = new THREE.MeshStandardMaterial({ color: entity.styleTint ?? '#FFFBEB', roughness: 0.8 });
-    const combMat = new THREE.MeshStandardMaterial({ color: '#DC2626', roughness: 0.5 });
-    const beakMat = new THREE.MeshStandardMaterial({ color: '#F59E0B', roughness: 0.4 });
-
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 10), featherMat);
-    body.scale.set(0.95, 0.88, 1.25);
-    body.position.set(0, 0.26, 0);
-    body.castShadow = true;
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 9, 9), featherMat);
-    head.position.set(0, 0.43, 0.18);
-    const comb = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.09, 0.12), combMat);
-    comb.position.set(0, 0.55, 0.18);
-    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.11, 5), beakMat);
-    beak.rotation.x = Math.PI / 2;
-    beak.position.set(0, 0.42, 0.32);
-    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.22, 5), featherMat);
-    tail.rotation.x = -0.55;
-    tail.position.set(0, 0.36, -0.24);
-    for (const lx of [-0.07, 0.07]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.16, 5), beakMat);
-      leg.position.set(lx, 0.08, 0.02);
-      root.add(leg);
-    }
-    root.add(body, head, comb, beak, tail);
-    root.userData.wanderingChicken = true;
-    root.userData.wanderPhase = Math.random() * Math.PI * 2;
-    return root;
+    return populateOrganicSdfChicken(root, entity);
   }
 
   // 10. Hollow Magic Forest Tree with Inner Arcane Glow
@@ -1919,74 +1913,1243 @@ export function buildRpgCustomPropOrBuildingMesh(entity: LevelEntity): THREE.Gro
     return root;
   }
 
-  // 19. Pasture Dairy Cow (with grazing head & tail animation)
+  // 19. Pasture Dairy Cow (organic SDF Marching-Cubes creature with grazing head & tail animation)
   if (lowerName.includes('cow') || lowerNotes.includes('pasturecow')) {
-    const hideMat = new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.78 });
-    const spotMat = new THREE.MeshStandardMaterial({ color: '#1F2937', roughness: 0.8 });
-    const hornMat = new THREE.MeshStandardMaterial({ color: '#FDE68A', roughness: 0.5 });
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.68, 1.32), hideMat);
-    torso.position.set(0, 0.78, 0);
-    torso.castShadow = true;
-    const patch = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.42, 0.58), spotMat);
-    patch.position.set(0, 0.84, 0.12);
-    root.add(torso, patch);
-    for (const [lx, lz] of [[-0.24, -0.48], [0.24, -0.48], [-0.24, 0.48], [0.24, 0.48]]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.065, 0.52, 6), hideMat);
-      leg.position.set(lx, 0.26, lz);
-      leg.castShadow = true;
-      root.add(leg);
-    }
-    const headPivot = new THREE.Group();
-    headPivot.position.set(0, 0.92, 0.66);
-    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.46), spotMat);
-    skull.position.set(0, -0.02, 0.22);
-    const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.18), new THREE.MeshStandardMaterial({ color: '#FDA4AF', roughness: 0.7 }));
-    muzzle.position.set(0, -0.1, 0.44);
-    for (const hx of [-0.22, 0.22]) {
-      const horn = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 5), hornMat);
-      horn.position.set(hx, 0.2, 0.14);
-      horn.rotation.z = hx > 0 ? -0.5 : 0.5;
-      headPivot.add(horn);
-    }
-    headPivot.add(skull, muzzle);
-    const tailPivot = new THREE.Group();
-    tailPivot.position.set(0, 0.96, -0.68);
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.02, 0.52, 5), spotMat);
-    tail.position.y = -0.24;
-    tailPivot.add(tail);
-    root.add(headPivot, tailPivot);
-    root.userData.grazingCow = { headPivot, tailPivot, phase: Math.random() * Math.PI * 2 };
-    return root;
+    return populateOrganicSdfPastureCow(root, entity);
   }
 
-  // 20. Pasture Farm Pig (with snout-rooting animation)
+  // 20. Pasture Farm Pig (organic SDF Marching-Cubes creature with snout-rooting & tail-wiggle animation)
   if (lowerName.includes('pig') || lowerNotes.includes('pasturepig')) {
-    const pinkMat = new THREE.MeshStandardMaterial({ color: '#F9A8D4', roughness: 0.72 });
-    const snoutMat = new THREE.MeshStandardMaterial({ color: '#F472B6', roughness: 0.65 });
-    const body = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), pinkMat);
-    body.scale.set(0.95, 0.86, 1.38);
-    body.position.set(0, 0.42, 0);
-    body.castShadow = true;
-    root.add(body);
-    for (const [lx, lz] of [[-0.16, -0.26], [0.16, -0.26], [-0.16, 0.26], [0.16, 0.26]]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.045, 0.26, 6), pinkMat);
-      leg.position.set(lx, 0.13, lz);
-      root.add(leg);
-    }
-    const headPivot = new THREE.Group();
-    headPivot.position.set(0, 0.44, 0.4);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), pinkMat);
-    head.position.set(0, 0, 0.12);
-    const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.14, 8), snoutMat);
-    snout.rotation.x = Math.PI / 2;
-    snout.position.set(0, -0.04, 0.3);
-    headPivot.add(head, snout);
-    root.add(headPivot);
-    root.userData.rootingPig = { headPivot, phase: Math.random() * Math.PI * 2 };
-    return root;
+    return populateOrganicSdfPasturePig(root, entity);
   }
 
   return null;
 }
+
+type SdfPigVariant = 'rosy' | 'saddleback' | 'peaches';
+const sdfPigGeometryCache = new Map<SdfPigVariant, THREE.BufferGeometry>();
+let sharedSdfPigClayMat: THREE.MeshStandardMaterial | null = null;
+let sharedSdfPigEyeMat: THREE.MeshStandardMaterial | null = null;
+let sharedSdfPigSpecMat: THREE.MeshBasicMaterial | null = null;
+
+function getOrBuildOrganicSdfPigGeometry(variant: SdfPigVariant): THREE.BufferGeometry {
+  const cached = sdfPigGeometryCache.get(variant);
+  if (cached) return cached;
+
+  const hexToRgb = (hex: string): [number, number, number] => {
+    const c = new THREE.Color(hex);
+    return [c.r, c.g, c.b];
+  };
+
+  const basePink = hexToRgb(
+    variant === 'peaches' ? '#FBB6CE' : variant === 'saddleback' ? '#F9A8D4' : '#F8A4CE'
+  );
+  const bellyPink = hexToRgb('#FDE2EE');
+  const cheekPink = hexToRgb('#F9A8D4');
+  const blushPink = hexToRgb('#F472B6');
+  const snoutPink = hexToRgb('#F687B3');
+  const snoutDiscPink = hexToRgb('#EC4899');
+  const nostrilDark = hexToRgb('#831843');
+  const earPink = hexToRgb('#F472B6');
+  const hoofDark = hexToRgb('#4A2C2A');
+  const spotBrown = hexToRgb('#5C3A28');
+
+  // Bone indices: 0 = bodyBone, 1 = headBone (headPivot), 2 = tailBone (tailPivot)
+  const prims: SdfPrimitive[] = [
+    // 1. Plump rounded barrel torso, chubby rump & warm rosy belly
+    {
+      kind: 'capsule',
+      a: [0, 0.37, -0.22],
+      b: [0, 0.38, 0.21],
+      oval: [1.08, 1.0],
+      startRadius: 0.245,
+      midRadius: 0.295,
+      endRadius: 0.25,
+      curvature: 0.08,
+      blendScale: 1.0,
+      color: basePink,
+      boneA: 0,
+      boneB: 1,
+      boneLerp: 0.18,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.39, -0.26],
+      b: [0.235, 0.235, 0.215],
+      startRadius: 0.23,
+      midRadius: 0.23,
+      endRadius: 0.23,
+      curvature: 0,
+      blendScale: 0.9,
+      color: basePink,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.285, -0.01],
+      b: [0.225, 0.165, 0.27],
+      startRadius: 0.2,
+      midRadius: 0.2,
+      endRadius: 0.2,
+      curvature: 0,
+      blendScale: 0.85,
+      color: bellyPink,
+      boneA: 0,
+    },
+
+    // 2. Smooth-blended neck bridge, round forehead & chubby jowl cheeks
+    {
+      kind: 'capsule',
+      a: [0, 0.39, 0.16],
+      b: [0, 0.425, 0.34],
+      startRadius: 0.225,
+      midRadius: 0.21,
+      endRadius: 0.205,
+      curvature: 0.02,
+      blendScale: 0.95,
+      color: basePink,
+      boneA: 0,
+      boneB: 1,
+      boneLerp: 0.88,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.455, 0.375],
+      b: [0.195, 0.195, 0.215],
+      startRadius: 0.2,
+      midRadius: 0.2,
+      endRadius: 0.2,
+      curvature: 0,
+      blendScale: 0.85,
+      color: basePink,
+      boneA: 1,
+    },
+  ];
+
+  // Symmetrical chubby cheeks, blush spots, eye sockets, floppy ears & nostrils
+  for (const side of [-1, 1] as const) {
+    // Chubby jowl cheek
+    prims.push({
+      kind: 'ellipsoid',
+      a: [side * 0.112, 0.385, 0.405],
+      b: [0.115, 0.11, 0.125],
+      startRadius: 0.11,
+      midRadius: 0.11,
+      endRadius: 0.11,
+      curvature: 0,
+      blendScale: 0.78,
+      color: cheekPink,
+      boneA: 1,
+    });
+    // Rosy cheek blush marking
+    prims.push({
+      kind: 'ellipsoid',
+      a: [side * 0.135, 0.405, 0.455],
+      b: [0.062, 0.052, 0.062],
+      startRadius: 0.06,
+      midRadius: 0.06,
+      endRadius: 0.06,
+      curvature: 0,
+      color: blushPink,
+      boneA: 1,
+      colorOnly: true,
+    });
+    // Forward-cupped floppy leaf ear seamlessly fused into crown
+    prims.push({
+      kind: 'capsule',
+      a: [side * 0.128, 0.565, 0.355],
+      b: [side * 0.215, 0.515, 0.48],
+      oval: [1.36, 0.54],
+      startRadius: 0.052,
+      midRadius: 0.066,
+      endRadius: 0.034,
+      curvature: 0.2,
+      blendScale: 0.34,
+      color: earPink,
+      boneA: 1,
+    });
+    // Inner ear pink concavity paint
+    prims.push({
+      kind: 'ellipsoid',
+      a: [side * 0.175, 0.51, 0.435],
+      b: [0.045, 0.032, 0.045],
+      startRadius: 0.04,
+      midRadius: 0.04,
+      endRadius: 0.04,
+      curvature: 0,
+      color: snoutDiscPink,
+      boneA: 1,
+      colorOnly: true,
+    });
+    // Subtle organic eye socket dimple
+    prims.push({
+      kind: 'ellipsoid',
+      op: 'sub',
+      a: [side * 0.106, 0.47, 0.515],
+      b: [0.028, 0.028, 0.022],
+      startRadius: 0.026,
+      midRadius: 0.026,
+      endRadius: 0.026,
+      curvature: 0,
+      blendScale: 0.16,
+      color: cheekPink,
+      boneA: 1,
+    });
+  }
+
+  // 3. Upturned organic snout bridge + flat flared snout disc + lower chin smile + carved nostrils
+  prims.push(
+    {
+      kind: 'capsule',
+      a: [0, 0.405, 0.445],
+      b: [0, 0.398, 0.57],
+      oval: [1.14, 0.94],
+      startRadius: 0.132,
+      midRadius: 0.11,
+      endRadius: 0.106,
+      curvature: 0.06,
+      blendScale: 0.62,
+      color: snoutPink,
+      boneA: 1,
+    },
+    {
+      kind: 'roundedBox',
+      a: [0, 0.402, 0.596],
+      b: [0.102, 0.08, 0.035],
+      roundness: 0.032,
+      startRadius: 0.08,
+      midRadius: 0.08,
+      endRadius: 0.08,
+      curvature: 0,
+      blendScale: 0.35,
+      color: snoutDiscPink,
+      boneA: 1,
+    },
+    {
+      kind: 'capsule',
+      a: [-0.042, 0.335, 0.485],
+      b: [0.042, 0.335, 0.485],
+      startRadius: 0.044,
+      midRadius: 0.05,
+      endRadius: 0.044,
+      curvature: -0.08,
+      blendScale: 0.42,
+      color: snoutPink,
+      boneA: 1,
+    }
+  );
+
+  for (const side of [-1, 1] as const) {
+    prims.push({
+      kind: 'ellipsoid',
+      op: 'sub',
+      a: [side * 0.036, 0.404, 0.626],
+      b: [0.022, 0.029, 0.025],
+      startRadius: 0.024,
+      midRadius: 0.024,
+      endRadius: 0.024,
+      curvature: 0,
+      blendScale: 0.14,
+      color: nostrilDark,
+      boneA: 1,
+    });
+  }
+
+  // 4. Four chubby tapered legs seamlessly blended into shoulders/hips + dark cloven hooves
+  const legCoords: [number, number][] = [
+    [-0.142, -0.215],
+    [0.142, -0.215],
+    [-0.138, 0.195],
+    [0.138, 0.195],
+  ];
+  for (const [lx, lz] of legCoords) {
+    prims.push(
+      {
+        kind: 'capsule',
+        a: [lx, 0.295, lz],
+        b: [lx * 0.96, 0.095, lz],
+        startRadius: 0.092,
+        midRadius: 0.066,
+        endRadius: 0.052,
+        curvature: 0.03,
+        blendScale: 0.52,
+        color: basePink,
+        boneA: 0,
+      },
+      {
+        kind: 'capsule',
+        a: [lx * 0.96, 0.085, lz - 0.005],
+        b: [lx * 0.96, 0.026, lz + 0.016],
+        startRadius: 0.05,
+        midRadius: 0.054,
+        endRadius: 0.057,
+        curvature: 0,
+        blendScale: 0.22,
+        color: hoofDark,
+        boneA: 0,
+      }
+    );
+  }
+
+  // 5. Curled piggy tail (bound to tailBone = 2)
+  prims.push(
+    {
+      kind: 'capsule',
+      a: [0, 0.45, -0.36],
+      b: [0.016, 0.535, -0.445],
+      startRadius: 0.038,
+      midRadius: 0.03,
+      endRadius: 0.024,
+      curvature: 0.24,
+      blendScale: 0.28,
+      color: earPink,
+      boneA: 0,
+      boneB: 2,
+      boneLerp: 0.9,
+    },
+    {
+      kind: 'capsule',
+      a: [0.016, 0.535, -0.445],
+      b: [-0.024, 0.505, -0.415],
+      startRadius: 0.024,
+      midRadius: 0.02,
+      endRadius: 0.015,
+      curvature: 0.3,
+      blendScale: 0.18,
+      color: earPink,
+      boneA: 2,
+    }
+  );
+
+  // 6. Optional cute heritage spotted saddleback patches
+  if (variant === 'saddleback') {
+    prims.push(
+      {
+        kind: 'ellipsoid',
+        a: [0.06, 0.52, -0.02],
+        b: [0.19, 0.16, 0.18],
+        startRadius: 0.17,
+        midRadius: 0.17,
+        endRadius: 0.17,
+        curvature: 0,
+        color: spotBrown,
+        boneA: 0,
+        colorOnly: true,
+      },
+      {
+        kind: 'ellipsoid',
+        a: [-0.09, 0.47, -0.23],
+        b: [0.15, 0.15, 0.14],
+        startRadius: 0.14,
+        midRadius: 0.14,
+        endRadius: 0.14,
+        curvature: 0,
+        color: spotBrown,
+        boneA: 0,
+        colorOnly: true,
+      }
+    );
+  }
+
+  const evaluator = new SdfFieldEvaluator(prims, 0.072);
+  const sdfResult = polygonizeSdfToGeometry(evaluator, 3, 44, false);
+  sdfPigGeometryCache.set(variant, sdfResult.geometry);
+  return sdfResult.geometry;
+}
+
+function populateOrganicSdfPasturePig(root: THREE.Group, entity: LevelEntity): THREE.Group {
+  if (!sharedSdfPigClayMat) {
+    sharedSdfPigClayMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      roughness: 0.68,
+      metalness: 0.02,
+    });
+  }
+  if (!sharedSdfPigEyeMat) {
+    sharedSdfPigEyeMat = new THREE.MeshStandardMaterial({
+      color: '#1F1216',
+      roughness: 0.14,
+      metalness: 0.08,
+    });
+  }
+  if (!sharedSdfPigSpecMat) {
+    sharedSdfPigSpecMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
+  }
+
+  // Deterministic cute coat variety across pigs in the pasture
+  const seedHash = Math.abs(
+    Math.round(
+      (entity.position?.x ?? 0) * 1370 +
+        (entity.position?.y ?? 0) * 2930 +
+        (entity.id?.charCodeAt(0) ?? 7)
+    )
+  );
+  const variant: SdfPigVariant =
+    seedHash % 3 === 0 ? 'saddleback' : seedHash % 3 === 1 ? 'peaches' : 'rosy';
+  const pigGeo = getOrBuildOrganicSdfPigGeometry(variant);
+
+  // 3-bone skeleton: bodyBone (0), headBone / headPivot (1), tailBone / tailPivot (2)
+  const bodyBone = new THREE.Bone();
+  bodyBone.name = 'PigBody';
+  bodyBone.position.set(0, 0.37, 0);
+
+  const headBone = new THREE.Bone();
+  headBone.name = 'PigHead';
+  headBone.position.set(0, 0.055, 0.30);
+
+  const tailBone = new THREE.Bone();
+  tailBone.name = 'PigTail';
+  tailBone.position.set(0, 0.08, -0.36);
+
+  bodyBone.add(headBone, tailBone);
+  root.add(bodyBone);
+
+  // Glossy dark-brown bead eyes + white specular catchlights parented to headBone so they move with head rooting
+  const eyeGeo = new THREE.SphereGeometry(0.023, 10, 8);
+  const specGeo = new THREE.SphereGeometry(0.0085, 6, 6);
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.Mesh(eyeGeo, sharedSdfPigEyeMat);
+    // World socket is [side * 0.104, 0.468, 0.505]; headBone world rest pos is [0, 0.425, 0.30]
+    eye.position.set(side * 0.104, 0.043, 0.205);
+    eye.scale.set(0.92, 1.08, 0.88);
+    const catchlight = new THREE.Mesh(specGeo, sharedSdfPigSpecMat);
+    catchlight.position.set(side * 0.006, 0.008, 0.017);
+    eye.add(catchlight);
+    headBone.add(eye);
+  }
+
+  const skinnedMesh = new THREE.SkinnedMesh(pigGeo, sharedSdfPigClayMat);
+  skinnedMesh.name = 'OrganicSdfPasturePig';
+  skinnedMesh.castShadow = true;
+  skinnedMesh.receiveShadow = true;
+  skinnedMesh.frustumCulled = false;
+
+  const skeleton = new THREE.Skeleton([bodyBone, headBone, tailBone]);
+  root.add(skinnedMesh);
+  root.updateMatrixWorld(true);
+  skinnedMesh.bind(skeleton, new THREE.Matrix4());
+
+  // Subtle organic size variation (some chubby adults, some smaller piglets)
+  const sizeScale = seedHash % 5 === 0 ? 0.82 : 0.96 + (seedHash % 4) * 0.045;
+  root.scale.multiplyScalar(sizeScale);
+
+  root.userData.rootingPig = {
+    headPivot: headBone,
+    tailPivot: tailBone,
+    phase: (seedHash % 17) * 0.37,
+  };
+  return root;
+}
+
+// ------------------------------------------------------------------------------------------------
+// ORGANIC SDF PASTURE DAIRY COW (Marching Cubes with grazing head & tail rigging)
+// ------------------------------------------------------------------------------------------------
+type SdfCowVariant = 'holstein' | 'jersey' | 'highland';
+const sdfCowGeometryCache = new Map<SdfCowVariant, THREE.BufferGeometry>();
+let sharedSdfCowClayMat: THREE.MeshStandardMaterial | null = null;
+let sharedSdfCowEyeMat: THREE.MeshStandardMaterial | null = null;
+let sharedSdfCowSpecMat: THREE.MeshBasicMaterial | null = null;
+
+function getOrBuildOrganicSdfCowGeometry(variant: SdfCowVariant): THREE.BufferGeometry {
+  const cached = sdfCowGeometryCache.get(variant);
+  if (cached) return cached;
+
+  const hexToRgb = (hex: string): [number, number, number] => {
+    const c = new THREE.Color(hex);
+    return [c.r, c.g, c.b];
+  };
+
+  const baseCol = hexToRgb(
+    variant === 'jersey' ? '#C89A6A' : variant === 'highland' ? '#A2522A' : '#F9FAFB'
+  );
+  const bellyCol = hexToRgb(
+    variant === 'jersey' ? '#DFCBA2' : variant === 'highland' ? '#C27546' : '#F3F4F6'
+  );
+  const muzzlePink = hexToRgb('#FCA5A5');
+  const nosePink = hexToRgb('#F87171');
+  const nostrilDark = hexToRgb('#450A0A');
+  const udderPink = hexToRgb('#FDA4AF');
+  const teatPink = hexToRgb('#F43F5E');
+  const hornIvory = hexToRgb('#FEF3C7');
+  const hornTip = hexToRgb('#78350F');
+  const hoofDark = hexToRgb('#292524');
+  const spotDark = hexToRgb(variant === 'jersey' ? '#78350F' : variant === 'highland' ? '#5A260F' : '#18181B');
+  const earCol = hexToRgb(variant === 'jersey' ? '#8C4E22' : variant === 'highland' ? '#6E2D12' : '#18181B');
+
+  // Bone indices: 0 = bodyBone, 1 = headBone (headPivot), 2 = tailBone (tailPivot)
+  const prims: SdfPrimitive[] = [
+    // 1. Plump barrel torso, muscular rump & gentle belly
+    {
+      kind: 'capsule',
+      a: [0, 0.74, -0.38],
+      b: [0, 0.76, 0.32],
+      oval: [1.08, 1.02],
+      startRadius: 0.35,
+      midRadius: 0.40,
+      endRadius: 0.36,
+      curvature: 0.05,
+      blendScale: 0.95,
+      color: baseCol,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.78, -0.44],
+      b: [0.33, 0.32, 0.28],
+      startRadius: 0.31,
+      midRadius: 0.31,
+      endRadius: 0.31,
+      curvature: 0,
+      blendScale: 0.85,
+      color: baseCol,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.58, -0.04],
+      b: [0.31, 0.22, 0.36],
+      startRadius: 0.26,
+      midRadius: 0.26,
+      endRadius: 0.26,
+      curvature: 0,
+      blendScale: 0.82,
+      color: bellyCol,
+      boneA: 0,
+    },
+    {
+      kind: 'capsule',
+      a: [0, 0.76, 0.18],
+      b: [0, 0.84, 0.42],
+      startRadius: 0.34,
+      midRadius: 0.35,
+      endRadius: 0.32,
+      curvature: 0.04,
+      blendScale: 0.9,
+      color: baseCol,
+      boneA: 0,
+    },
+
+    // 2. Soft rounded udder & teats
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.44, -0.26],
+      b: [0.16, 0.12, 0.15],
+      startRadius: 0.14,
+      midRadius: 0.14,
+      endRadius: 0.14,
+      curvature: 0,
+      blendScale: 0.45,
+      color: udderPink,
+      boneA: 0,
+    },
+  ];
+
+  // 4 teats
+  for (const tx of [-0.065, 0.065] as const) {
+    for (const tz of [-0.30, -0.22] as const) {
+      prims.push({
+        kind: 'capsule',
+        a: [tx, 0.38, tz],
+        b: [tx, 0.33, tz],
+        startRadius: 0.022,
+        midRadius: 0.02,
+        endRadius: 0.018,
+        curvature: 0,
+        blendScale: 0.2,
+        color: teatPink,
+        boneA: 0,
+      });
+    }
+  }
+
+  // 3. Four sturdy muscular legs seamlessly blended into shoulders & hips
+  const cowLegs: [number, number, boolean][] = [
+    [-0.24, -0.38, false],
+    [0.24, -0.38, false],
+    [-0.23, 0.32, true],
+    [0.23, 0.32, true],
+  ];
+  for (const [lx, lz, isFront] of cowLegs) {
+    prims.push(
+      {
+        kind: 'capsule',
+        a: [lx, 0.68, lz],
+        b: [lx * 0.94, 0.32, lz],
+        startRadius: 0.16,
+        midRadius: 0.12,
+        endRadius: 0.092,
+        curvature: 0.02,
+        blendScale: 0.58,
+        color: baseCol,
+        boneA: 0,
+      },
+      {
+        kind: 'capsule',
+        a: [lx * 0.94, 0.32, lz],
+        b: [lx * 0.94, 0.07, isFront ? lz + 0.015 : lz - 0.01],
+        startRadius: 0.088,
+        midRadius: 0.078,
+        endRadius: 0.076,
+        curvature: 0,
+        blendScale: 0.42,
+        color: baseCol,
+        boneA: 0,
+      },
+      {
+        kind: 'capsule',
+        a: [lx * 0.94, 0.07, isFront ? lz + 0.015 : lz - 0.01],
+        b: [lx * 0.94, 0.015, isFront ? lz + 0.035 : lz + 0.01],
+        startRadius: 0.076,
+        midRadius: 0.082,
+        endRadius: 0.086,
+        curvature: 0,
+        blendScale: 0.26,
+        color: hoofDark,
+        boneA: 0,
+      }
+    );
+  }
+
+  // 4. Arched neck, bovine skull & wide friendly pink muzzle (bound to headBone = 1)
+  prims.push(
+    {
+      kind: 'capsule',
+      a: [0, 0.77, 0.30],
+      b: [0, 0.92, 0.58],
+      startRadius: 0.26,
+      midRadius: 0.24,
+      endRadius: 0.22,
+      curvature: 0.03,
+      blendScale: 0.92,
+      color: baseCol,
+      boneA: 0,
+      boneB: 1,
+      boneLerp: 0.85,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.94, 0.68],
+      b: [0.18, 0.19, 0.22],
+      startRadius: 0.18,
+      midRadius: 0.18,
+      endRadius: 0.18,
+      curvature: 0,
+      blendScale: 0.85,
+      color: baseCol,
+      boneA: 1,
+    },
+    {
+      kind: 'capsule',
+      a: [0, 0.96, 0.62],
+      b: [0, 0.91, 0.82],
+      startRadius: 0.17,
+      midRadius: 0.15,
+      endRadius: 0.14,
+      curvature: 0,
+      blendScale: 0.75,
+      color: baseCol,
+      boneA: 1,
+    },
+    {
+      kind: 'capsule',
+      a: [0, 0.83, 0.82],
+      b: [0, 0.82, 0.96],
+      oval: [1.32, 0.94],
+      startRadius: 0.15,
+      midRadius: 0.14,
+      endRadius: 0.13,
+      curvature: 0,
+      blendScale: 0.62,
+      color: muzzlePink,
+      boneA: 1,
+    },
+    {
+      kind: 'roundedBox',
+      a: [0, 0.815, 0.99],
+      b: [0.13, 0.075, 0.038],
+      roundness: 0.032,
+      startRadius: 0.08,
+      midRadius: 0.08,
+      endRadius: 0.08,
+      curvature: 0,
+      blendScale: 0.32,
+      color: nosePink,
+      boneA: 1,
+    }
+  );
+
+  // Symmetrical nostrils, gentle drooping ears & curved horns
+  for (const side of [-1, 1] as const) {
+    // Carved nostril dimple
+    prims.push({
+      kind: 'ellipsoid',
+      op: 'sub',
+      a: [side * 0.052, 0.815, 1.01],
+      b: [0.024, 0.02, 0.02],
+      startRadius: 0.022,
+      midRadius: 0.022,
+      endRadius: 0.022,
+      curvature: 0,
+      color: nostrilDark,
+      boneA: 1,
+    });
+    // Drooping gentle ear
+    prims.push({
+      kind: 'capsule',
+      a: [side * 0.17, 0.95, 0.65],
+      b: [side * 0.30, 0.89, 0.63],
+      oval: [1.32, 0.62],
+      startRadius: 0.052,
+      midRadius: 0.062,
+      endRadius: 0.032,
+      curvature: 0.18,
+      blendScale: 0.36,
+      color: earCol,
+      boneA: 1,
+    });
+    // Curved ivory horn
+    prims.push(
+      {
+        kind: 'capsule',
+        a: [side * 0.14, 1.02, 0.65],
+        b: [side * 0.24, 1.12, 0.68],
+        startRadius: 0.044,
+        midRadius: 0.034,
+        endRadius: 0.016,
+        curvature: 0.28,
+        blendScale: 0.28,
+        color: hornIvory,
+        boneA: 1,
+      },
+      {
+        kind: 'capsule',
+        a: [side * 0.24, 1.12, 0.68],
+        b: [side * 0.26, 1.14, 0.70],
+        startRadius: 0.016,
+        midRadius: 0.012,
+        endRadius: 0.008,
+        curvature: 0,
+        blendScale: 0.15,
+        color: hornTip,
+        boneA: 1,
+      }
+    );
+  }
+
+  // 5. Slender swishing tail with fluffy tuft (bound to tailBone = 2)
+  prims.push(
+    {
+      kind: 'capsule',
+      a: [0, 0.88, -0.56],
+      b: [0, 0.58, -0.66],
+      startRadius: 0.036,
+      midRadius: 0.028,
+      endRadius: 0.022,
+      curvature: 0.12,
+      blendScale: 0.25,
+      color: baseCol,
+      boneA: 0,
+      boneB: 2,
+      boneLerp: 0.88,
+    },
+    {
+      kind: 'capsule',
+      a: [0, 0.58, -0.66],
+      b: [0, 0.40, -0.68],
+      startRadius: 0.022,
+      midRadius: 0.02,
+      endRadius: 0.018,
+      curvature: 0,
+      blendScale: 0.2,
+      color: baseCol,
+      boneA: 2,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.35, -0.68],
+      b: [0.044, 0.075, 0.044],
+      startRadius: 0.045,
+      midRadius: 0.045,
+      endRadius: 0.045,
+      curvature: 0,
+      blendScale: 0.35,
+      color: spotDark,
+      boneA: 2,
+    }
+  );
+
+  // 6. Natural heritage coat patches (Holstein large organic spots)
+  if (variant === 'holstein') {
+    prims.push(
+      {
+        kind: 'ellipsoid',
+        a: [0.18, 0.78, -0.12],
+        b: [0.24, 0.22, 0.26],
+        startRadius: 0.22,
+        midRadius: 0.22,
+        endRadius: 0.22,
+        curvature: 0,
+        color: spotDark,
+        boneA: 0,
+        colorOnly: true,
+      },
+      {
+        kind: 'ellipsoid',
+        a: [-0.16, 0.82, -0.38],
+        b: [0.22, 0.20, 0.22],
+        startRadius: 0.2,
+        midRadius: 0.2,
+        endRadius: 0.2,
+        curvature: 0,
+        color: spotDark,
+        boneA: 0,
+        colorOnly: true,
+      },
+      {
+        kind: 'ellipsoid',
+        a: [-0.17, 0.82, 0.24],
+        b: [0.21, 0.21, 0.24],
+        startRadius: 0.2,
+        midRadius: 0.2,
+        endRadius: 0.2,
+        curvature: 0,
+        color: spotDark,
+        boneA: 0,
+        colorOnly: true,
+      },
+      {
+        kind: 'ellipsoid',
+        a: [0.08, 0.98, 0.66],
+        b: [0.14, 0.12, 0.15],
+        startRadius: 0.12,
+        midRadius: 0.12,
+        endRadius: 0.12,
+        curvature: 0,
+        color: spotDark,
+        boneA: 1,
+        colorOnly: true,
+      }
+    );
+  }
+
+  const evaluator = new SdfFieldEvaluator(prims, 0.082);
+  const sdfResult = polygonizeSdfToGeometry(evaluator, 3, 44, false);
+  sdfCowGeometryCache.set(variant, sdfResult.geometry);
+  return sdfResult.geometry;
+}
+
+function populateOrganicSdfPastureCow(root: THREE.Group, entity: LevelEntity): THREE.Group {
+  if (!sharedSdfCowClayMat) {
+    sharedSdfCowClayMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      roughness: 0.72,
+      metalness: 0.02,
+    });
+  }
+  if (!sharedSdfCowEyeMat) {
+    sharedSdfCowEyeMat = new THREE.MeshStandardMaterial({
+      color: '#1B1412',
+      roughness: 0.12,
+      metalness: 0.1,
+    });
+  }
+  if (!sharedSdfCowSpecMat) {
+    sharedSdfCowSpecMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
+  }
+
+  const seedHash = Math.abs(
+    Math.round(
+      (entity.position?.x ?? 0) * 1490 +
+        (entity.position?.y ?? 0) * 2870 +
+        (entity.id?.charCodeAt(0) ?? 11)
+    )
+  );
+  const variant: SdfCowVariant =
+    seedHash % 3 === 0 ? 'holstein' : seedHash % 3 === 1 ? 'jersey' : 'highland';
+  const cowGeo = getOrBuildOrganicSdfCowGeometry(variant);
+
+  // 3-bone skeleton: bodyBone (0), headBone / headPivot (1), tailBone / tailPivot (2)
+  const bodyBone = new THREE.Bone();
+  bodyBone.name = 'CowBody';
+  bodyBone.position.set(0, 0.75, 0);
+
+  const headBone = new THREE.Bone();
+  headBone.name = 'CowHead';
+  headBone.position.set(0, 0.19, 0.66);
+
+  const tailBone = new THREE.Bone();
+  tailBone.name = 'CowTail';
+  tailBone.position.set(0, 0.13, -0.56);
+
+  bodyBone.add(headBone, tailBone);
+  root.add(bodyBone);
+
+  // Dark glossy bead eyes with white specular catchlights on headBone
+  const eyeGeo = new THREE.SphereGeometry(0.028, 10, 8);
+  const specGeo = new THREE.SphereGeometry(0.009, 6, 6);
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.Mesh(eyeGeo, sharedSdfCowEyeMat);
+    eye.position.set(side * 0.155, 0.035, 0.185);
+    eye.scale.set(0.9, 1.1, 0.9);
+    const catchlight = new THREE.Mesh(specGeo, sharedSdfCowSpecMat);
+    catchlight.position.set(side * 0.007, 0.009, 0.021);
+    eye.add(catchlight);
+    headBone.add(eye);
+  }
+
+  const skinnedMesh = new THREE.SkinnedMesh(cowGeo, sharedSdfCowClayMat);
+  skinnedMesh.name = 'OrganicSdfPastureCow';
+  skinnedMesh.castShadow = true;
+  skinnedMesh.receiveShadow = true;
+  skinnedMesh.frustumCulled = false;
+
+  const skeleton = new THREE.Skeleton([bodyBone, headBone, tailBone]);
+  root.add(skinnedMesh);
+  root.updateMatrixWorld(true);
+  skinnedMesh.bind(skeleton, new THREE.Matrix4());
+
+  const sizeScale = seedHash % 6 === 0 ? 0.88 : 0.97 + (seedHash % 4) * 0.04;
+  root.scale.multiplyScalar(sizeScale);
+
+  root.userData.grazingCow = {
+    headPivot: headBone,
+    tailPivot: tailBone,
+    phase: (seedHash % 19) * 0.33,
+  };
+  return root;
+}
+
+// ------------------------------------------------------------------------------------------------
+// ORGANIC SDF WANDERING VILLAGE CHICKEN (Marching Cubes with cute plumage & beak)
+// ------------------------------------------------------------------------------------------------
+type SdfChickenVariant = 'white' | 'brown' | 'speckled';
+const sdfChickenGeometryCache = new Map<SdfChickenVariant, THREE.BufferGeometry>();
+let sharedSdfChickenMat: THREE.MeshStandardMaterial | null = null;
+let sharedSdfChickenEyeMat: THREE.MeshStandardMaterial | null = null;
+let sharedSdfChickenSpecMat: THREE.MeshBasicMaterial | null = null;
+
+function getOrBuildOrganicSdfChickenGeometry(variant: SdfChickenVariant): THREE.BufferGeometry {
+  const cached = sdfChickenGeometryCache.get(variant);
+  if (cached) return cached;
+
+  const hexToRgb = (hex: string): [number, number, number] => {
+    const c = new THREE.Color(hex);
+    return [c.r, c.g, c.b];
+  };
+
+  const featherCol = hexToRgb(
+    variant === 'brown' ? '#9C4221' : variant === 'speckled' ? '#CBD5E1' : '#FFFDF7'
+  );
+  const breastCol = hexToRgb(
+    variant === 'brown' ? '#BA5C34' : variant === 'speckled' ? '#E2E8F0' : '#FFFFFF'
+  );
+  const combRed = hexToRgb('#DC2626');
+  const beakGold = hexToRgb('#F59E0B');
+  const footGold = hexToRgb('#D97706');
+  const speckleGrey = hexToRgb('#475569');
+
+  const prims: SdfPrimitive[] = [
+    // 1. Plump egg-shaped body & rounded proud breast
+    {
+      kind: 'capsule',
+      a: [0, 0.24, -0.06],
+      b: [0, 0.27, 0.10],
+      oval: [1.02, 1.12],
+      startRadius: 0.14,
+      midRadius: 0.165,
+      endRadius: 0.138,
+      curvature: -0.06,
+      blendScale: 0.65,
+      color: featherCol,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.28, 0.15],
+      b: [0.125, 0.135, 0.12],
+      startRadius: 0.12,
+      midRadius: 0.12,
+      endRadius: 0.12,
+      curvature: 0,
+      blendScale: 0.65,
+      color: breastCol,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.27, -0.14],
+      b: [0.12, 0.13, 0.11],
+      startRadius: 0.11,
+      midRadius: 0.11,
+      endRadius: 0.11,
+      curvature: 0,
+      blendScale: 0.62,
+      color: featherCol,
+      boneA: 0,
+    },
+
+    // 2. Perky flared tail plume
+    {
+      kind: 'capsule',
+      a: [0, 0.31, -0.15],
+      b: [0, 0.46, -0.27],
+      oval: [0.65, 1.45],
+      startRadius: 0.095,
+      midRadius: 0.085,
+      endRadius: 0.045,
+      curvature: 0.22,
+      blendScale: 0.48,
+      color: featherCol,
+      boneA: 0,
+    },
+
+    // 3. Graceful tapered neck & rounded perky head
+    {
+      kind: 'capsule',
+      a: [0, 0.31, 0.12],
+      b: [0, 0.44, 0.16],
+      startRadius: 0.105,
+      midRadius: 0.088,
+      endRadius: 0.082,
+      curvature: 0.04,
+      blendScale: 0.65,
+      color: featherCol,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.46, 0.18],
+      b: [0.085, 0.095, 0.095],
+      startRadius: 0.085,
+      midRadius: 0.085,
+      endRadius: 0.085,
+      curvature: 0,
+      blendScale: 0.62,
+      color: featherCol,
+      boneA: 0,
+    },
+
+    // 4. Scalloped red crest comb (3 jaunty lobes on crown)
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.54, 0.19],
+      b: [0.02, 0.042, 0.035],
+      startRadius: 0.03,
+      midRadius: 0.03,
+      endRadius: 0.03,
+      curvature: 0,
+      blendScale: 0.26,
+      color: combRed,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.565, 0.15],
+      b: [0.022, 0.055, 0.042],
+      startRadius: 0.035,
+      midRadius: 0.035,
+      endRadius: 0.035,
+      curvature: 0,
+      blendScale: 0.26,
+      color: combRed,
+      boneA: 0,
+    },
+    {
+      kind: 'ellipsoid',
+      a: [0, 0.545, 0.10],
+      b: [0.018, 0.042, 0.038],
+      startRadius: 0.028,
+      midRadius: 0.028,
+      endRadius: 0.028,
+      curvature: 0,
+      blendScale: 0.26,
+      color: combRed,
+      boneA: 0,
+    },
+
+    // 5. Red chin wattle
+    {
+      kind: 'capsule',
+      a: [0, 0.41, 0.22],
+      b: [0, 0.36, 0.21],
+      startRadius: 0.028,
+      midRadius: 0.032,
+      endRadius: 0.022,
+      curvature: 0,
+      blendScale: 0.32,
+      color: combRed,
+      boneA: 0,
+    },
+
+    // 6. Golden tapered beak
+    {
+      kind: 'capsule',
+      a: [0, 0.445, 0.23],
+      b: [0, 0.43, 0.31],
+      oval: [1.1, 0.9],
+      startRadius: 0.042,
+      midRadius: 0.028,
+      endRadius: 0.008,
+      curvature: -0.04,
+      blendScale: 0.32,
+      color: beakGold,
+      boneA: 0,
+    },
+  ];
+
+  // Symmetrical folded wings & golden legs
+  for (const side of [-1, 1] as const) {
+    // Folded wing flank
+    prims.push({
+      kind: 'ellipsoid',
+      a: [side * 0.125, 0.26, 0.01],
+      b: [0.042, 0.11, 0.15],
+      startRadius: 0.09,
+      midRadius: 0.09,
+      endRadius: 0.09,
+      curvature: 0,
+      blendScale: 0.52,
+      color: featherCol,
+      boneA: 0,
+    });
+
+    // Thigh fluff & golden shank
+    const lx = side * 0.065;
+    prims.push(
+      {
+        kind: 'capsule',
+        a: [lx, 0.19, 0.01],
+        b: [lx, 0.13, 0.02],
+        startRadius: 0.055,
+        midRadius: 0.045,
+        endRadius: 0.035,
+        curvature: 0,
+        blendScale: 0.42,
+        color: featherCol,
+        boneA: 0,
+      },
+      {
+        kind: 'capsule',
+        a: [lx, 0.13, 0.02],
+        b: [lx, 0.03, 0.03],
+        startRadius: 0.022,
+        midRadius: 0.018,
+        endRadius: 0.018,
+        curvature: 0,
+        blendScale: 0.25,
+        color: footGold,
+        boneA: 0,
+      },
+      {
+        kind: 'capsule',
+        a: [lx, 0.025, 0.02],
+        b: [lx, 0.008, 0.07],
+        startRadius: 0.016,
+        midRadius: 0.014,
+        endRadius: 0.01,
+        curvature: 0,
+        blendScale: 0.2,
+        color: footGold,
+        boneA: 0,
+      }
+    );
+  }
+
+  // Speckled feather markings
+  if (variant === 'speckled') {
+    prims.push(
+      {
+        kind: 'ellipsoid',
+        a: [0, 0.28, -0.05],
+        b: [0.14, 0.12, 0.16],
+        startRadius: 0.13,
+        midRadius: 0.13,
+        endRadius: 0.13,
+        curvature: 0,
+        color: speckleGrey,
+        boneA: 0,
+        colorOnly: true,
+      },
+      {
+        kind: 'ellipsoid',
+        a: [0, 0.38, -0.21],
+        b: [0.08, 0.09, 0.10],
+        startRadius: 0.08,
+        midRadius: 0.08,
+        endRadius: 0.08,
+        curvature: 0,
+        color: speckleGrey,
+        boneA: 0,
+        colorOnly: true,
+      }
+    );
+  }
+
+  const evaluator = new SdfFieldEvaluator(prims, 0.048);
+  const sdfResult = polygonizeSdfToGeometry(evaluator, 1.5, 42, false);
+  sdfChickenGeometryCache.set(variant, sdfResult.geometry);
+  return sdfResult.geometry;
+}
+
+function populateOrganicSdfChicken(root: THREE.Group, entity: LevelEntity): THREE.Group {
+  if (!sharedSdfChickenMat) {
+    sharedSdfChickenMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      roughness: 0.76,
+      metalness: 0.01,
+    });
+  }
+  if (!sharedSdfChickenEyeMat) {
+    sharedSdfChickenEyeMat = new THREE.MeshStandardMaterial({
+      color: '#111827',
+      roughness: 0.12,
+    });
+  }
+  if (!sharedSdfChickenSpecMat) {
+    sharedSdfChickenSpecMat = new THREE.MeshBasicMaterial({ color: '#FFFFFF' });
+  }
+
+  const seedHash = Math.abs(
+    Math.round(
+      (entity.position?.x ?? 0) * 1620 +
+        (entity.position?.y ?? 0) * 2310 +
+        (entity.id?.charCodeAt(0) ?? 13)
+    )
+  );
+  const variant: SdfChickenVariant =
+    seedHash % 3 === 0 ? 'white' : seedHash % 3 === 1 ? 'brown' : 'speckled';
+  const chickenGeo = getOrBuildOrganicSdfChickenGeometry(variant);
+
+  const mesh = new THREE.Mesh(chickenGeo, sharedSdfChickenMat);
+  mesh.name = 'OrganicSdfChicken';
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+
+  // Glossy bead eyes with white specular catchlight
+  const eyeGeo = new THREE.SphereGeometry(0.016, 8, 6);
+  const specGeo = new THREE.SphereGeometry(0.0055, 5, 5);
+  for (const side of [-1, 1] as const) {
+    const eye = new THREE.Mesh(eyeGeo, sharedSdfChickenEyeMat);
+    eye.position.set(side * 0.068, 0.465, 0.205);
+    eye.scale.set(0.85, 1.05, 0.85);
+    const catchlight = new THREE.Mesh(specGeo, sharedSdfChickenSpecMat);
+    catchlight.position.set(side * 0.004, 0.005, 0.012);
+    eye.add(catchlight);
+    mesh.add(eye);
+  }
+
+  root.add(mesh);
+
+  const sizeScale = seedHash % 5 === 0 ? 0.85 : 0.95 + (seedHash % 4) * 0.04;
+  root.scale.multiplyScalar(sizeScale);
+
+  root.userData.wanderingChicken = true;
+  root.userData.wanderPhase = (seedHash % 17) * 0.37;
+  return root;
+}
+
 
 

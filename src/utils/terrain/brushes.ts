@@ -483,11 +483,18 @@ export function applyTerrainBrush(
             updatedLayers[idx] = 1; // sandy riverbed & banks
           }
         } else if (brush === 'paintRoad') {
-          const recess = roadCfg.defaultRoadRecess * soft * Math.min(1, strength);
+          const normD = distance / Math.max(0.001, radius);
           const minSafe = IslandTerrain.waterLevel + 0.45;
-          updated[idx] = Math.max(minSafe, original[idx] - recess * 0.55);
-          if (soft > 1 - Math.max(0.2, roadCfg.defaultRoadEdgeTransition)) {
-            updatedLayers[idx] = 6; // dirt road
+          const str = Math.min(1, strength);
+          if (normD <= 0.58) {
+            const u = normD / 0.58;
+            const centerDepression = roadCfg.defaultRoadRecess * (0.82 - 0.34 * u * u) * str;
+            updated[idx] = Math.max(minSafe, original[idx] - centerDepression);
+            updatedLayers[idx] = u <= 0.52 ? 8 : 6; // worn darker dirt in centre, road dirt on outer track
+          } else if (normD <= 0.96) {
+            const s = (normD - 0.58) / 0.38;
+            const shoulderBerm = roadCfg.defaultRoadRecess * 0.28 * Math.sin(s * Math.PI) * (1 - s * 0.25) * str;
+            updated[idx] = Math.max(minSafe, original[idx] + shoulderBerm);
           }
         }
       }

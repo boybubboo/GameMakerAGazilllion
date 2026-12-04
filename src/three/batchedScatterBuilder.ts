@@ -8,6 +8,7 @@ import {
   Fn,
   attribute,
   cos,
+  float,
   materialColor,
   materialDiffuseRoughness,
   max,
@@ -75,9 +76,20 @@ export function getSharedScatterBatchBaseMaterial(
       const swayBaseY = batchMetaAttr.y;
       const worldPos = modelWorldMatrix.mul(vec4(positionLocal, 1.0)).xyz;
       const hFactor = max(0.0, positionGeometry.y.sub(swayBaseY));
-      const gust = sin(uTime.mul(1.9).add(worldPos.x.mul(0.45)).add(worldPos.z.mul(0.35))).mul(swayAmp);
-      const swayZ = cos(uTime.mul(1.5).add(worldPos.z.mul(0.4))).mul(swayAmp.mul(0.6)).mul(hFactor);
-      return positionLocal.add(vec3(gust.mul(hFactor), 0.0, swayZ));
+      const curvedH = hFactor.mul(float(0.35).add(hFactor.mul(0.65)));
+      // Coherent rolling wind wave train matching grass & procedural canopy wind waves
+      const waveFront = sin(worldPos.x.mul(0.092).add(worldPos.z.mul(0.059)).sub(uTime.mul(2.35))).mul(0.5).add(0.5);
+      const waveSurge = waveFront.mul(0.75).add(0.65);
+      const gust = sin(uTime.mul(2.05).add(worldPos.x.mul(0.45)).add(worldPos.z.mul(0.35)))
+        .add(waveFront.sub(0.35).mul(0.88))
+        .mul(swayAmp.mul(1.12))
+        .mul(waveSurge);
+      const swayZ = cos(uTime.mul(1.65).add(worldPos.z.mul(0.4)))
+        .add(waveFront.sub(0.35).mul(0.56))
+        .mul(swayAmp.mul(0.72))
+        .mul(waveSurge)
+        .mul(curvedH);
+      return positionLocal.add(vec3(gust.mul(curvedH), 0.0, swayZ));
     })();
 
   const phys = new MeshPhysicalNodeMaterial({

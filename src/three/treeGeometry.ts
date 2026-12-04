@@ -480,14 +480,14 @@ export function createCurvedGrassTuftGeometries(): {
   ];
 
   for (const [yaw, offR, w, h, arch, droop] of innerSpecs) {
-    const b = createArchedBladeGeometry(w, h, arch, droop, 0.75, 4, 0.016);
+    const b = createArchedBladeGeometry(w, h, arch, droop, 0.75, 7, 0.016);
     b.translate(0, -0.14, offR);
     b.rotateY(yaw);
     innerParts.push(b);
   }
 
   for (const [yaw, offR, w, h, arch, droop] of outerSpecs) {
-    const b = createArchedBladeGeometry(w, h, arch, droop, 0.8, 4, 0.015);
+    const b = createArchedBladeGeometry(w, h, arch, droop, 0.8, 7, 0.015);
     b.translate(0, -0.14, offR);
     b.rotateY(yaw);
     outerParts.push(b);

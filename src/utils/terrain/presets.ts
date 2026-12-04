@@ -186,13 +186,20 @@ function carveRoadCorridor(
       const rDist = IslandRiver.distanceTo(vx, vz);
       if (rDist < 6.4) continue;
       if (d <= innerHalfW) {
-        heights[idx] = Math.max(minSafeHeight, heights[idx] - recessDepth);
-        layers[idx] = layerIdx;
+        const u = d / Math.max(0.001, innerHalfW);
+        // Sunken centre rut deepest along the middle of the road
+        const centerTrough = recessDepth * (1.28 - 0.36 * u * u);
+        heights[idx] = Math.max(minSafeHeight, heights[idx] - centerTrough);
+        // Worn, darker dirt layer (8) in the road centre; standard road dirt (6) along outer track
+        layers[idx] = layerIdx === 6 && u <= 0.54 ? 8 : layerIdx;
       } else {
-        const s = (d - innerHalfW) / (outerHalfW - innerHalfW);
-        const w = 1 - quinticSmooth(s);
-        heights[idx] = Math.max(minSafeHeight, heights[idx] - recessDepth * w);
-        if (w > 0.6) layers[idx] = layerIdx;
+        const s = (d - innerHalfW) / Math.max(0.001, outerHalfW - innerHalfW);
+        // Transition from sunken edge up onto raised road shoulders before feathering back into surrounding terrain
+        const edgeDip = s < 0.24 ? (1 - s / 0.24) * recessDepth * 0.45 : 0;
+        const shoulderPhase = Math.max(0, Math.min(1, (s - 0.12) / 0.88));
+        const shoulderBerm = Math.sin(shoulderPhase * Math.PI) * (1 - shoulderPhase * 0.28) * Math.max(0.12, recessDepth * 0.65);
+        heights[idx] = Math.max(minSafeHeight, heights[idx] - edgeDip + shoulderBerm);
+        if (s < 0.22) layers[idx] = layerIdx;
       }
     }
   }
@@ -931,7 +938,8 @@ export function createFloatingIslandTerrain(): TerrainData {
         h = h * (1 - w) + valleyH * w;
       }
 
-      // Colossal Northern Alpine Mountain Range (z < -95) dwarfing the landscape!
+      // Colossal Northern Alpine Mountain Range (z < -45) dwarfing the landscape!
+      let mtnCragOutcrop = false;
       if (vz < -45) {
         const northEnvelope = quinticSmooth(Math.min(1, (-45 - vz) / 170));
         const eastWestFade = 1 - quinticSmooth(Math.max(0, (Math.abs(vx + 30) - 380) / 180));
@@ -941,7 +949,10 @@ export function createFloatingIslandTerrain(): TerrainData {
         const p3 = Math.exp(-((vx - 165) ** 2 / 20000 + (vz + 365) ** 2 / 15000)) * 64;
         const spine = Math.exp(-((vz + 325 + Math.sin(vx * 0.009) * 42) ** 2) / 14500) * 34;
         const ridgeDetail = ridgedFbm(vx * 0.0065 + 7.2, vz * 0.0065 - 3.8, 4);
-        const ridgeSculpt = 0.56 + ridgeDetail * 0.72;
+        // Medium & fine craggy mountain spurs, rocky ribs & gullies for rich 3D morphology
+        const cragSpurs = ridgedFbm(vx * 0.0185 - 2.9, vz * 0.0185 + 4.8, 3);
+        const fineCrags = ridgedFbm(vx * 0.042 + 1.7, vz * 0.042 - 3.3, 2);
+        const ridgeSculpt = 0.52 + ridgeDetail * 0.64 + (cragSpurs - 0.35) * 0.28;
         const mountainAdd =
           (p1 + p2 * 0.92 + p3 * 0.9 + spine) * northEnvelope * eastWestFade * ridgeSculpt;
         // Keep the Grand Conifer Lake valley open east of x = 135, z > -295
@@ -952,14 +963,41 @@ export function createFloatingIslandTerrain(): TerrainData {
               quinticSmooth(
                 Math.min(1, Math.hypot((vx - lakeCx) / (lakeRx + 55), (vz - lakeCz) / (lakeRz + 45)))
               ));
-        h += mountainAdd * Math.max(0.08, lakeDropMask);
+        const effMtn = mountainAdd * Math.max(0.08, lakeDropMask);
+        // Terraced, ridged geological shelves & craggy rock ribs across mid-to-upper mountain flanks
+        if (effMtn > 4.2) {
+          const stepH = 3.8;
+          const shelfPhase = (effMtn + ridgeDetail * 1.25 + (cragSpurs - 0.4) * 0.9) / stepH;
+          const shelfFloor = Math.floor(shelfPhase);
+          const shelfFrac = shelfPhase - shelfFloor;
+          // Crisp bench terrace with chiseled outward lip ridge & vertical cliff riser
+          const terracedFrac =
+            shelfFrac < 0.52
+              ? shelfFrac * 0.18
+              : 0.0936 + ((shelfFrac - 0.52) / 0.48) * 0.9064 + Math.sin(shelfFrac * Math.PI) * 0.08;
+          const cragButtress = (cragSpurs - 0.42) * 3.4 + (fineCrags - 0.45) * 1.45;
+          const terracedMtn = (shelfFloor + terracedFrac) * stepH - ridgeDetail * 0.75 + cragButtress;
+          const shelfBlend = Math.min(0.76, ((effMtn - 4.2) / 18.0) * 0.76);
+          h += effMtn * (1 - shelfBlend) + terracedMtn * shelfBlend;
+          if (shelfFrac >= 0.52 || cragSpurs > 0.56 || fineCrags > 0.62) {
+            mtnCragOutcrop = true;
+          }
+        } else {
+          h += effMtn;
+        }
       }
 
-      // Southern foothill shoulder cradling Shadowrock Cavern at (-80, 67)
+      // Southern foothill shoulder cradling Shadowrock Cavern at (-80, 67) with terraced ridged crags
       const dCaveHill = Math.hypot((vx + 86) / 42, (vz - 50) / 34);
       if (dCaveHill < 1.25) {
         const cw = 1 - quinticSmooth(Math.max(0, (dCaveHill - 0.35) / 0.9));
-        h = h * (1 - cw * 0.7) + (14.5 + ridgedFbm(vx * 0.03, vz * 0.03, 3) * 5.2) * (cw * 0.7);
+        const rawCrag = 14.5 + ridgedFbm(vx * 0.03, vz * 0.03, 3) * 5.2;
+        const cragStep = 2.4;
+        const cPhase = rawCrag / cragStep;
+        const cFloor = Math.floor(cPhase);
+        const cFrac = cPhase - cFloor;
+        const terracedCrag = (cFloor + (cFrac < 0.52 ? cFrac * 0.25 : 0.13 + ((cFrac - 0.52) / 0.48) * 0.87)) * cragStep;
+        h = h * (1 - cw * 0.7) + (rawCrag * 0.45 + terracedCrag * 0.55) * (cw * 0.7);
       }
 
       // Wildflower Downs (South-Central & South-West rolling sunlit meadows)
@@ -1093,11 +1131,11 @@ export function createFloatingIslandTerrain(): TerrainData {
         if (h < IslandTerrain.waterLevel + 0.75) layer = 1;
       }
 
-      // Natural elevation & biome splatting (snowy alpine crests, sheer rock cliffs, forest leaf-floor)
+      // Natural elevation & biome splatting (snowy alpine bowls interleaved with craggy granite ribs & cliff risers)
       const rockCheck = fbm(vx * 0.04, vz * 0.04, 2) * 3.5;
       if (h > 36 + rockCheck) {
-        layer = 3; // alpine snow
-      } else if (h > 14 + rockCheck * 0.8 && coastRatio <= 0.94) {
+        layer = mtnCragOutcrop ? 2 : 3; // craggy rock ribs & cliff risers break through alpine snow!
+      } else if ((h > 13.5 + rockCheck * 0.8 || (mtnCragOutcrop && h > 9.5)) && coastRatio <= 0.94) {
         layer = 2; // rugged cliff stone
       } else if (layer === 0) {
         const floorNoise = fbm(vx * 0.022 + 3.1, vz * 0.022 - 1.9, 2);
@@ -1204,14 +1242,18 @@ export function createFloatingIslandTerrain(): TerrainData {
         const idx = row * width + col;
         const targetH = Math.max(IslandTerrain.waterLevel + 0.75, smoothH[bestIdx]);
         if (bestD <= innerHalf) {
-          heights[idx] = targetH - 0.07;
-          layers[idx] = 6;
+          const u = bestD / innerHalf;
+          // Sunken road centre grading smoothly up toward the road edges
+          heights[idx] = targetH - 0.22 + 0.14 * (u * u);
+          layers[idx] = u <= 0.54 ? 8 : 6;
         } else {
           const s = (bestD - innerHalf) / (blendOuter - innerHalf);
           const w = 1 - quinticSmooth(s);
-          heights[idx] = (targetH - 0.05) * w + heights[idx] * (1 - w);
+          const shoulderU = Math.min(1, (bestD - innerHalf) / (shoulderOuter - innerHalf));
+          const shoulderBerm = bestD <= shoulderOuter ? Math.sin(shoulderU * Math.PI) * 0.14 : 0;
+          heights[idx] = (targetH - 0.06 + shoulderBerm) * w + heights[idx] * (1 - w);
           if (bestD <= shoulderOuter) {
-            layers[idx] = bestD <= innerHalf + 0.45 ? 6 : 8;
+            layers[idx] = bestD <= innerHalf + 0.35 ? 6 : layers[idx];
           }
         }
       }
@@ -1540,53 +1582,78 @@ export function createFloatingIslandTerrain(): TerrainData {
           rotation: (r * Math.PI * 2) % (Math.PI * 2),
         });
       }
-    } else if (h > swampWaterY - 0.30 && h <= swampWaterY + 0.95) {
-      // Wet squelchy mud bank rim: low reeds, cattails, ferns & bog mushrooms ONLY (never dry-ground trees!)
-      if (r < 0.48) {
+    } else if (h > swampWaterY - 0.30 && h <= swampWaterY + 1.25) {
+      // Wet squelchy mud bank rim & swamp hummocks: dead marsh grass tufts (tallGrass), low reeds, cattails, ferns & bog mushrooms (never dry-ground trees!)
+      if (r < 0.78) {
         scatter.push({
           id: uid(),
-          kind: r < 0.16 ? 'cattail' : r < 0.3 ? 'reed' : r < 0.4 ? 'fern' : 'mushroom',
+          kind:
+            r < 0.42
+              ? 'tallGrass'
+              : r < 0.54
+              ? 'cattail'
+              : r < 0.64
+              ? 'reed'
+              : r < 0.72
+              ? 'fern'
+              : 'mushroom',
           x: wx,
           z: wz,
-          size: 0.85 + hash2(wz, wx) * 0.42,
+          size: r < 0.42 ? 0.68 + hash2(wz, wx) * 0.38 : 0.85 + hash2(wz, wx) * 0.42,
           rotation: (r * Math.PI * 2) % (Math.PI * 2),
         });
       }
     }
   }
 
-  // D2) Mirehollow Mud-Bank Fairy Mushroom Clusters & Shoreline Sedges
-  for (let i = 0; i < 220; i++) {
+  // D2) Mirehollow Mud-Bank Dead Grass Drifts, Fairy Mushroom Clusters & Shoreline Sedges
+  for (let i = 0; i < 340; i++) {
     const a = i * goldenAngle + 0.63;
-    const dist = 54 + Math.sqrt(i / 220) * 44;
+    const dist = 42 + Math.sqrt(i / 340) * 68;
     const wx = swampCx + Math.cos(a) * dist * 0.96;
     const wz = swampCz + Math.sin(a) * dist * 1.04;
     if (isClearingPad(wx, wz) || isNearRoad(wx, wz, 4.4)) continue;
     const h = sampleH(wx, wz);
     const r = hash2(wx * 3.1, wz * 1.9);
-    if (h >= swampWaterY - 0.25 && h <= swampWaterY + 0.65) {
+    if (h >= swampWaterY - 0.25 && h <= swampWaterY + 0.75) {
       scatter.push({
         id: uid(),
-        kind: r < 0.42 ? 'cattail' : r < 0.78 ? 'reed' : 'rock',
-        rockClass: r >= 0.78 ? 'rock' : undefined,
+        kind: r < 0.48 ? 'tallGrass' : r < 0.72 ? 'cattail' : r < 0.9 ? 'reed' : 'rock',
+        rockClass: r >= 0.9 ? 'rock' : undefined,
         x: wx,
         z: wz,
-        size: r >= 0.78 ? 0.52 + hash2(wz, wx) * 0.42 : 0.96 + hash2(wz, wx) * 0.45,
+        size:
+          r >= 0.9
+            ? 0.52 + hash2(wz, wx) * 0.42
+            : r < 0.48
+            ? 0.65 + hash2(wz, wx) * 0.36
+            : 0.96 + hash2(wz, wx) * 0.45,
         rotation: (r * Math.PI * 2) % (Math.PI * 2),
       });
-    } else if (h > swampWaterY + 0.65 && h < 3.5 && r < 0.28) {
-      const ringCount = 3 + (i % 3);
-      const ringR = 0.62 + (i % 4) * 0.2;
-      for (let m = 0; m < ringCount; m++) {
-        const ma = (m / ringCount) * Math.PI * 2 + r * 3.1;
+    } else if (h > swampWaterY + 0.75 && h < 3.6) {
+      if (r < 0.58) {
         scatter.push({
           id: uid(),
-          kind: 'mushroom',
-          x: wx + Math.cos(ma) * ringR,
-          z: wz + Math.sin(ma) * ringR,
-          size: 0.72 + hash2(wx + m, wz - m) * 0.48,
-          rotation: ma,
+          kind: 'tallGrass',
+          x: wx,
+          z: wz,
+          size: 0.64 + hash2(wz, wx) * 0.38,
+          rotation: (r * Math.PI * 2) % (Math.PI * 2),
         });
+      } else if (r < 0.82) {
+        const ringCount = 3 + (i % 3);
+        const ringR = 0.62 + (i % 4) * 0.2;
+        for (let m = 0; m < ringCount; m++) {
+          const ma = (m / ringCount) * Math.PI * 2 + r * 3.1;
+          scatter.push({
+            id: uid(),
+            kind: 'mushroom',
+            x: wx + Math.cos(ma) * ringR,
+            z: wz + Math.sin(ma) * ringR,
+            size: 0.72 + hash2(wx + m, wz - m) * 0.48,
+            rotation: ma,
+          });
+        }
       }
     }
   }
@@ -2186,7 +2253,7 @@ export function createFloatingIslandTerrain(): TerrainData {
         floorElevation: MountainCave.floorY,
       },
     ],
-    revision: 2,
+    revision: 4,
   };
   return applyRiverhavenVillageToTerrain(shapedBase);
 }

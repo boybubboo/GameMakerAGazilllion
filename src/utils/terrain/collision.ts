@@ -272,33 +272,54 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
         addCircleCollider(cells, item.x, item.z, 0.48 * size, {
           treeId: item.id,
           stumpR: 0.32 * size,
+          minY: y - 0.5,
+          maxY: y + 6.8 * size,
         });
       } else if (item.kind === 'pine' || item.kind === 'tree') {
         addCircleCollider(cells, item.x, item.z, 0.38 * size, {
           treeId: item.id,
           stumpR: 0.26 * size,
+          minY: y - 0.5,
+          maxY: y + 8.2 * size,
         });
       } else if (item.kind === 'birch') {
         addCircleCollider(cells, item.x, item.z, 0.28 * size, {
           treeId: item.id,
           stumpR: 0.2 * size,
+          minY: y - 0.5,
+          maxY: y + 6.4 * size,
         });
       } else if (item.kind === 'deadTree') {
         addCircleCollider(cells, item.x, item.z, 0.42 * size, {
           treeId: item.id,
           stumpR: 0.28 * size,
+          minY: y - 0.5,
+          maxY: y + 6.2 * size,
         });
       } else if (item.kind === 'rock') {
         if (item.rockClass !== 'pebble') {
           const rockRadiusMul = item.rockClass === 'largeBoulder' ? 0.72 : 0.82;
-          addCircleCollider(cells, item.x, item.z, rockRadiusMul * size);
+          const rockHeightMul = item.rockClass === 'largeBoulder' ? 1.45 : 1.15;
+          addCircleCollider(cells, item.x, item.z, rockRadiusMul * size, {
+            minY: y - 0.5,
+            maxY: y + rockHeightMul * size,
+          });
         }
       } else if (item.kind === 'bush') {
-        addCircleCollider(cells, item.x, item.z, 0.72 * size);
+        addCircleCollider(cells, item.x, item.z, 0.72 * size, {
+          minY: y - 0.3,
+          maxY: y + 1.25 * size,
+        });
       } else if (item.kind === 'berryBush') {
-        addCircleCollider(cells, item.x, item.z, 0.64 * size);
+        addCircleCollider(cells, item.x, item.z, 0.64 * size, {
+          minY: y - 0.3,
+          maxY: y + 1.15 * size,
+        });
       } else if (item.kind === 'custom') {
-        addCircleCollider(cells, item.x, item.z, 0.72 * size);
+        addCircleCollider(cells, item.x, item.z, 0.72 * size, {
+          minY: y - 0.4,
+          maxY: y + 2.8 * size,
+        });
       }
     }
   }
@@ -499,7 +520,10 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
             });
           }
         } else {
-          addCircleCollider(cells, wx, wz, 0.45 * totalScale * trunkMult);
+          addCircleCollider(cells, wx, wz, 0.45 * totalScale * trunkMult, {
+            minY: baseY - 0.5,
+            maxY: baseY + Math.max(5.2, (cfg?.trunkHeight ?? 5.6) * totalScale),
+          });
         }
       } else if (ent.kind === 'door') {
         // Closed door blocks full archway; once opened, only side stone pillars remain solid

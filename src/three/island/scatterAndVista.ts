@@ -82,6 +82,7 @@ import {
   createShrubBerryClusterGeometry,
 } from '../treeGeometry';
 import {
+  buildSculptedOverhangChunkGeometry,
   buildSculptedRockGeometry,
   getOrCreateRockPatternTexture,
   inferRockSizeClass,
@@ -97,12 +98,14 @@ import {
   buildSingleCanopyTreeGroup,
 } from '../canopyClusterBuilder';
 import {
+  buildVistaRockFlatCardInstancedMesh,
   buildVistaTreeSpeciesInstancedGroup,
 } from '../vistaTreeBatcher';
 import {
   resolveEffectiveVistaTreeConfig,
 } from '../../utils/defaultTreeStyles';
 import {
+  mergeTreeMossOverride,
   resolveSpeciesConfig,
 } from '../../data/canopyEnginePresets';
 import {
@@ -747,10 +750,11 @@ export function createScatterBuildPlan(
         const groundY = treeGroundAt(item.x, item.z, item.size);
         const rawPineCfg =
           canopyCfg.targetTrees === 'matching' && coniferProfile ? coniferProfile : canopyCfg;
+        const basePineCfg = rawPineCfg.fruitEnabled ? { ...rawPineCfg, fruitEnabled: false } : rawPineCfg;
         stylizedCanopyTrees.push({
           item,
           y: groundY,
-          config: rawPineCfg.fruitEnabled ? { ...rawPineCfg, fruitEnabled: false } : rawPineCfg,
+          config: mergeTreeMossOverride(basePineCfg, item.mossOverride),
         });
       } else {
         pines.push(item);
@@ -781,7 +785,7 @@ export function createScatterBuildPlan(
         stylizedCanopyTrees.push({
           item,
           y: groundY,
-          config: effectiveOakCfg,
+          config: mergeTreeMossOverride(effectiveOakCfg, item.mossOverride),
         });
       } else {
         oaks.push(item);
@@ -797,10 +801,11 @@ export function createScatterBuildPlan(
         const groundY = treeGroundAt(item.x, item.z, item.size);
         const rawBirchCfg =
           canopyCfg.targetTrees === 'matching' && birchProfile ? birchProfile : canopyCfg;
+        const baseBirchCfg = rawBirchCfg.fruitEnabled ? { ...rawBirchCfg, fruitEnabled: false } : rawBirchCfg;
         stylizedCanopyTrees.push({
           item,
           y: groundY,
-          config: rawBirchCfg.fruitEnabled ? { ...rawBirchCfg, fruitEnabled: false } : rawBirchCfg,
+          config: mergeTreeMossOverride(baseBirchCfg, item.mossOverride),
         });
       } else {
         birches.push(item);
@@ -1163,19 +1168,19 @@ export function createScatterBuildPlan(
       run: () => {
     const trunkGeo = normalizeGeometryForBatch(
       createOrganicTrunkGeometry({
-        rTop: 0.12,
-        rBottom: 0.42,
-        height: 6.7,
+        rTop: 0.06,
+        rBottom: 0.44,
+        height: 9.35,
         yOffset: -1.05,
         radialSegs: 14,
-        heightSegs: 8,
+        heightSegs: 10,
         rootCount: 5,
         rootFlare: 0.36,
-        curveX: 0.06,
-        curveZ: 0.04,
+        curveX: 0.05,
+        curveZ: 0.03,
         barkFlute: 0.05,
         uvScaleU: 2.0,
-        uvScaleV: 2.4,
+        uvScaleV: 3.2,
       }),
       0
     );
@@ -1372,23 +1377,31 @@ export function createScatterBuildPlan(
     const baseOak = new THREE.Color(biome.ground).lerp(new THREE.Color('#52A441'), 0.58);
     oaks.forEach((item, i) => {
       const y = treeGroundAt(item.x, item.z, item.size);
-      const oakScale = Math.max(1.02, item.size * 1.16);
+      const oakScale = Math.max(0.86, item.size * 1.16);
+      const hHash = Math.abs(Math.sin(item.x * 0.173 + item.z * 0.291 + i * 1.37));
+      const wHash = Math.abs(Math.cos(item.x * 0.241 - item.z * 0.137 + i * 2.13));
+      const scaleY = oakScale * (0.84 + hHash * 0.34);
+      const scaleXZ = oakScale * (0.86 + wHash * 0.32);
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.setScalar(oakScale);
+      dummy.scale.set(scaleXZ, scaleY, scaleXZ);
       dummy.updateMatrix();
       const mat4 = dummy.matrix.clone();
 
-      trunkEntries.push({ geoIndex: 0, matrix: mat4, color: whiteCol });
-      col.copy(baseOak).offsetHSL(((i % 5) - 2) * 0.018, 0, ((i % 3) - 1) * 0.045);
+      const barkShade = 0.88 + ((wHash * 0.7 + (i % 4) * 0.25) % 1) * 0.18;
+      const barkTint = new THREE.Color(barkShade, barkShade * 0.98, barkShade * 0.95);
+      trunkEntries.push({ geoIndex: 0, matrix: mat4, color: barkTint });
+      const hueJitter = ((i % 7) - 3) * 0.016;
+      const lightJitter = (hHash - 0.48) * 0.14 + ((i % 5) - 2) * 0.032;
+      col.copy(baseOak).offsetHSL(hueJitter, (wHash - 0.5) * 0.08, lightJitter);
       crownEntries.push(
         { geoIndex: 0, matrix: mat4, color: blendInstColor(col, oakCanopyTintW) },
-        { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.014, 0, 0.04), oakCanopyTintW) },
-        { geoIndex: 2, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(-0.014, 0, -0.025), oakCanopyTintW) },
-        { geoIndex: 3, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.008, 0, -0.035), oakCanopyTintW) },
-        { geoIndex: 4, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.02, 0, 0.07), oakCanopyTintW) }
+        { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.014, 0, 0.045), oakCanopyTintW) },
+        { geoIndex: 2, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(-0.014, 0, -0.03), oakCanopyTintW) },
+        { geoIndex: 3, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.008, 0, -0.04), oakCanopyTintW) },
+        { geoIndex: 4, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.02, 0, 0.075), oakCanopyTintW) }
       );
-      treeMeta.push({ x: item.x, y, z: item.z, scale: oakScale, mat4, item, colorHex: `#${col.getHexString()}` });
+      treeMeta.push({ x: item.x, y, z: item.z, scale: scaleY, mat4, item, colorHex: `#${col.getHexString()}` });
     });
 
     const trunkBatch = buildBatchedGeometryInstances({
@@ -1578,19 +1591,28 @@ export function createScatterBuildPlan(
     const baseBirch = new THREE.Color(biome.ground).lerp(new THREE.Color('#86CF4D'), 0.65);
     birches.forEach((item, i) => {
       const y = treeGroundAt(item.x, item.z, item.size);
+      const birchBase = Math.max(0.84, item.size * 1.16);
+      const hHash = Math.abs(Math.sin(item.x * 0.193 + item.z * 0.271 + i * 1.53));
+      const wHash = Math.abs(Math.cos(item.x * 0.229 - item.z * 0.163 + i * 1.91));
+      const scaleY = birchBase * (0.82 + hHash * 0.38);
+      const scaleXZ = birchBase * (0.84 + wHash * 0.30);
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.setScalar(Math.max(1.02, item.size * 1.16));
+      dummy.scale.set(scaleXZ, scaleY, scaleXZ);
       dummy.updateMatrix();
       const mat4 = dummy.matrix.clone();
 
-      trunkEntries.push({ geoIndex: 0, matrix: mat4, color: whiteCol });
-      col.copy(baseBirch).offsetHSL(((i % 4) - 1.5) * 0.02, 0, ((i % 3) - 1) * 0.05);
+      const barkShade = 0.91 + ((wHash * 0.65 + (i % 4) * 0.25) % 1) * 0.14;
+      const birchBarkTint = new THREE.Color(barkShade, barkShade * 0.99, barkShade * 0.97);
+      trunkEntries.push({ geoIndex: 0, matrix: mat4, color: birchBarkTint });
+      const hueJitter = ((i % 7) - 3) * 0.018;
+      const lightJitter = (hHash - 0.46) * 0.15 + ((i % 5) - 2) * 0.036;
+      col.copy(baseBirch).offsetHSL(hueJitter, (wHash - 0.5) * 0.08, lightJitter);
       leafEntries.push(
         { geoIndex: 0, matrix: mat4, color: blendInstColor(col, birchCanopyTintW) },
-        { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.018, 0, 0.045), birchCanopyTintW) },
-        { geoIndex: 2, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(-0.012, 0, -0.02), birchCanopyTintW) },
-        { geoIndex: 3, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.024, 0, 0.075), birchCanopyTintW) }
+        { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.018, 0, 0.05), birchCanopyTintW) },
+        { geoIndex: 2, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(-0.012, 0, -0.025), birchCanopyTintW) },
+        { geoIndex: 3, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.024, 0, 0.08), birchCanopyTintW) }
       );
       treeMeta.push({ x: item.x, y, z: item.z, item, colorHex: `#${col.getHexString()}` });
     });
@@ -1771,18 +1793,31 @@ export function createScatterBuildPlan(
       new THREE.Color(biome.ground).lerp(new THREE.Color('#53A043'), 0.58),
       new THREE.Color(biome.ground).lerp(new THREE.Color('#97BF4D'), 0.45),
     ];
+    const deadSwampGrassPalette = [
+      new THREE.Color('#7C6636'),
+      new THREE.Color('#967D46'),
+      new THREE.Color('#68542C'),
+      new THREE.Color('#AD9458'),
+    ];
 
+    const terrainWorldRadius = getTerrainRadius(terrain);
     tallGrasses.forEach((item, i) => {
       const { y } = groundAt(item.x, item.z, 0.22);
+      const inSwamp =
+        terrainWorldRadius >= 580 &&
+        Math.hypot((item.x + 372) / 168, (item.z - 226) / 182) < 1.0;
       dummy.position.set(item.x, y, item.z);
       dummy.rotation.set(0, item.rotation, 0);
-      const sx = item.size * (0.9 + ((i * 7) % 5) * 0.06);
-      const sy = item.size * (0.85 + ((i * 11) % 6) * 0.08);
+      const sx = item.size * 0.72 * (0.9 + ((i * 7) % 5) * 0.06);
+      const sy = item.size * 0.68 * (0.85 + ((i * 11) % 6) * 0.08);
       dummy.scale.set(sx, sy, sx);
       dummy.updateMatrix();
       const mat4 = dummy.matrix.clone();
 
-      col.copy(grassPalette[i % grassPalette.length]).offsetHSL(((i % 5) - 2) * 0.012, 0.02, ((i % 3) - 1) * 0.032);
+      const activePalette = inSwamp ? deadSwampGrassPalette : grassPalette;
+      col
+        .copy(activePalette[i % activePalette.length])
+        .offsetHSL(((i % 5) - 2) * 0.012, inSwamp ? -0.02 : 0.02, ((i % 3) - 1) * 0.032);
       entries.push(
         { geoIndex: 0, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(-0.008, 0.02, -0.045), grassTintW) },
         { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.015, 0.01, 0.05), grassTintW) }
@@ -2006,6 +2041,73 @@ export function createScatterBuildPlan(
           batchedEntries: [styledBatch.entryRefs[idx]],
         });
       });
+    }
+
+    // Sculpted overhang rock chunks jutting outward from terraced mountain & crag shelf lips
+    const overhangEntries: BatchInstanceSpec[] = [];
+    const overhangPatternTex = getOrCreateRockPatternTexture('stratified', '#6E7A8A', '#4B5565', 0.62);
+    const overhangMat = makeBatchMat({
+      color: '#FFFFFF',
+      roughness: 0.88,
+      diffuseRoughness: 0.92,
+      map: overhangPatternTex,
+      slot: 'rocks',
+      preserveFlatShading: false,
+    });
+    const overhangTintW = slotTintWeight('rocks', 0.16);
+    const worldRad = Math.max(24, getTerrainRadius(terrain));
+    // Sample candidate points along elevated mountain flanks & terraced crag ledges
+    const candidateOverhangCount = 96;
+    for (let oi = 0; oi < candidateOverhangCount; oi++) {
+      const h1 = Math.sin(oi * 19.37 + 3.17) * 43758.5453;
+      const r1 = h1 - Math.floor(h1);
+      const h2 = Math.sin(oi * 61.83 + 7.41) * 29432.173;
+      const r2 = h2 - Math.floor(h2);
+      // Focus 75% along northern alpine spine & foothills, 25% around southern crag shoulders
+      const ox =
+        oi % 4 === 0
+          ? -86 + (r1 - 0.5) * 68
+          : (r1 - 0.5) * worldRad * 1.48;
+      const oz =
+        oi % 4 === 0
+          ? 50 + (r2 - 0.5) * 54
+          : -55 - r2 * (worldRad * 0.72);
+      if (Math.abs(ox) > worldRad - 12 || Math.abs(oz) > worldRad - 12) continue;
+      const oy = sampleTerrainHeight(terrain, ox, oz);
+      if (oy < 5.2 || oy > 42.0) continue;
+      const eps = 1.6;
+      const dhx = sampleTerrainHeight(terrain, ox + eps, oz) - sampleTerrainHeight(terrain, ox - eps, oz);
+      const dhz = sampleTerrainHeight(terrain, ox, oz + eps) - sampleTerrainHeight(terrain, ox, oz - eps);
+      const slopeGrad = Math.hypot(dhx, dhz) / (2 * eps);
+      if (slopeGrad < 0.26) continue;
+      // Orient +Z cantilever outward down the slope face
+      const downhillYaw = Math.atan2(-dhx, -dhz) + (r1 - 0.5) * 0.24;
+      const chunkScale = 1.15 + (oi % 5) * 0.32 + Math.min(0.85, (oy - 5.0) * 0.04);
+      dummy.position.set(ox, oy - 0.18 * chunkScale, oz);
+      dummy.rotation.set(-0.08, downhillYaw, (r2 - 0.5) * 0.12);
+      dummy.scale.set(chunkScale * (0.95 + r1 * 0.25), chunkScale * (0.85 + r2 * 0.22), chunkScale * (1.05 + r1 * 0.3));
+      dummy.updateMatrix();
+      const strataTone = 0.82 + ((oi % 4) - 1.5) * 0.06;
+      overhangEntries.push({
+        geoIndex: oi % 2,
+        matrix: dummy.matrix.clone(),
+        color: blendInstColor(col.setRGB(strataTone * 0.96, strataTone * 0.98, Math.min(1, strataTone * 1.04)), overhangTintW),
+      });
+    }
+    if (overhangEntries.length > 0) {
+      const overhangGeoA = buildSculptedOverhangChunkGeometry(29, 1.28, true);
+      const overhangGeoB = buildSculptedOverhangChunkGeometry(67, 1.22, true);
+      const overhangBatch = buildBatchedGeometryInstances({
+        geometries: [
+          normalizeGeometryForBatch(overhangGeoA, 0, 0),
+          normalizeGeometryForBatch(overhangGeoB, 0, 0),
+        ],
+        material: overhangMat,
+        entries: overhangEntries,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      addBatchMeshes(overhangBatch.batchedMesh);
     }
       },
     });

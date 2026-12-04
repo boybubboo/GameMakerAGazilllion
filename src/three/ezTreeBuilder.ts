@@ -33,6 +33,7 @@ import type {
 import { attachBotwPainterlyShader } from './botwStyleUtils';
 import { applyWorldSnowRgbTsl } from './snowWeatherSystem';
 import { applyHsvShiftLinearTsl, safeMaterialReference, upgradeToNodeMaterial } from './nodeMaterialUtils';
+import { buildTreeMossMesh } from './treeBaseBuilder';
 import { getTerrainTextureAtlas } from './proceduralTextures';
 import { deriveNormalMapFromImageTexture } from './treeBarkTextures';
 import {
@@ -984,6 +985,29 @@ export function buildEzTreeGroup(
     leavesMesh.receiveShadow = !puffsAlreadyCastShadow;
     leavesMesh.userData.paintPart = 'leaves';
     root.add(leavesMesh);
+  }
+
+  // 3. Optional 3D Velvety Tree Moss Cushions along trunk & primary boughs
+  const ezTrunkCurve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0, 0, 0),
+    new THREE.Vector3(0, skeleton.trunkTopY * 0.5, 0),
+    new THREE.Vector3(0, skeleton.trunkTopY, 0),
+  ]);
+  const ezRBottom = Math.max(0.18, (config.trunkThickness ?? 1.0) * 0.34);
+  const ezRTop = Math.max(0.08, ezRBottom * (config.trunkTaper ?? 0.45));
+  const ezMossMesh = buildTreeMossMesh({
+    config,
+    treeKey,
+    style,
+    trunkCurve: ezTrunkCurve,
+    rBottom: ezRBottom,
+    rTop: ezRTop,
+    branchAnchors: skeleton.branchAnchors,
+    detail: opts?.detail ?? 'studio',
+    previewIndex: treeKey === 'studio_tree_0' ? 0 : undefined,
+  });
+  if (ezMossMesh) {
+    root.add(ezMossMesh);
   }
 
   return {

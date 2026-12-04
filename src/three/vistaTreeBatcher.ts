@@ -469,11 +469,11 @@ function buildVolumetricVistaTreeGeometries(
   const crownCenter = new THREE.Vector3(0, canopyMinY + canopySpanY * 0.48, 0);
 
   if (isPineLike) {
-    // 1. Sturdy tapered conifer trunk extending well into the bough tiers
-    const trunkTopY = canopyMinY + canopySpanY * 0.68;
+    // 1. Sturdy tapered conifer trunk extending through all bough tiers to the apex crown
+    const trunkTopY = canopyMinY + canopySpanY * 0.94;
     const trunkH = Math.max(1.6, trunkTopY - rootAnchorY);
     const trunkCyl = new THREE.CylinderGeometry(
-      trunkRadius * 0.24,
+      trunkRadius * 0.12,
       trunkRadius * 1.18,
       trunkH,
       7,
@@ -818,94 +818,321 @@ export function buildVistaTreeSpeciesInstancedGroup(opts: {
   const barkMap = isBirchLike ? atlas.birchBark : isPineLike ? atlas.pineBark : atlas.oakBark;
   const leafMap = isBirchLike ? atlas.birchLeaves : isPineLike ? atlas.pineLeaves : atlas.oakLeaves;
 
-  const trunkMat = new THREE.MeshStandardMaterial({
-    color: '#FFFFFF',
-    vertexColors: true,
-    map: barkMap,
-    roughness: isBirchLike ? 0.84 : 0.9,
-    metalness: 0.0,
-    envMapIntensity: 0.42,
-  });
-
-  const foliageMat = new THREE.MeshStandardMaterial({
-    color: '#FFFFFF',
-    vertexColors: true,
-    map: leafMap,
-    roughness: 0.86,
-    metalness: 0.0,
-    envMapIntensity: 0.34,
-  });
-
-  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, placements.length);
-  trunkInst.castShadow = false;
-  trunkInst.receiveShadow = false;
-  trunkInst.frustumCulled = false;
-
-  const foliageInst = new THREE.InstancedMesh(foliageGeo, foliageMat, placements.length);
-  foliageInst.castShadow = false;
-  foliageInst.receiveShadow = false;
-  foliageInst.frustumCulled = false;
+  // Render 100% of vista trees as 3D volumetric low-poly meshes so distant ring has zero flat billboard cards or rectangular cutouts
+  const nearPlacements: VistaTreePlacement[] = placements;
+  const farCardPlacements: VistaTreePlacement[] = [];
 
   const dummy = new THREE.Object3D();
   const instTint = new THREE.Color();
+  const botwCache = new Map<THREE.Material, THREE.Material>();
 
-  for (let i = 0; i < placements.length; i++) {
-    const p = placements[i];
-    const baseS = p.s * treeScaleMultiplier;
-    // Subtle organic aspect ratio variation so distant groves feel natural and non-repetitive
-    const xzVar = 0.93 + ((i * 13) % 7) * 0.025;
-    const yVar = 0.9 + ((i * 17) % 9) * 0.028;
+  if (nearPlacements.length > 0) {
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      map: barkMap,
+      roughness: isBirchLike ? 0.84 : 0.9,
+      metalness: 0.0,
+      envMapIntensity: 0.42,
+    });
 
-    dummy.position.set(p.x, p.y, p.z);
-    dummy.rotation.set(0, p.rot, 0);
-    dummy.scale.set(baseS * xzVar, baseS * yVar, baseS * xzVar);
-    dummy.updateMatrix();
+    const foliageMat = new THREE.MeshStandardMaterial({
+      color: '#FFFFFF',
+      vertexColors: true,
+      map: leafMap,
+      roughness: 0.86,
+      metalness: 0.0,
+      envMapIntensity: 0.34,
+    });
 
-    trunkInst.setMatrixAt(i, dummy.matrix);
-    foliageInst.setMatrixAt(i, dummy.matrix);
+    const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, nearPlacements.length);
+    trunkInst.castShadow = false;
+    trunkInst.receiveShadow = false;
+    trunkInst.frustumCulled = false;
 
-    const barkShade = 0.9 + (i % 5) * 0.04;
-    instTint.setRGB(barkShade, barkShade, barkShade);
-    trunkInst.setColorAt(i, instTint);
+    const foliageInst = new THREE.InstancedMesh(foliageGeo, foliageMat, nearPlacements.length);
+    foliageInst.castShadow = false;
+    foliageInst.receiveShadow = false;
+    foliageInst.frustumCulled = false;
 
-    const leafShade = 0.89 + ((i * 7) % 6) * 0.04;
-    const warmBias = ((i % 3) - 1) * 0.03;
-    instTint.setRGB(
-      THREE.MathUtils.clamp(leafShade + warmBias, 0.78, 1.14),
-      THREE.MathUtils.clamp(leafShade, 0.78, 1.14),
-      THREE.MathUtils.clamp(leafShade - warmBias * 0.65, 0.78, 1.14)
+    for (let i = 0; i < nearPlacements.length; i++) {
+      const p = nearPlacements[i];
+      const baseS = p.s * treeScaleMultiplier;
+      const xzVar = 0.93 + ((i * 13) % 7) * 0.025;
+      const yVar = 0.9 + ((i * 17) % 9) * 0.028;
+
+      dummy.position.set(p.x, p.y, p.z);
+      dummy.rotation.set(0, p.rot, 0);
+      dummy.scale.set(baseS * xzVar, baseS * yVar, baseS * xzVar);
+      dummy.updateMatrix();
+
+      trunkInst.setMatrixAt(i, dummy.matrix);
+      foliageInst.setMatrixAt(i, dummy.matrix);
+
+      const barkShade = 0.9 + (i % 5) * 0.04;
+      instTint.setRGB(barkShade, barkShade, barkShade);
+      trunkInst.setColorAt(i, instTint);
+
+      const leafShade = 0.89 + ((i * 7) % 6) * 0.04;
+      const warmBias = ((i % 3) - 1) * 0.03;
+      instTint.setRGB(
+        THREE.MathUtils.clamp(leafShade + warmBias, 0.78, 1.14),
+        THREE.MathUtils.clamp(leafShade, 0.78, 1.14),
+        THREE.MathUtils.clamp(leafShade - warmBias * 0.65, 0.78, 1.14)
+      );
+      foliageInst.setColorAt(i, instTint);
+    }
+
+    trunkInst.instanceMatrix.needsUpdate = true;
+    if (trunkInst.instanceColor) trunkInst.instanceColor.needsUpdate = true;
+    foliageInst.instanceMatrix.needsUpdate = true;
+    if (foliageInst.instanceColor) foliageInst.instanceColor.needsUpdate = true;
+
+    applyBotwStyleToObject(
+      trunkInst,
+      style,
+      {
+        isFoliage: false,
+        rimStrengthScale: 0.72,
+        shadowLiftScale: 0.85,
+      },
+      botwCache
     );
-    foliageInst.setColorAt(i, instTint);
+    applyBotwStyleToObject(
+      foliageInst,
+      style,
+      {
+        isFoliage: true,
+        isEvergreen: isPineLike,
+        rimStrengthScale: 0.82,
+        shadowLiftScale: 0.88,
+      },
+      botwCache
+    );
+
+    resultGroup.add(trunkInst, foliageInst);
+  } else {
+    trunkGeo.dispose();
+    foliageGeo.dispose();
   }
 
-  trunkInst.instanceMatrix.needsUpdate = true;
-  if (trunkInst.instanceColor) trunkInst.instanceColor.needsUpdate = true;
-  foliageInst.instanceMatrix.needsUpdate = true;
-  if (foliageInst.instanceColor) foliageInst.instanceColor.needsUpdate = true;
 
-  const botwCache = new Map<THREE.Material, THREE.Material>();
-  applyBotwStyleToObject(
-    trunkInst,
-    style,
-    {
-      isFoliage: false,
-      rimStrengthScale: 0.72,
-      shadowLiftScale: 0.85,
-    },
-    botwCache
-  );
-  applyBotwStyleToObject(
-    foliageInst,
-    style,
-    {
-      isFoliage: true,
-      isEvergreen: isPineLike,
-      rimStrengthScale: 0.82,
-      shadowLiftScale: 0.88,
-    },
-    botwCache
-  );
 
-  resultGroup.add(trunkInst, foliageInst);
   return resultGroup;
 }
+
+const vistaCardTexCache = new Map<string, THREE.Texture>();
+
+/**
+ * Builds a 4-triangle crossed flat card LOD geometry (two intersecting vertical cards at 90 degrees
+ * anchored at y = 0) with upward-biased normals for soft painterly distant lighting.
+ */
+export function buildVistaFlatCardGeometry(width: number, height: number): THREE.BufferGeometry {
+  const hw = width * 0.5;
+  const positions = new Float32Array([
+    // Card A (X-Y plane)
+    -hw, 0, 0,
+     hw, 0, 0,
+     hw, height, 0,
+    -hw, 0, 0,
+     hw, height, 0,
+    -hw, height, 0,
+    // Card B (Z-Y plane, 90 deg crossed)
+    0, 0, -hw,
+    0, 0,  hw,
+    0, height,  hw,
+    0, 0, -hw,
+    0, height,  hw,
+    0, height, -hw,
+  ]);
+  const uvs = new Float32Array([
+    0, 0, 1, 0, 1, 1,
+    0, 0, 1, 1, 0, 1,
+    0, 0, 1, 0, 1, 1,
+    0, 0, 1, 1, 0, 1,
+  ]);
+  // Upward-tilted smooth dome normals so flat cards never show harsh X-cross seams
+  const normals = new Float32Array([
+    -0.25, 0.88, 0.4,  0.25, 0.88, 0.4,  0.25, 0.94, 0.25,
+    -0.25, 0.88, 0.4,  0.25, 0.94, 0.25, -0.25, 0.94, 0.25,
+     0.4, 0.88, -0.25, 0.4, 0.88,  0.25,  0.25, 0.94, 0.25,
+     0.4, 0.88, -0.25, 0.25, 0.94, 0.25,  0.25, 0.94, -0.25,
+  ]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function getOrCreateVistaTreeCardTexture(
+  isPineLike: boolean,
+  isBirchLike: boolean,
+  aesthetics: SampledTreeAesthetics
+): THREE.Texture {
+  const midColor = aesthetics.canopyBottomColor.clone().lerp(aesthetics.canopyTopColor, 0.5);
+  const leafHex = midColor.getHexString();
+  const trunkHex = aesthetics.barkColor.getHexString();
+  const key = `${isPineLike ? 'pine' : isBirchLike ? 'birch' : 'oak'}|${leafHex}|${trunkHex}`;
+  const cached = vistaCardTexCache.get(key);
+  if (cached) return cached;
+
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array(16 * 16 * 4);
+    for (let i = 0; i < 16 * 16; i++) {
+      data[i * 4] = Math.round(midColor.r * 255);
+      data[i * 4 + 1] = Math.round(midColor.g * 255);
+      data[i * 4 + 2] = Math.round(midColor.b * 255);
+      data[i * 4 + 3] = 255;
+    }
+    const fallback = new THREE.DataTexture(data, 16, 16, THREE.RGBAFormat);
+    fallback.colorSpace = THREE.SRGBColorSpace;
+    fallback.needsUpdate = true;
+    vistaCardTexCache.set(key, fallback);
+    return fallback;
+  }
+
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    // Draw trunk silhouette in lower center
+    ctx.fillStyle = `#${trunkHex}`;
+    const trunkW = isBirchLike ? 7 : isPineLike ? 9 : 12;
+    const trunkH = isPineLike ? 42 : 52;
+    ctx.fillRect(size * 0.5 - trunkW * 0.5, size - trunkH, trunkW, trunkH);
+
+    const deepHex = `#${aesthetics.canopyBottomColor.getHexString()}`;
+    const midHex = `#${midColor.getHexString()}`;
+    const tipHex = `#${aesthetics.canopyTopColor.getHexString()}`;
+
+    if (isPineLike) {
+      // Layered spire tiers for conifer flat card
+      const tiers = [
+        { yTop: 8, yBot: 46, halfW: 24, col: tipHex },
+        { yTop: 26, yBot: 68, halfW: 36, col: midHex },
+        { yTop: 48, yBot: 92, halfW: 46, col: midHex },
+        { yTop: 68, yBot: 110, halfW: 52, col: deepHex },
+      ];
+      for (const t of tiers) {
+        ctx.fillStyle = t.col;
+        ctx.beginPath();
+        ctx.moveTo(size * 0.5, t.yTop);
+        ctx.lineTo(size * 0.5 + t.halfW, t.yBot);
+        ctx.lineTo(size * 0.5 - t.halfW, t.yBot);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else {
+      // Painterly multi-lobe crown silhouette for oak & birch flat cards
+      const lobes = isBirchLike
+        ? [
+            { cx: 64, cy: 64, rx: 32, ry: 28, col: deepHex },
+            { cx: 48, cy: 52, rx: 25, ry: 24, col: midHex },
+            { cx: 79, cy: 54, rx: 24, ry: 23, col: midHex },
+            { cx: 64, cy: 34, rx: 28, ry: 24, col: tipHex },
+          ]
+        : [
+            { cx: 64, cy: 68, rx: 44, ry: 26, col: deepHex },
+            { cx: 42, cy: 54, rx: 32, ry: 25, col: midHex },
+            { cx: 86, cy: 55, rx: 31, ry: 24, col: midHex },
+            { cx: 64, cy: 38, rx: 38, ry: 26, col: tipHex },
+          ];
+      for (const l of lobes) {
+        ctx.fillStyle = l.col;
+        ctx.beginPath();
+        ctx.ellipse(l.cx, l.cy, l.rx, l.ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  vistaCardTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * Builds flat card LODs for distant ring rock crags beyond the inner 3D ring.
+ */
+export function buildVistaRockFlatCardInstancedMesh(
+  placements: VistaTreePlacement[],
+  style: VisualStyleId
+): THREE.InstancedMesh {
+  const cardGeo = buildVistaFlatCardGeometry(2.6, 2.2);
+  let rockCardTex = vistaCardTexCache.get('vista_rock_card');
+  if (!rockCardTex) {
+    if (typeof document === 'undefined') {
+      const data = new Uint8Array(16 * 16 * 4).fill(180);
+      rockCardTex = new THREE.DataTexture(data, 16, 16, THREE.RGBAFormat);
+      rockCardTex.needsUpdate = true;
+    } else {
+      const size = 96;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#6A788E';
+        ctx.beginPath();
+        ctx.moveTo(10, 92);
+        ctx.lineTo(22, 34);
+        ctx.lineTo(48, 12);
+        ctx.lineTo(76, 28);
+        ctx.lineTo(88, 92);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#8999B0';
+        ctx.beginPath();
+        ctx.moveTo(22, 34);
+        ctx.lineTo(48, 12);
+        ctx.lineTo(56, 54);
+        ctx.lineTo(18, 68);
+        ctx.closePath();
+        ctx.fill();
+      }
+      rockCardTex = new THREE.CanvasTexture(canvas);
+      rockCardTex.colorSpace = THREE.SRGBColorSpace;
+      rockCardTex.needsUpdate = true;
+    }
+    vistaCardTexCache.set('vista_rock_card', rockCardTex);
+  }
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: '#FFFFFF',
+    map: rockCardTex,
+    alphaTest: 0.42,
+    side: THREE.DoubleSide,
+    roughness: 0.9,
+  });
+  const inst = new THREE.InstancedMesh(cardGeo, mat, placements.length);
+  inst.name = 'VistaRockFlatCardLOD';
+  inst.castShadow = false;
+  inst.receiveShadow = false;
+  inst.frustumCulled = false;
+
+  const dummy = new THREE.Object3D();
+  const tint = new THREE.Color();
+  for (let i = 0; i < placements.length; i++) {
+    const p = placements[i];
+    dummy.position.set(p.x, p.y, p.z);
+    dummy.rotation.set(0, Math.atan2(-p.x, -p.z) + (i % 3) * 0.15, 0);
+    dummy.scale.setScalar(p.s);
+    dummy.updateMatrix();
+    inst.setMatrixAt(i, dummy.matrix);
+    const t = 0.62 + (i % 4) * 0.04;
+    tint.setRGB(t * 0.88, t * 0.95, Math.min(1, t * 1.08));
+    inst.setColorAt(i, tint);
+  }
+  inst.instanceMatrix.needsUpdate = true;
+  if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  applyBotwStyleToObject(inst, style, { rimStrengthScale: 0.72, shadowLiftScale: 0.88 });
+  return inst;
+}
+

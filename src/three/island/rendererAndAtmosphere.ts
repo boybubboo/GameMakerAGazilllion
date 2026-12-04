@@ -1843,15 +1843,32 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
           const distBlend = mix(litCloud, uHorizon, float(1.0).sub(horizonFade).mul(0.52));
           col.assign(mix(col, distBlend, clamp(alpha, 0.0, 0.94)));
 
-          // High-altitude feathery cirrus wisps above cumulus layer
+          // Layered moving clouds: Secondary mid-altitude stratocumulus deck drifting at parallax speed & angle
+          If(dir.y.greaterThan(0.03).and(uStormFactor.lessThan(0.92)), () => {
+            const midDeckUV = vec2(dir.x, dir.z)
+              .div(dir.y.add(heightProj.mul(1.42)))
+              .mul(uvScale.mul(1.36))
+              .add(vec2(drift.x.mul(0.64).add(4.7), drift.y.negate().mul(0.52).add(2.3)));
+            const midNoise = skyFbmCloudTsl(midDeckUV);
+            const midMask = smoothstep(threshold.add(0.08), threshold.add(featherSpan.mul(0.92)).add(0.08), midNoise);
+            const midFade = smoothstep(0.03, 0.26, dir.y).mul(float(1.0).sub(cloudMask.mul(0.75)));
+            const midDeckCol = mix(
+              mix(uCloudColor.mul(0.76), uMidSky.mul(0.88), 0.38),
+              mix(uCloudColor.mul(1.04), uSunColor, 0.18),
+              smoothstep(0.32, 0.78, midNoise)
+            );
+            col.assign(mix(col, midDeckCol, clamp(midMask.mul(midFade).mul(uCloudOpacity).mul(0.54), 0.0, 0.78)));
+          });
+
+          // High-altitude feathery cirrus wisps above cumulus & stratocumulus layers
           If(dir.y.greaterThan(0.08).and(uStormFactor.lessThan(0.75)), () => {
             const cirrusUV = vec2(dir.x, dir.z).div(dir.y.add(0.45)).mul(2.15).add(vec2(drift.x.mul(0.48), drift.y.mul(0.28)));
             const shearUV = vec2(cirrusUV.x.mul(0.52).add(cirrusUV.y.mul(0.85)), cirrusUV.y.mul(2.85).sub(cirrusUV.x.mul(1.15)));
             const cNoise = skyValueNoiseTsl(shearUV);
-            const cStreak = smoothstep(0.56, 0.88, cNoise);
+            const cStreak = smoothstep(0.52, 0.86, cNoise);
             const cFade = smoothstep(0.08, 0.34, dir.y).mul(float(1.0).sub(uStormFactor));
             const cirrusCol = mix(uCloudColor, uSunColor, 0.25);
-            col.assign(mix(col, cirrusCol, cStreak.mul(cFade).mul(uCloudOpacity).mul(0.28)));
+            col.assign(mix(col, cirrusCol, cStreak.mul(cFade).mul(uCloudOpacity).mul(0.34)));
           });
         }
       );
@@ -2056,23 +2073,30 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
       uTime: uCloudTime,
     };
 
-    const totalClouds = 36;
+    const totalClouds = 42;
     for (let i = 0; i < totalClouds; i++) {
-      const baseAngle = (i / totalClouds) * Math.PI * 2 + (i % 3) * 0.11;
+      const baseAngle = (i / totalClouds) * Math.PI * 2 + (i % 3) * 0.14;
       const band = i % 3;
       const radius =
-        (band === 0 ? 130 + (i % 5) * 18 : band === 1 ? 228 + (i % 7) * 16 : 330 + (i % 5) * 18) *
+        (band === 0 ? 124 + (i % 5) * 18 : band === 1 ? 224 + (i % 7) * 18 : 335 + (i % 5) * 20) *
         radiusScale;
       const baseY =
-        (band === 0 ? 48 + (i % 4) * 7 : band === 1 ? 64 + (i % 5) * 7 : 78 + (i % 4) * 8) *
+        (band === 0 ? 44 + (i % 4) * 6 : band === 1 ? 66 + (i % 5) * 7 : 86 + (i % 4) * 9) *
         radiusScale;
       const baseScale =
-        (band === 0 ? 2.4 + (i % 3) * 0.6 : band === 1 ? 3.3 + (i % 3) * 0.8 : 4.2 + (i % 4) * 0.75) *
+        (band === 0 ? 2.5 + (i % 3) * 0.65 : band === 1 ? 3.5 + (i % 3) * 0.85 : 4.5 + (i % 4) * 0.8) *
         radiusScale;
       const priority = (i * 0.61803398875) % 1;
+      // Layered moving clouds: distinct parallax drift speed per altitude deck (low deck faster, high deck stately)
+      const deckDriftSpeed =
+        band === 0
+          ? 0.0074 + (i % 4) * 0.0019
+          : band === 1
+          ? 0.0052 + (i % 4) * 0.0014
+          : 0.0036 + (i % 4) * 0.0011;
 
       const cloud = createFacetedCloudMesh(cloudMat, i);
-      cloud.scale.setScalar(baseScale);
+      cloud.scale.set(baseScale * 1.12, baseScale * (band === 2 ? 0.78 : 0.92), baseScale);
       cloud.position.set(Math.cos(baseAngle) * radius, baseY, Math.sin(baseAngle) * radius);
       cloud.rotation.y = -baseAngle + Math.PI * 0.5;
       cloud.userData = {
@@ -2082,7 +2106,7 @@ export function ensureSkyDome(scene: THREE.Scene, radiusScale = 1.0) {
         baseScale,
         band,
         priority,
-        driftSpeed: 0.0052 + (i % 4) * 0.0017,
+        driftSpeed: deckDriftSpeed,
         bobPhase: i * 0.9,
       };
       cloudsGroup.add(cloud);

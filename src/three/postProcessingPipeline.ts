@@ -592,6 +592,20 @@ export class PostProcessingPipeline {
 
           col.assign(col.mul(transmittance).add(fogAccum));
         });
+
+        // Blue, hazy distant layers: painterly Rayleigh blue aerial perspective across mid & far ridges
+        If(isSky.not(), () => {
+          const midLayerHaze = smoothstep(float(48.0), float(145.0), hitDist).mul(0.24);
+          const farLayerHaze = smoothstep(float(125.0), float(340.0), hitDist).mul(0.38);
+          const ridgeBand = smoothstep(float(-2.0), float(28.0), hitWorld.y);
+          const blueHazeTone = mix(
+            vec3(0.46, 0.66, 0.92),
+            mix(uVolFogColor, vec3(0.56, 0.76, 0.98), 0.62),
+            ridgeBand
+          );
+          const totalBlueHaze = clamp(midLayerHaze.add(farLayerHaze), 0.0, 0.58);
+          col.assign(mix(col, blueHazeTone, totalBlueHaze));
+        });
       });
 
       // 0d. Depth-Occluded Volumetric Sun Shafts (6-tap gentle-dithered radial scatter toward sun)
@@ -729,7 +743,7 @@ export class PostProcessingPipeline {
       // 3. Linear -> sRGB encoding
       col.assign(linearToSrgbTsl(col));
 
-      // 4. Perceptual sRGB Color Grading
+      // 4. Painterly Perceptual sRGB Color Grading (using AgX + split-tone grade pass)
       If(uGradeEnabled.greaterThan(0.5), () => {
         const wb = vec3(
           float(1.0).add(uTemperature.mul(0.22)).add(uTint.mul(0.12)),
@@ -738,18 +752,36 @@ export class PostProcessingPipeline {
         );
         col.assign(clamp(col.mul(wb), 0.0, 1.0));
 
+        // Soft painterly S-curve contrast that preserves velvety shadow detail and creamy AgX highlights
         const cFactor = float(1.0).add(uContrast.mul(1.15));
-        col.assign(clamp(col.sub(0.5).mul(cFactor).add(0.5), 0.0, 1.0));
+        const contrasted = clamp(col.sub(0.5).mul(cFactor).add(0.5), 0.0, 1.0);
+        const softS = contrasted.mul(contrasted).mul(vec3(3.0).sub(contrasted.mul(2.0)));
+        col.assign(mix(contrasted, softS, 0.22));
 
         const luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-        col.assign(clamp(mix(vec3(luma, luma, luma), col, float(1.0).add(uSaturation)), 0.0, 1.0));
+        // Vibrance-weighted painterly saturation boost (enriches midtone foliage & sky without clipping skin/highlights)
+        const maxCh = max(col.r, max(col.g, col.b));
+        const minCh = min(col.r, min(col.g, col.b));
+        const chroma = maxCh.sub(minCh);
+        const vibranceWeight = float(1.0).add(float(1.0).sub(chroma).mul(0.24));
+        col.assign(clamp(mix(vec3(luma, luma, luma), col, float(1.0).add(uSaturation.mul(vibranceWeight))), 0.0, 1.0));
 
         const shadowMask = float(1.0).sub(smoothstep(0.0, 0.58, luma));
+        const midMask = smoothstep(0.18, 0.52, luma).mul(float(1.0).sub(smoothstep(0.52, 0.88, luma)));
         const highlightMask = smoothstep(0.42, 1.0, luma);
-        const shadowShift = vec3(-0.14, 0.02, 0.22).mul(uShadowsCoolness);
-        const highlightShift = vec3(0.22, 0.1, -0.14).mul(uHighlightsWarmth);
+        // Cool cerulean-indigo shadow lift + golden-ochre sunlit highlights
+        const shadowShift = vec3(-0.14, 0.03, 0.24).mul(uShadowsCoolness);
+        const midPainterlyShift = vec3(0.02, 0.025, -0.01).mul(uHighlightsWarmth.mul(0.45));
+        const highlightShift = vec3(0.22, 0.11, -0.14).mul(uHighlightsWarmth);
         col.assign(
-          clamp(col.add(shadowShift.mul(shadowMask)).add(highlightShift.mul(highlightMask)), 0.0, 1.0)
+          clamp(
+            col
+              .add(shadowShift.mul(shadowMask))
+              .add(midPainterlyShift.mul(midMask))
+              .add(highlightShift.mul(highlightMask)),
+            0.0,
+            1.0
+          )
         );
       });
 

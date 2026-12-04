@@ -9,9 +9,11 @@ import type {
   LevelEntity,
   RockScatterStyleConfig,
   RockSizeClass,
+  StylizedCanopyConfig,
   TerrainBrush,
   TerrainBrushFalloff,
   TerrainData,
+  TreeMossConfig,
   WaterBodyConfig,
   WaterBodyKind,
 } from '../types/maker';
@@ -44,14 +46,18 @@ import {
   type WorldBuilderSessionSnapshot,
   type WorldInteractionMode,
   applyCavePresetToGrotto,
+  applyTreeMossToForestScatter,
   applyWaterArchetypeToBody,
   buildStampScatterItems,
+  clearTreeMossInRadius,
   cloneFxEntitiesForUndo,
   cloneTerrainForUndo,
   computePlacementElevation,
   createAndCarveWaterBodyAt,
   createBuilderHistory,
   createDefaultInGameRockStyle,
+  createDefaultInGameTreeMossConfig,
+  paintTreeMossInRadius,
   patchGrassFieldConfig,
   popBuilderRedo,
   popBuilderUndo,
@@ -85,6 +91,7 @@ export interface InGameWorldBuilderHudState {
   caveXRay: boolean;
   clayView: boolean;
   rockStyle: RockScatterStyleConfig;
+  treeMossConfig: Required<TreeMossConfig>;
   canUndo: boolean;
   canRedo: boolean;
   dirtyEditCount: number;
@@ -399,9 +406,11 @@ export class InGameWorldBuilderRuntime {
   private caveXRay = false;
   private clayView = false;
   private rockStyle: RockScatterStyleConfig = createDefaultInGameRockStyle();
+  private treeMossConfig: Required<TreeMossConfig> = createDefaultInGameTreeMossConfig();
 
   private workingTerrain: TerrainData;
   private workingGrassConfig: GrassFieldConfig;
+  private workingCanopyEngine: StylizedCanopyConfig | undefined;
   private workingFxEntities: LevelEntity[];
   private fxRuntimeMap = new Map<string, FxEmitterRuntime>();
   private history: WorldBuilderHistoryState = createBuilderHistory(30);
@@ -450,6 +459,25 @@ export class InGameWorldBuilderRuntime {
       cloneTerrainForUndo(opts.activeLevel.terrain ?? ({} as TerrainData))
     );
     this.workingGrassConfig = patchGrassFieldConfig(opts.activeLevel.grass, {});
+    this.workingCanopyEngine = opts.activeLevel.canopyEngine
+      ? (JSON.parse(JSON.stringify(opts.activeLevel.canopyEngine)) as StylizedCanopyConfig)
+      : undefined;
+    if (this.workingCanopyEngine) {
+      this.treeMossConfig = {
+        ...this.treeMossConfig,
+        placement: this.workingCanopyEngine.mossPlacement ?? this.treeMossConfig.placement,
+        thickness: this.workingCanopyEngine.mossThickness ?? this.treeMossConfig.thickness,
+        density: this.workingCanopyEngine.mossDensity ?? this.treeMossConfig.density,
+        heightReach: this.workingCanopyEngine.mossHeightReach ?? this.treeMossConfig.heightReach,
+        color: this.workingCanopyEngine.mossColor ?? this.treeMossConfig.color,
+        sideAngleDeg: this.workingCanopyEngine.mossSideAngleDeg ?? this.treeMossConfig.sideAngleDeg,
+        treeChance:
+          typeof this.workingCanopyEngine.mossTreeChance === 'number' &&
+          this.workingCanopyEngine.mossTreeChance > 0
+            ? this.workingCanopyEngine.mossTreeChance
+            : this.treeMossConfig.treeChance,
+      };
+    }
     if (!this.workingTerrain.waterBodies || this.workingTerrain.waterBodies.length === 0) {
       this.workingTerrain.waterBodies = createDefaultWaterBodies();
     }
@@ -544,6 +572,9 @@ export class InGameWorldBuilderRuntime {
       terrain: cloneTerrainForUndo(this.workingTerrain),
       fxEntities: cloneFxEntitiesForUndo(this.workingFxEntities),
       grassConfig: { ...this.workingGrassConfig },
+      canopyEngine: this.workingCanopyEngine
+        ? (JSON.parse(JSON.stringify(this.workingCanopyEngine)) as StylizedCanopyConfig)
+        : undefined,
     };
   }
 
@@ -597,7 +628,10 @@ export class InGameWorldBuilderRuntime {
     } else if (category === 'terrain') {
       this.interactionMode = this.terrainSubTab === 'elements' ? 'stamp' : 'paint';
     } else if (category === 'flora') {
-      this.interactionMode = this.floraSubTab === 'grass' ? 'paint' : 'stamp';
+      this.interactionMode =
+        this.floraSubTab === 'grass' || this.activeFloraItemId.startsWith('tree_moss_')
+          ? 'paint'
+          : 'stamp';
     }
 
     this.updateOverlayColors();
@@ -750,10 +784,54 @@ export class InGameWorldBuilderRuntime {
 
   public setActiveFloraItem(itemId: string): void {
     this.activeFloraItemId = itemId;
-    if (itemId.startsWith('grass_')) {
+    if (itemId.startsWith('grass_') || itemId.startsWith('tree_moss_')) {
       this.interactionMode = 'paint';
     }
     this.updateOverlayColors();
+    this.emitState();
+  }
+
+  public setTreeMossConfig(patch: Partial<TreeMossConfig>): void {
+    this.treeMossConfig = {
+      ...this.treeMossConfig,
+      ...patch,
+    };
+    this.emitState();
+  }
+
+  public applyTreeMossToForest(): void {
+    this.pushUndoSnapshot();
+    const res = applyTreeMossToForestScatter(this.workingTerrain.scatter, this.treeMossConfig);
+    this.workingTerrain = {
+      ...this.workingTerrain,
+      scatter: res.scatter,
+      revision: this.workingTerrain.revision + 1,
+    };
+    if (this.workingCanopyEngine) {
+      const chance = Math.max(0, Math.min(1, this.treeMossConfig.treeChance));
+      const mode = chance <= 0.001 ? 'none' : chance >= 0.98 ? 'all' : chance >= 0.58 ? 'lots' : 'some';
+      this.workingCanopyEngine = {
+        ...this.workingCanopyEngine,
+        mossMode: mode,
+        mossTreeChance: chance,
+        mossPlacement: this.treeMossConfig.placement,
+        mossThickness: this.treeMossConfig.thickness,
+        mossDensity: this.treeMossConfig.density,
+        mossHeightReach: this.treeMossConfig.heightReach,
+        mossColor: this.treeMossConfig.color,
+        mossSideAngleDeg: this.treeMossConfig.sideAngleDeg,
+      };
+    }
+    this.dirtyEditCount++;
+    this.syncTerrainToActiveLevel();
+    this.triggerScatterReseat();
+    this.playSubtleCue('flora');
+    const pct = Math.round(this.treeMossConfig.treeChance * 100);
+    this.onToast(
+      pct <= 0
+        ? 'Cleared moss from forest trees'
+        : `Applied velvety tree moss to ${res.mossyTreeCount} of ${res.totalTrees} forest trees (${pct}%)`
+    );
     this.emitState();
   }
 
@@ -1755,8 +1833,36 @@ export class InGameWorldBuilderRuntime {
     const brush = this.resolveCurrentPaintBrush();
     if (!brush) return;
 
-    // For Flora paint mode on specific tree/plant/water-plant species, scatter organically inside brush
+    // For Flora paint mode on specific tree/plant/water-plant species or Tree Moss Painter
     if (this.activeCategory === 'flora' && this.floraSubTab !== 'grass') {
+      if (
+        this.activeFloraItemId === 'tree_moss_paint' ||
+        this.activeFloraItemId === 'tree_moss_clear'
+      ) {
+        const isClear = this.activeFloraItemId === 'tree_moss_clear';
+        const res = isClear
+          ? clearTreeMossInRadius(this.workingTerrain.scatter, x, z, this.brushRadius)
+          : paintTreeMossInRadius(
+              this.workingTerrain.scatter,
+              x,
+              z,
+              this.brushRadius,
+              this.treeMossConfig
+            );
+        if (res.modifiedCount > 0) {
+          this.workingTerrain = {
+            ...this.workingTerrain,
+            scatter: res.scatter,
+            revision: this.workingTerrain.revision + 1,
+          };
+          this.strokeChangedScatter = true;
+          this.dirtyEditCount++;
+          this.syncTerrainToActiveLevel();
+          this.playSubtleCue('flora');
+        }
+        return;
+      }
+
       const floraMeta = this.getSelectedFloraMeta();
       if (floraMeta && floraMeta.scatterKind) {
         const count = Math.max(1, Math.min(4, Math.round(this.brushStrength * 2.5)));
@@ -1958,6 +2064,40 @@ export class InGameWorldBuilderRuntime {
     }
 
     if (this.activeCategory === 'flora') {
+      if (
+        this.activeFloraItemId === 'tree_moss_paint' ||
+        this.activeFloraItemId === 'tree_moss_clear'
+      ) {
+        this.pushUndoSnapshot();
+        const isClear = this.activeFloraItemId === 'tree_moss_clear';
+        const res = isClear
+          ? clearTreeMossInRadius(this.workingTerrain.scatter, x, z, this.brushRadius)
+          : paintTreeMossInRadius(
+              this.workingTerrain.scatter,
+              x,
+              z,
+              this.brushRadius,
+              this.treeMossConfig
+            );
+        if (res.modifiedCount > 0) {
+          this.workingTerrain = {
+            ...this.workingTerrain,
+            scatter: res.scatter,
+            revision: this.workingTerrain.revision + 1,
+          };
+          this.dirtyEditCount++;
+          this.syncTerrainToActiveLevel();
+          this.triggerScatterReseat();
+          this.playSubtleCue('flora');
+          this.onToast(
+            isClear
+              ? `Cleared moss from ${res.modifiedCount} tree${res.modifiedCount === 1 ? '' : 's'}`
+              : `Painted 3D moss onto ${res.modifiedCount} tree${res.modifiedCount === 1 ? '' : 's'}`
+          );
+          this.emitState();
+        }
+        return;
+      }
       const meta = this.getSelectedFloraMeta();
       if (!meta || !meta.scatterKind) return;
       this.pushUndoSnapshot();
@@ -2085,6 +2225,7 @@ export class InGameWorldBuilderRuntime {
       terrain: this.workingTerrain,
       fxEntities: this.workingFxEntities,
       grassConfig: this.workingGrassConfig,
+      canopyEngine: this.workingCanopyEngine,
     });
   }
 
@@ -2092,6 +2233,9 @@ export class InGameWorldBuilderRuntime {
     this.workingTerrain = ensureUpgradedTerrain(cloneTerrainForUndo(snap.terrain));
     if (snap.grassConfig) {
       this.workingGrassConfig = { ...snap.grassConfig };
+    }
+    if (snap.canopyEngine) {
+      this.workingCanopyEngine = JSON.parse(JSON.stringify(snap.canopyEngine)) as StylizedCanopyConfig;
     }
     // Reconcile FX runtimes
     const nextIds = new Set(snap.fxEntities.map((e) => e.id));
@@ -2150,6 +2294,11 @@ export class InGameWorldBuilderRuntime {
   private syncTerrainToActiveLevel(): void {
     this.activeLevel.terrain = this.workingTerrain;
     this.activeLevel.grass = { ...this.workingGrassConfig };
+    if (this.workingCanopyEngine) {
+      this.activeLevel.canopyEngine = JSON.parse(
+        JSON.stringify(this.workingCanopyEngine)
+      ) as StylizedCanopyConfig;
+    }
     const nonFx = this.activeLevel.entities.filter((e) => e.kind !== 'fxEmitter');
     this.activeLevel.entities = [...nonFx, ...this.workingFxEntities];
     this.onSyncWorldLevel(this.workingTerrain, this.workingFxEntities);
@@ -2283,6 +2432,7 @@ export class InGameWorldBuilderRuntime {
       caveXRay: this.caveXRay,
       clayView: this.clayView,
       rockStyle: this.rockStyle,
+      treeMossConfig: { ...this.treeMossConfig },
       canUndo: this.history.undoStack.length > 0,
       canRedo: this.history.redoStack.length > 0,
       dirtyEditCount: this.dirtyEditCount,

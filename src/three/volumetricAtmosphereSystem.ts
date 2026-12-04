@@ -170,8 +170,8 @@ export class VolumetricAtmosphereSystem {
 
       const centerW = uFocusPos.add(vec3(uX.add(swayX), uY.add(swayY), uZ.add(swayZ)));
 
-      const pulse = sin(uTime.mul(1.9).mul(speedScale).add(rx.mul(12.56))).mul(0.22).add(0.88);
-      const size = float(0.12).add(hashIdx(i, 31.4).mul(0.18)).mul(pulse);
+      const pulse = sin(uTime.mul(1.9).mul(speedScale).add(rx.mul(12.56))).mul(0.24).add(0.92);
+      const size = float(0.14).add(hashIdx(i, 31.4).mul(0.21)).mul(pulse);
 
       // Camera-aligned world-space billboard offset via cameraWorldMatrix
       const billboardOffset = cameraWorldMatrix.mul(
@@ -184,26 +184,28 @@ export class VolumetricAtmosphereSystem {
     mat.colorNode = Fn(() => {
       const p = uv().sub(0.5).mul(2.0);
       const r = length(p);
-      const radialGlow = pow(max(float(0.0), float(1.0).sub(r)), float(2.2));
+      const radialGlow = pow(max(float(0.0), float(1.0).sub(r)), float(2.0));
 
       const viewVec = positionWorld.sub(cameraPosition);
       const dist = length(viewVec);
       const viewDir = normalize(viewVec.add(vec3(0.0001)));
-      const forwardScatter = pow(max(float(0.0), dot(viewDir, uSunDir).mul(0.5).add(0.5)), float(3.2));
+      const forwardScatter = pow(max(float(0.0), dot(viewDir, uSunDir).mul(0.5).add(0.5)), float(2.8));
 
-      const distFade = smoothstep(float(1.6), float(5.0), dist)
-        .mul(float(1.0).sub(smoothstep(float(14.0), float(22.5), dist)));
+      const distFade = smoothstep(float(1.4), float(4.6), dist)
+        .mul(float(1.0).sub(smoothstep(float(16.0), float(26.0), dist)));
 
-      const dayTint = mix(uInscatterColor, uSunColor, forwardScatter.mul(0.65).add(0.2));
+      // Warm golden-chartreuse drifting pollen glow in daylight, soft bioluminescent motes at night
+      const goldenPollenTint = mix(vec3(1.0, 0.93, 0.56), uSunColor, 0.45);
+      const dayTint = mix(uInscatterColor, goldenPollenTint, forwardScatter.mul(0.62).add(0.32));
       const nightTint = vec3(0.58, 0.88, 0.72);
       const moteCol = mix(dayTint, nightTint, uNightFactor.mul(0.7));
 
       const alpha = clamp(
         radialGlow
           .mul(distFade)
-          .mul(float(0.45).add(forwardScatter.mul(0.72)))
+          .mul(float(0.54).add(forwardScatter.mul(0.78)))
           .mul(uDustIntensity)
-          .mul(0.68),
+          .mul(0.78),
         float(0.0),
         float(1.0)
       );
@@ -240,23 +242,25 @@ export class VolumetricAtmosphereSystem {
       const viewDir = normalize(viewVec.add(vec3(0.0001)));
 
       const cosTheta = dot(viewDir, uSunDir);
-      const mieScatter = pow(max(float(0.0), cosTheta.mul(0.5).add(0.5)), float(4.5))
-        .mul(1.4)
-        .add(0.18);
+      const mieScatter = pow(max(float(0.0), cosTheta.mul(0.5).add(0.5)), float(3.8))
+        .mul(1.55)
+        .add(0.24);
 
       const radDist = length(vec2(positionLocal.x, positionLocal.z));
-      const radFade = float(1.0).sub(smoothstep(float(0.08), float(0.98), radDist));
+      const radFade = float(1.0).sub(smoothstep(float(0.06), float(0.98), radDist));
 
-      const topFade = smoothstep(float(0.0), float(0.2), uv().y);
-      const btmFade = float(1.0).sub(smoothstep(float(0.8), float(1.0), uv().y));
+      const topFade = smoothstep(float(0.0), float(0.22), uv().y);
+      const btmFade = float(1.0).sub(smoothstep(float(0.78), float(1.0), uv().y));
       const vertFade = topFade.mul(btmFade);
 
+      // Crepuscular ray striations & drifting canopy light-shaft ribbons
       const flow = sin(posW.y.mul(0.14).sub(uTime.mul(0.95)))
         .mul(cos(posW.x.mul(0.08).add(posW.z.mul(0.08)).add(uTime.mul(0.65))));
-      const turbulence = flow.mul(0.24).add(1.0);
+      const rayStriation = sin(uv().x.mul(18.8495).add(uTime.mul(0.28))).mul(0.22).add(0.88);
+      const turbulence = flow.mul(0.26).add(1.0).mul(rayStriation);
 
-      const camFade = smoothstep(float(2.5), float(8.5), distToCam);
-      const shaftCol = mix(uHorizonColor, uSunColor, mieScatter.mul(0.65).add(0.35));
+      const camFade = smoothstep(float(2.2), float(7.8), distToCam);
+      const shaftCol = mix(uHorizonColor, uSunColor, mieScatter.mul(0.68).add(0.32));
 
       const alpha = clamp(
         radFade
@@ -266,7 +270,7 @@ export class VolumetricAtmosphereSystem {
           .mul(camFade)
           .mul(uGodRaysIntensity)
           .mul(uGodRaysEnabled)
-          .mul(0.28),
+          .mul(0.34),
         float(0.0),
         float(1.0)
       );
@@ -286,23 +290,23 @@ export class VolumetricAtmosphereSystem {
       }
     }
 
-    const beamCount = isSoftwareGl ? 4 : 6;
-    const beamRadii = [5.4, 8.6, 6.8, 10.2, 7.4, 11.0];
-    const beamLengths = [120, 145, 130, 155, 135, 148];
-    const beamAngles = [0, 1.05, 2.1, 3.15, 4.2, 5.25];
-    const tiltSeeds = [-0.04, 0.03, -0.025, 0.045, -0.035, 0.02];
+    const beamCount = isSoftwareGl ? 5 : 8;
+    const beamRadii = [5.8, 9.2, 7.2, 10.8, 8.0, 11.6, 6.4, 9.8];
+    const beamLengths = [125, 150, 135, 160, 140, 152, 130, 146];
+    const beamAngles = [0, 0.785, 1.57, 2.356, 3.141, 3.927, 4.712, 5.497];
+    const tiltSeeds = [-0.04, 0.03, -0.025, 0.045, -0.035, 0.02, -0.03, 0.035];
 
     for (let i = 0; i < beamCount; i++) {
       const topR = (beamRadii[i % beamRadii.length] ?? 6) * 0.28;
-      const btmR = (beamRadii[i % beamRadii.length] ?? 6) * 1.65;
-      const len = beamLengths[i % beamLengths.length] ?? 130;
+      const btmR = (beamRadii[i % beamRadii.length] ?? 6) * 1.68;
+      const len = beamLengths[i % beamLengths.length] ?? 135;
       const angle = beamAngles[i % beamAngles.length] ?? (i * Math.PI * 2) / beamCount;
 
       const geo = new THREE.CylinderGeometry(topR, btmR, len, 14, 4, true);
       geo.translate(0, -len * 0.5, 0);
 
       const mesh = new THREE.Mesh(geo, this.shaftMaterial);
-      const spreadR = 13 + (i % 4) * 9.5;
+      const spreadR = 11 + (i % 4) * 9.0;
       mesh.position.set(Math.cos(angle) * spreadR, 0, Math.sin(angle) * spreadR);
 
       mesh.rotation.x = tiltSeeds[i % tiltSeeds.length] ?? 0;
@@ -316,8 +320,8 @@ export class VolumetricAtmosphereSystem {
 
   public applyConfig(cfg: VolumetricAtmosphereConfig): void {
     const raysOn = cfg.godRaysEnabled ?? true;
-    const raysIntensity = THREE.MathUtils.clamp(cfg.godRaysIntensity ?? 0.75, 0, 1.8);
-    const dustAmt = THREE.MathUtils.clamp(cfg.atmosphericDust ?? 0.5, 0, 1.0);
+    const raysIntensity = THREE.MathUtils.clamp(cfg.godRaysIntensity ?? 0.82, 0, 1.8);
+    const dustAmt = THREE.MathUtils.clamp(cfg.atmosphericDust ?? 0.72, 0, 1.0);
 
     this.uGodRaysEnabled.value = raysOn ? 1.0 : 0.0;
     this.uGodRaysIntensity.value = raysIntensity;

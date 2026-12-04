@@ -478,15 +478,15 @@ export class GrassSamplePreview {
         const faceAlign = abs(dot(vec2(sy.negate(), cy), toCamXZ));
         const edgeThicken = float(1.0).add(pow(float(1.0).sub(faceAlign), 2.0).mul(0.78));
 
+        const bendProfile = hT.mul(hT).mul(float(1.45).sub(hT.mul(0.45)));
         const curveRnd = gHash21Sample(hashSeed.add(vec2(71.9, 13.4)));
-        const archBend = hT
-          .mul(hT)
+        const archBend = bendProfile
           .mul(heightScale)
-          .mul(float(0.14).add(curveRnd.mul(0.28)).add(isCarex.mul(0.26)));
+          .mul(float(0.11).add(curveRnd.mul(0.22)).add(isCarex.mul(0.21)));
 
         const localZ = positionGeometry.z
           .mul(heightScale)
-          .mul(float(0.75).add(bladeRnd.mul(0.55)))
+          .mul(float(0.72).add(bladeRnd.mul(0.48)))
           .add(archBend);
         const localX = positionGeometry.x.mul(widthScale).mul(edgeThicken);
         const localY = positionGeometry.y.mul(heightScale);
@@ -503,31 +503,36 @@ export class GrassSamplePreview {
         const macroWave = gNoise2DSample(waveCoord)
           .mul(0.65)
           .add(gNoise2DSample(waveCoord.mul(2.15).add(vec2(4.2, 1.7))).mul(0.35));
-        const wavePulse = smoothstep(0.28, 0.84, macroWave);
+        const wavePulse = smoothstep(0.22, 0.84, macroWave);
 
         const phase = worldXZ.x.mul(0.42).add(worldXZ.y.mul(0.35)).add(bladeRnd.mul(6.283));
         const flutter = sin(
-          uTime.mul(float(2.6).add(uWindStrength.mul(1.4))).add(phase)
-        ).mul(0.24);
-        const gust = macroWave.mul(1.15).add(flutter.mul(0.45)).mul(wAmp);
+          uTime.mul(float(2.4).add(uWindStrength.mul(1.3))).add(phase)
+        ).mul(0.16);
+        const gust = macroWave.mul(1.08).add(flutter.mul(0.36)).mul(wAmp);
 
-        const bendT = hT.mul(hT);
         const windPerp = vec2(windDir.y.negate(), windDir.x);
         const windPush = windDir
-          .mul(gust.mul(heightScale).mul(bendT))
+          .mul(gust.mul(heightScale).mul(bendProfile))
           .add(
             windPerp.mul(
-              sin(uTime.mul(1.9).add(phase.mul(0.7)))
-                .mul(0.12)
+              sin(uTime.mul(1.75).add(phase.mul(0.7)))
+                .mul(0.09)
                 .mul(wAmp)
                 .mul(heightScale)
-                .mul(bendT)
+                .mul(bendProfile)
             )
           );
 
         rotX.addAssign(windPush.x);
         rotZ.addAssign(windPush.y);
-        rotY.subAssign(min(heightScale.mul(0.42), dot(windPush, windPush).mul(0.42)));
+        const windDeflectSq = dot(windPush, windPush);
+        rotY.subAssign(
+          min(
+            heightScale.mul(0.38).mul(bendProfile),
+            windDeflectSq.div(max(heightScale.mul(2.25), 0.08))
+          )
+        );
 
         const worldPos = vec3(
           worldXZ.x.add(rotX),
