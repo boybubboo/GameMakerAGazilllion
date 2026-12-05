@@ -166,6 +166,20 @@ export interface ResolvedCharacterExtras {
   earOffsetY: number;
   earOffsetZ: number;
   handGrip: number;
+  handLength: number;
+  palmThickness: number;
+  palmBaseThickness: number;
+  palmRoundness: number;
+  fingerLength: number;
+  fingerThickness: number;
+  fingerDepth: number;
+  fingerRootSink: number;
+  thumbLength: number;
+  thumbBaseThickness: number;
+  thumbDepth: number;
+  thumbRootSink: number;
+  ballSize: number;
+  ballDepth: number;
 }
 
 export type CharacterFurArchetypeId =

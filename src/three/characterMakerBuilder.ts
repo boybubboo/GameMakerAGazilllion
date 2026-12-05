@@ -51,7 +51,11 @@ import {
   type MouthRecessFrame,
 } from './characterMaker/mouthRecessGeometry';
 import { buildMouthCavityInternalsGroup } from './characterMaker/mouthInternalsBuilder';
-import { buildSculptedHandGroup } from './characterMaker/handBuilder';
+import {
+  buildSculptedHandGroup,
+  computeForearmWristPull,
+  FOREARM_WRIST_TIP_SCALE,
+} from './characterMaker/handBuilder';
 
 export type {
   BuiltCharacterAsset,
@@ -1171,7 +1175,7 @@ export function buildCharacterRigAndMesh(
     const handDir = new THREE.Vector3().subVectors(wr, el).normalize();
     const isArticulatedFingers = includeHand && doc.handStyle.startsWith('fingers');
     const forearmEnd = isArticulatedFingers
-      ? wr.clone().addScaledVector(handDir, -Math.min(0.016, loProf.endRadius * 0.48))
+      ? wr.clone().addScaledVector(handDir, -computeForearmWristPull(loProf.endRadius))
       : wr;
     prims.push({
       kind: 'capsule',
@@ -1179,7 +1183,9 @@ export function buildCharacterRigAndMesh(
       b: tupleVec(forearmEnd),
       startRadius: loProf.startRadius,
       midRadius: loProf.midRadius,
-      endRadius: isArticulatedFingers ? loProf.endRadius * 0.88 : loProf.endRadius,
+      endRadius: isArticulatedFingers
+        ? loProf.endRadius * FOREARM_WRIST_TIP_SCALE
+        : loProf.endRadius,
       curvature: loProf.curvature,
       blendScale: 0.66,
       color: hexToRgbTuple(loProf.color),
@@ -3303,29 +3309,42 @@ export function buildCharacterRigAndMesh(
   if (doc.handStyle.startsWith('fingers')) {
     const lHandDir = new THREE.Vector3().subVectors(lWristPos, lElbowPos).normalize();
     const rHandDir = new THREE.Vector3().subVectors(rWristPos, rElbowPos).normalize();
-    const leftHandNodes = buildSculptedHandGroup({
-      sideSign: 1,
-      handDir: lHandDir,
-      wristRadius: doc.lowerArm.endRadius,
+    const commonHandOpts = {
       handScale: doc.handScale,
       handStyle: doc.handStyle,
       fingerSpread: doc.fingerSpread,
-      handColorHex: doc.lowerArm.color,
       material: bodyMat,
       initialGrip: ext.handGrip,
+      handLength: ext.handLength,
+      palmThickness: ext.palmThickness,
+      palmBaseThickness: ext.palmBaseThickness,
+      palmRoundness: ext.palmRoundness,
+      fingerLength: ext.fingerLength,
+      fingerThickness: ext.fingerThickness,
+      fingerDepth: ext.fingerDepth,
+      fingerRootSink: ext.fingerRootSink,
+      thumbLength: ext.thumbLength,
+      thumbBaseThickness: ext.thumbBaseThickness,
+      thumbDepth: ext.thumbDepth,
+      thumbRootSink: ext.thumbRootSink,
+      ballSize: ext.ballSize,
+      ballDepth: ext.ballDepth,
+    };
+    const leftHandNodes = buildSculptedHandGroup({
+      ...commonHandOpts,
+      sideSign: 1,
+      handDir: lHandDir,
+      wristRadius: doc.lowerArm.endRadius,
+      handColorHex: doc.lowerArm.color,
     });
     lHandB.bone.add(leftHandNodes.handRoot);
 
     const rightHandNodes = buildSculptedHandGroup({
+      ...commonHandOpts,
       sideSign: -1,
       handDir: rHandDir,
       wristRadius: doc.lowerArm.endRadius,
-      handScale: doc.handScale,
-      handStyle: doc.handStyle,
-      fingerSpread: doc.fingerSpread,
       handColorHex: doc.lowerArm.color,
-      material: bodyMat,
-      initialGrip: ext.handGrip,
     });
     rHandB.bone.add(rightHandNodes.handRoot);
 
@@ -3333,15 +3352,11 @@ export function buildCharacterRigAndMesh(
       const exLDir = new THREE.Vector3().subVectors(extraArmPos.lWr, extraArmPos.lEl).normalize();
       const exRDir = new THREE.Vector3().subVectors(extraArmPos.rWr, extraArmPos.rEl).normalize();
       const exLeftHand = buildSculptedHandGroup({
+        ...commonHandOpts,
         sideSign: 1,
         handDir: exLDir,
         wristRadius: doc.extraArmProfile.endRadius,
-        handScale: doc.handScale,
-        handStyle: doc.handStyle,
-        fingerSpread: doc.fingerSpread,
         handColorHex: doc.extraArmProfile.color,
-        material: bodyMat,
-        initialGrip: ext.handGrip,
       });
       exLeftHand.handRoot.name = 'ExtraLeftSculptedHand';
       exLeftHand.handRoot.position.copy(
@@ -3350,15 +3365,11 @@ export function buildCharacterRigAndMesh(
       extraArmPos.lLoBone.add(exLeftHand.handRoot);
 
       const exRightHand = buildSculptedHandGroup({
+        ...commonHandOpts,
         sideSign: -1,
         handDir: exRDir,
         wristRadius: doc.extraArmProfile.endRadius,
-        handScale: doc.handScale,
-        handStyle: doc.handStyle,
-        fingerSpread: doc.fingerSpread,
         handColorHex: doc.extraArmProfile.color,
-        material: bodyMat,
-        initialGrip: ext.handGrip,
       });
       exRightHand.handRoot.name = 'ExtraRightSculptedHand';
       exRightHand.handRoot.position.copy(

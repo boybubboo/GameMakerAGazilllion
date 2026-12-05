@@ -72,6 +72,136 @@ export const LimbsTab: React.FC<LimbsTabProps> = ({
                           0.05,
                           (val) => updateDoc((d) => ({ ...d, fingerSpread: val }))
                         )}
+                        <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2.5">
+                          <div className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">
+                            Palm, Wrist &amp; Thumb Ball
+                          </div>
+                          {renderSliderRow(
+                            'Palm Base Thickness (Wrist Match)',
+                            ext.palmBaseThickness,
+                            0.55,
+                            1.65,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, palmBaseThickness: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Hand Length',
+                            ext.handLength,
+                            0.6,
+                            1.5,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, handLength: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Palm Thickness',
+                            ext.palmThickness,
+                            0.6,
+                            1.6,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, palmThickness: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Palm Roundness',
+                            ext.palmRoundness,
+                            0,
+                            1,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, palmRoundness: val }))
+                          )}
+                          {renderSliderRow(
+                            'Thumb Ball Size',
+                            ext.ballSize,
+                            0.5,
+                            1.65,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, ballSize: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Thumb Ball Depth (Sink)',
+                            ext.ballDepth,
+                            0,
+                            1,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, ballDepth: val }))
+                          )}
+                        </div>
+                        <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2.5">
+                          <div className="text-[11px] font-extrabold text-slate-600 dark:text-slate-300">
+                            Fingers &amp; Thumb Fit
+                          </div>
+                          {renderSliderRow(
+                            'Finger Length',
+                            ext.fingerLength,
+                            0.6,
+                            1.5,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, fingerLength: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Finger Thickness (Base)',
+                            ext.fingerThickness,
+                            0.6,
+                            1.55,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, fingerThickness: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Finger Depth (Lengthwise)',
+                            ext.fingerDepth,
+                            0,
+                            1,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, fingerDepth: val }))
+                          )}
+                          {renderSliderRow(
+                            'Finger Root Hide (Thickness)',
+                            ext.fingerRootSink,
+                            0,
+                            1,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, fingerRootSink: val }))
+                          )}
+                          {renderSliderRow(
+                            'Thumb Length',
+                            ext.thumbLength,
+                            0.6,
+                            1.5,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, thumbLength: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Thumb Base Thickness',
+                            ext.thumbBaseThickness,
+                            0.55,
+                            1.65,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, thumbBaseThickness: val })),
+                            '×'
+                          )}
+                          {renderSliderRow(
+                            'Thumb Depth (Lengthwise)',
+                            ext.thumbDepth,
+                            0,
+                            1,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, thumbDepth: val }))
+                          )}
+                          {renderSliderRow(
+                            'Thumb Root Hide (Thickness)',
+                            ext.thumbRootSink,
+                            0,
+                            1,
+                            0.05,
+                            (val) => updateDoc((d) => ({ ...d, thumbRootSink: val }))
+                          )}
+                        </div>
                         <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
                           {renderSliderRow(
                             'Hand Grip (Open ↔ Close)',

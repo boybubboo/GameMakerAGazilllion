@@ -1390,6 +1390,8 @@ export class ProceduralRigController {
   private baseHandGrip = 0.18;
   private liveRightHandGrip = 0.18;
   private liveLeftHandGrip = 0.18;
+  private explicitRightHandObjectRadius = 0;
+  private explicitLeftHandObjectRadius = 0;
 
   constructor(
     charRoot: THREE.Object3D,
@@ -1490,7 +1492,14 @@ export class ProceduralRigController {
     );
     this.liveRightHandGrip = this.baseHandGrip;
     this.liveLeftHandGrip = this.baseHandGrip;
-    applySculptedHandGripPose(this.sculptedHands, this.liveRightHandGrip, this.liveLeftHandGrip);
+    const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii();
+    applySculptedHandGripPose(
+      this.sculptedHands,
+      this.liveRightHandGrip,
+      this.liveLeftHandGrip,
+      rightRadius,
+      leftRadius
+    );
   }
 
   private updateEyelidBlinks(dt: number) {
@@ -2054,11 +2063,76 @@ export class ProceduralRigController {
     this.baseHandGrip = THREE.MathUtils.clamp(grip, 0, 1);
     this.liveRightHandGrip = this.baseHandGrip;
     this.liveLeftHandGrip = this.baseHandGrip;
-    applySculptedHandGripPose(this.sculptedHands, this.liveRightHandGrip, this.liveLeftHandGrip);
+    const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii();
+    applySculptedHandGripPose(
+      this.sculptedHands,
+      this.liveRightHandGrip,
+      this.liveLeftHandGrip,
+      rightRadius,
+      leftRadius
+    );
+  }
+
+  public setHandObjectRadius(side: 'left' | 'right' | 'both', radius: number) {
+    const r = Math.max(0, Number.isFinite(radius) ? radius : 0);
+    if (side === 'right' || side === 'both') {
+      this.explicitRightHandObjectRadius = r;
+    }
+    if (side === 'left' || side === 'both') {
+      this.explicitLeftHandObjectRadius = r;
+    }
+    const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii();
+    applySculptedHandGripPose(
+      this.sculptedHands,
+      this.liveRightHandGrip,
+      this.liveLeftHandGrip,
+      rightRadius,
+      leftRadius
+    );
   }
 
   public getBaseHandGrip(): number {
     return this.baseHandGrip;
+  }
+
+  private resolveActiveHandObjectRadii(slot?: CustomClipSlot): {
+    rightRadius: number;
+    leftRadius: number;
+  } {
+    const heldR = this.heldHand === 'right' || this.heldHand === 'both';
+    const heldL = this.heldHand === 'left' || this.heldHand === 'both';
+    const rightSlotHoldsObject =
+      slot === 'hold' ||
+      slot === 'attack' ||
+      slot === 'swing' ||
+      slot === 'stab' ||
+      slot === 'dig' ||
+      slot === 'chopWood' ||
+      slot === 'rake' ||
+      slot === 'hoe' ||
+      slot === 'sweep' ||
+      slot === 'waterGarden' ||
+      slot === 'tinker' ||
+      slot === 'fishing' ||
+      slot === 'bowPull';
+    const leftSlotHoldsObject = slot === 'fishing' || slot === 'bowPull';
+
+    const autoRight =
+      heldR || this.drinkPropVisible || this.testOverride?.kind === 'glide' || rightSlotHoldsObject
+        ? this.sculptedHands.right?.gripMeta?.defaultHandleRadius ?? 0
+        : 0;
+    const autoLeft =
+      heldL ||
+      this.testOverride?.kind === 'glide' ||
+      this.testOverride?.kind === 'block' ||
+      leftSlotHoldsObject
+        ? this.sculptedHands.left?.gripMeta?.defaultHandleRadius ?? 0
+        : 0;
+
+    return {
+      rightRadius: Math.max(this.explicitRightHandObjectRadius, autoRight),
+      leftRadius: Math.max(this.explicitLeftHandObjectRadius, autoLeft),
+    };
   }
 
   private resolveTargetHandGrips(slot: CustomClipSlot): { right: number; left: number } {
@@ -2114,7 +2188,14 @@ export class ProceduralRigController {
     const alpha = 1 - Math.exp(-18 * Math.max(0.001, dt));
     this.liveRightHandGrip = THREE.MathUtils.lerp(this.liveRightHandGrip, right, alpha);
     this.liveLeftHandGrip = THREE.MathUtils.lerp(this.liveLeftHandGrip, left, alpha);
-    applySculptedHandGripPose(this.sculptedHands, this.liveRightHandGrip, this.liveLeftHandGrip);
+    const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii(slot);
+    applySculptedHandGripPose(
+      this.sculptedHands,
+      this.liveRightHandGrip,
+      this.liveLeftHandGrip,
+      rightRadius,
+      leftRadius
+    );
   }
 
   public setWaveOverlay(active: boolean) {

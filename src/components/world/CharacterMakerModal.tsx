@@ -904,7 +904,12 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
   }, []);
 
   const syncPreviewGripProp = useCallback(
-    (root: THREE.Object3D | null | undefined, visible: boolean, handScale: number) => {
+    (
+      root: THREE.Object3D | null | undefined,
+      visible: boolean,
+      handScale: number,
+      rigCtrl?: ProceduralRigController | null
+    ) => {
       if (!root) return;
       const pocket = root.getObjectByName('RightHandGripPocket');
       if (!pocket) return;
@@ -913,8 +918,15 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
         existing.removeFromParent();
         disposeObject3D(existing);
       }
-      if (!visible) return;
+      if (!visible) {
+        rigCtrl?.setHandObjectRadius('right', 0);
+        return;
+      }
       const hs = Math.max(0.5, handScale || 1);
+      const handleRadius =
+        typeof pocket.userData?.handleRadius === 'number' && pocket.userData.handleRadius > 0
+          ? pocket.userData.handleRadius
+          : 0.022 * hs;
       const prop = new THREE.Group();
       prop.name = 'CharMaker_PreviewGripProp';
       const handleMat = new THREE.MeshStandardMaterial({
@@ -928,26 +940,28 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
         metalness: 0.72,
       });
       // Cylinder runs along local Y of RightHandGripPocket (the transverse thumb-to-pinky palm axis)
+      // Radius matches pocket.userData.handleRadius 1:1 with the non-penetrating grip solver.
       const shaft = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.023 * hs, 0.024 * hs, 0.34 * hs, 16),
+        new THREE.CylinderGeometry(handleRadius, handleRadius, 0.34 * hs, 18),
         handleMat
       );
       shaft.castShadow = true;
       shaft.receiveShadow = true;
       const guard = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.036 * hs, 0.036 * hs, 0.024 * hs, 16),
+        new THREE.CylinderGeometry(handleRadius * 1.55, handleRadius * 1.55, 0.024 * hs, 16),
         brassMat
       );
       guard.position.y = 0.095 * hs;
       guard.castShadow = true;
       const pommel = new THREE.Mesh(
-        new THREE.SphereGeometry(0.029 * hs, 14, 12),
+        new THREE.SphereGeometry(handleRadius * 1.25, 14, 12),
         brassMat
       );
       pommel.position.y = -0.175 * hs;
       pommel.castShadow = true;
       prop.add(shaft, guard, pommel);
       pocket.add(prop);
+      rigCtrl?.setHandObjectRadius('right', handleRadius);
     },
     []
   );
@@ -1021,7 +1035,12 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
       st.built = built;
       st.skeletonHelper = helper;
       st.rigController = rigCtrl;
-      syncPreviewGripProp(built.root, latestRef.current.previewHeldObject, doc.handScale);
+      syncPreviewGripProp(
+        built.root,
+        latestRef.current.previewHeldObject,
+        doc.handScale,
+        rigCtrl
+      );
       st.paintableMeshes = prepareObjectForVertexPainting(built.root);
       const densityTargets: THREE.Mesh[] = [built.skinnedMesh];
       built.root.traverse((obj) => {
@@ -1071,7 +1090,12 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
   useEffect(() => {
     const builtRoot = studioRef.current?.built?.root;
     if (builtRoot) {
-      syncPreviewGripProp(builtRoot, previewHeldObject, doc.handScale);
+      syncPreviewGripProp(
+        builtRoot,
+        previewHeldObject,
+        doc.handScale,
+        studioRef.current?.rigController
+      );
     }
   }, [previewHeldObject, doc.handScale, syncPreviewGripProp]);
 

@@ -603,6 +603,34 @@ export interface CharacterMakerDoc {
   fingerSpread: number;
   /** Hand grip openness (0 = wide open hand, 0.18 = relaxed rest, 0.76 = natural grip, 1 = closed fist) */
   handGrip?: number;
+  /** Hand palm length multiplier (0.65..1.55) */
+  handLength?: number;
+  /** Palm thickness multiplier (0.6..1.6) */
+  palmThickness?: number;
+  /** Palm base thickness multiplier matching wrist end on all sides (0.55..1.65) */
+  palmBaseThickness?: number;
+  /** Palm edge roundness / pillow softness (0..1) */
+  palmRoundness?: number;
+  /** Finger length multiplier (0.65..1.6) */
+  fingerLength?: number;
+  /** Finger base thickness multiplier (0.65..1.6) */
+  fingerThickness?: number;
+  /** How deep finger bases sink into the palm ridge lengthwise (0..1) */
+  fingerDepth?: number;
+  /** How much finger root ends sink thickness-wise into the palm so they hide seamlessly (0..1) */
+  fingerRootSink?: number;
+  /** Thumb length multiplier (0.65..1.6) */
+  thumbLength?: number;
+  /** Thumb base thickness multiplier at the thumb-ball root (0.55..1.65) */
+  thumbBaseThickness?: number;
+  /** How deep thumb base sinks into the thumb ball lengthwise (0..1) */
+  thumbDepth?: number;
+  /** How much thumb root end sinks thickness-wise into the palm/ball so it hides seamlessly (0..1) */
+  thumbRootSink?: number;
+  /** Thumb ball (thenar eminence) size multiplier (0.55..1.65) */
+  ballSize?: number;
+  /** How deep thumb ball sinks into the palm (0..1) */
+  ballDepth?: number;
   footStyle: CharacterFootStyle;
   footScale: number;
 
