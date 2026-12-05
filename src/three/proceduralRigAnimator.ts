@@ -7,7 +7,9 @@ import type {
   CustomMotionPreset,
   CustomPoseKeyframe,
   CustomRigSettings,
+  HandPoseState,
   HeldHandKind,
+  KeyframeHandPoses,
   LogicChainStep,
   MotionEasing,
   RigBoneRole,
@@ -17,6 +19,8 @@ import type {
 import {
   applySculptedHandGripPose,
   collectSculptedHandTargets,
+  detectHandGesturePreset,
+  normalizeHandPoseState,
   type SculptedHandRigTargets,
 } from './characterMaker/handBuilder';
 
@@ -104,6 +108,7 @@ export type RigTestOverride =
       hipsHeightRef?: number;
       canonicalArmRestDeg?: number;
       isMixamoSource?: boolean;
+      handPoses?: KeyframeHandPoses;
     }
   | { kind: 'presetPreview'; preset: CustomMotionPreset; timeNorm: number; playing: boolean; playbackSpeed?: number }
   | {
@@ -311,6 +316,103 @@ export function resolveKeyframeSegment(
   return { keyA, keyB, alpha: eased };
 }
 
+function sampleHandChannelAtTime(
+  preset: CustomMotionPreset,
+  side: 'right' | 'left',
+  rawTimeNorm: number
+): HandPoseState | undefined {
+  if (!preset.keyframes || preset.keyframes.length === 0) return undefined;
+  const keyed = preset.keyframes
+    .filter((kf) => Boolean(kf.handPoses?.[side]))
+    .sort((a, b) => a.time - b.time);
+  if (keyed.length === 0) return undefined;
+  if (keyed.length === 1) {
+    const p = normalizeHandPoseState(keyed[0].handPoses![side]!);
+    return {
+      fingerBend: p.fingerBend,
+      thumbBend: p.thumbBend,
+      indexBend: p.indexBend,
+      preset: p.preset ?? detectHandGesturePreset(p),
+    };
+  }
+
+  const t = preset.loop ? ((rawTimeNorm % 1) + 1) % 1 : THREE.MathUtils.clamp(rawTimeNorm, 0, 1);
+  const autoClose = preset.loop && preset.autoCloseLoop !== false;
+  const first = keyed[0];
+  const last = keyed[keyed.length - 1];
+
+  let keyA = first;
+  let keyB = last;
+  let segAlpha = 0;
+
+  if (t <= first.time) {
+    if (autoClose && (first.time > 0.0005 || last.time < 0.9995)) {
+      const span = 1 - last.time + first.time;
+      const dist = t + (1 - last.time);
+      keyA = last;
+      keyB = first;
+      segAlpha = span > 0.0001 ? THREE.MathUtils.clamp(dist / span, 0, 1) : 0;
+    } else {
+      keyA = first;
+      keyB = first;
+      segAlpha = 0;
+    }
+  } else if (t >= last.time) {
+    if (autoClose && (last.time < 0.9995 || first.time > 0.0005)) {
+      const span = 1 - last.time + first.time;
+      const dist = t - last.time;
+      keyA = last;
+      keyB = first;
+      segAlpha = span > 0.0001 ? THREE.MathUtils.clamp(dist / span, 0, 1) : 0;
+    } else {
+      keyA = last;
+      keyB = last;
+      segAlpha = 0;
+    }
+  } else {
+    for (let i = 0; i < keyed.length - 1; i++) {
+      const a = keyed[i];
+      const b = keyed[i + 1];
+      if (t >= a.time && t <= b.time) {
+        keyA = a;
+        keyB = b;
+        const span = b.time - a.time;
+        segAlpha = span > 0.0001 ? THREE.MathUtils.clamp((t - a.time) / span, 0, 1) : 0;
+        break;
+      }
+    }
+  }
+
+  const easing = keyA.easing ?? preset.easing;
+  const eased = THREE.MathUtils.clamp(evaluateMotionEasing(easing, segAlpha), 0, 1);
+  const pA = normalizeHandPoseState(keyA.handPoses![side]!);
+  const pB = normalizeHandPoseState(keyB.handPoses![side]!);
+  const fingerBend = Math.round(THREE.MathUtils.lerp(pA.fingerBend, pB.fingerBend, eased) * 1000) / 1000;
+  const thumbBend = Math.round(THREE.MathUtils.lerp(pA.thumbBend, pB.thumbBend, eased) * 1000) / 1000;
+  const indexBend = Math.round(THREE.MathUtils.lerp(pA.indexBend, pB.indexBend, eased) * 1000) / 1000;
+  const out: HandPoseState = { fingerBend, thumbBend, indexBend };
+  const inferred = detectHandGesturePreset(out);
+  if (inferred) out.preset = inferred;
+  return out;
+}
+
+/**
+ * Samples sparse per-hand grip & gesture keyframes across a CustomMotionPreset (including Mixamo clips).
+ * Returns undefined when no keyframes override sculpted hand poses so automatic prop/slot grip runs unchanged.
+ */
+export function sampleMotionHandPosesAtTime(
+  preset: CustomMotionPreset,
+  rawTimeNorm: number
+): KeyframeHandPoses | undefined {
+  const right = sampleHandChannelAtTime(preset, 'right', rawTimeNorm);
+  const left = sampleHandChannelAtTime(preset, 'left', rawTimeNorm);
+  if (!right && !left) return undefined;
+  const out: KeyframeHandPoses = {};
+  if (right) out.right = right;
+  if (left) out.left = left;
+  return out;
+}
+
 /**
  * Samples a CustomMotionPreset at a normalized time [0..1] into a plain BonePoseAngles map
  * using quaternion SLERP per bone (so timeline scrubbing and editing start from exact tweened poses).
@@ -318,7 +420,7 @@ export function resolveKeyframeSegment(
 export function sampleMotionPresetToPose(
   preset: CustomMotionPreset,
   timeNorm: number
-): { bones: Record<string, BonePoseAngles>; hipsOffsetY: number } {
+): { bones: Record<string, BonePoseAngles>; hipsOffsetY: number; handPoses?: KeyframeHandPoses } {
   const seg = resolveKeyframeSegment(preset, timeNorm);
   if (!seg) return { bones: {}, hipsOffsetY: 0 };
 
@@ -364,7 +466,8 @@ export function sampleMotionPresetToPose(
   const hA = keyA.hipsOffsetY ?? 0;
   const hB = keyB.hipsOffsetY ?? 0;
   const hipsOffsetY = Math.round(THREE.MathUtils.lerp(hA, hB, alpha) * 1000) / 1000;
-  return { bones, hipsOffsetY };
+  const handPoses = sampleMotionHandPosesAtTime(preset, timeNorm);
+  return handPoses ? { bones, hipsOffsetY, handPoses } : { bones, hipsOffsetY };
 }
 
 /**
@@ -1316,6 +1419,36 @@ interface CapturedFootAnchor {
   restCharY: number;
 }
 
+export interface AnatomicalHandPose {
+  /** Forearm pronation/supination around distal hand axis (+ = supinate palm forward/up, - = pronate palm down/back). */
+  twist?: number;
+  /** Wrist flexion/extension (+ = dorsiflex/bend toward back-of-hand, - = flex inward toward palm). */
+  extend?: number;
+  /** Radial/ulnar deviation (+ = radial tilt toward thumb side, - = ulnar tilt toward pinky/weapon-forward). */
+  radial?: number;
+}
+
+interface CapturedHandBasis {
+  boneName: string;
+  sideSign: 1 | -1;
+  /** Maps anatomical hand space (X=distal, Y=transverse, Z=palmOut) into handBone local space. */
+  basisQuat: THREE.Quaternion;
+  basisQuatInv: THREE.Quaternion;
+}
+
+const _handBasisEuler = new THREE.Euler(0, 0, 0, 'XYZ');
+const _qHandAnat = new THREE.Quaternion();
+const _qHandLocalDelta = new THREE.Quaternion();
+const _qSavedHand = new THREE.Quaternion();
+const _vHandDistal = new THREE.Vector3();
+const _vHandThumb = new THREE.Vector3();
+const _vHandPalm = new THREE.Vector3();
+const _vHandTrans = new THREE.Vector3();
+const _vHandWrist = new THREE.Vector3();
+const _vHandElbow = new THREE.Vector3();
+const _mHandBasis = new THREE.Matrix4();
+const _qHandCharBind = new THREE.Quaternion();
+
 /**
  * Identifies built-in / storybook humanoid motion presets that were authored in canonical
  * arms-down neutral space even if saved before `canonicalArmRestDeg` existed.
@@ -1387,9 +1520,14 @@ export class ProceduralRigController {
   private hasLivePoseForTransition = false;
   private measuredBindArmAngleDeg = 0;
   private sculptedHands: SculptedHandRigTargets = { left: null, right: null };
+  private handBases: { left: CapturedHandBasis | null; right: CapturedHandBasis | null } = {
+    left: null,
+    right: null,
+  };
   private baseHandGrip = 0.18;
-  private liveRightHandGrip = 0.18;
-  private liveLeftHandGrip = 0.18;
+  private liveRightHandPose: HandPoseState = { fingerBend: 0.18, thumbBend: 0.18, indexBend: 0.18 };
+  private liveLeftHandPose: HandPoseState = { fingerBend: 0.18, thumbBend: 0.18, indexBend: 0.18 };
+  private activePresetHandPoses: KeyframeHandPoses | null = null;
   private explicitRightHandObjectRadius = 0;
   private explicitLeftHandObjectRadius = 0;
 
@@ -1480,6 +1618,10 @@ export class ProceduralRigController {
     });
 
     this.sculptedHands = collectSculptedHandTargets(modelClone);
+    this.handBases = {
+      left: this.captureHandBasis('left'),
+      right: this.captureHandBasis('right'),
+    };
     const udGrip =
       typeof (modelClone.userData as { defaultHandGrip?: unknown } | undefined)?.defaultHandGrip ===
       'number'
@@ -1490,16 +1632,312 @@ export class ProceduralRigController {
       0,
       1
     );
-    this.liveRightHandGrip = this.baseHandGrip;
-    this.liveLeftHandGrip = this.baseHandGrip;
+    this.liveRightHandPose = {
+      fingerBend: this.baseHandGrip,
+      thumbBend: this.baseHandGrip,
+      indexBend: this.baseHandGrip,
+    };
+    this.liveLeftHandPose = {
+      fingerBend: this.baseHandGrip,
+      thumbBend: this.baseHandGrip,
+      indexBend: this.baseHandGrip,
+    };
     const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii();
     applySculptedHandGripPose(
       this.sculptedHands,
-      this.liveRightHandGrip,
-      this.liveLeftHandGrip,
+      this.liveRightHandPose,
+      this.liveLeftHandPose,
       rightRadius,
       leftRadius
     );
+  }
+
+  private captureHandBasis(side: 'left' | 'right'): CapturedHandBasis | null {
+    const role: RigBoneRole = side === 'right' ? 'rightHand' : 'leftHand';
+    const boneName = this.settings.boneMap[role];
+    if (!boneName) return null;
+    const cap = this.allBones.get(boneName);
+    if (!cap) return null;
+
+    const sideSign: 1 | -1 = side === 'right' ? 1 : -1;
+    const sculpted = side === 'right' ? this.sculptedHands.right : this.sculptedHands.left;
+    if (sculpted && sculpted.handRoot.parent === cap.node) {
+      const basisQuat = sculpted.handRoot.quaternion.clone().normalize();
+      return {
+        boneName,
+        sideSign,
+        basisQuat,
+        basisQuatInv: basisQuat.clone().invert(),
+      };
+    }
+
+    // Generic GLB / Mixamo / custom humanoid fallback: derive exact bind-space anatomical frame
+    this.charRoot.updateWorldMatrix(true, true);
+    _matRootInv.copy(this.charRoot.matrixWorld).invert();
+    const lowerRole: RigBoneRole = side === 'right' ? 'rightLowerArm' : 'leftLowerArm';
+    const lowerName = this.settings.boneMap[lowerRole];
+    const lowerCap = lowerName ? this.allBones.get(lowerName) : undefined;
+    if (lowerCap) {
+      cap.node.getWorldPosition(_vHandWrist).applyMatrix4(_matRootInv);
+      lowerCap.node.getWorldPosition(_vHandElbow).applyMatrix4(_matRootInv);
+      _vHandDistal.copy(_vHandWrist).sub(_vHandElbow);
+      if (_vHandDistal.lengthSq() > 1e-6) {
+        _vHandDistal.normalize();
+      } else {
+        _vHandDistal.set(0, -1, 0);
+      }
+    } else {
+      _vHandDistal.set(0, -1, 0);
+    }
+
+    _vHandThumb.set(0, 0, 1).addScaledVector(_vHandDistal, -_vHandDistal.z);
+    if (_vHandThumb.lengthSq() < 1e-4) {
+      _vHandThumb.set(0, 1, 0).addScaledVector(_vHandDistal, -_vHandDistal.y);
+    }
+    _vHandThumb.normalize();
+
+    if (side === 'left') {
+      _vHandPalm.crossVectors(_vHandDistal, _vHandThumb).normalize();
+    } else {
+      _vHandPalm.crossVectors(_vHandThumb, _vHandDistal).normalize();
+    }
+    _vHandTrans.crossVectors(_vHandPalm, _vHandDistal).normalize();
+    _mHandBasis.makeBasis(_vHandDistal, _vHandTrans, _vHandPalm);
+
+    const basisChar = new THREE.Quaternion().setFromRotationMatrix(_mHandBasis);
+    _qHandCharBind.copy(cap.parentCharQuat).multiply(cap.restQuat).invert();
+    const basisQuat = _qHandCharBind.multiply(basisChar).normalize();
+    return {
+      boneName,
+      sideSign,
+      basisQuat,
+      basisQuatInv: basisQuat.clone().invert(),
+    };
+  }
+
+  private hasRightHeldItem(): boolean {
+    return (
+      this.heldHand === 'right' ||
+      this.heldHand === 'both' ||
+      this.explicitRightHandObjectRadius > 0
+    );
+  }
+
+  private hasLeftHeldItem(): boolean {
+    return (
+      this.heldHand === 'left' ||
+      this.heldHand === 'both' ||
+      this.explicitLeftHandObjectRadius > 0
+    );
+  }
+
+  /**
+   * Applies an anatomically grounded 3-DoF wrist/forearm-twist pose directly in the hand's bind basis:
+   *  - twist  (+ = supination / palm forward-up, - = pronation / palm down-back)
+   *  - extend (+ = dorsiflexion / back-of-hand bend, - = palmar flexion)
+   *  - radial (+ = radial tilt toward thumb / upward wave, - = ulnar tilt toward pinky / sword-forward)
+   */
+  private applyAnatomicalHandPose(
+    side: 'left' | 'right',
+    pose: AnatomicalHandPose,
+    weight = 1
+  ): void {
+    const hb = this.handBases[side];
+    if (!hb) return;
+    const cap = this.allBones.get(hb.boneName);
+    if (!cap) return;
+
+    const w = THREE.MathUtils.clamp(weight, 0, 1.5);
+    const twist = THREE.MathUtils.clamp(pose.twist ?? 0, -1.65, 1.65) * w;
+    const extend = THREE.MathUtils.clamp(pose.extend ?? 0, -1.25, 1.35) * w;
+    const radial = THREE.MathUtils.clamp(pose.radial ?? 0, -0.85, 0.85) * w;
+
+    _handBasisEuler.set(hb.sideSign * twist, extend, -hb.sideSign * radial, 'XYZ');
+    _qHandAnat.setFromEuler(_handBasisEuler);
+    _qHandLocalDelta.copy(hb.basisQuat).multiply(_qHandAnat).multiply(hb.basisQuatInv);
+    cap.node.quaternion.copy(cap.restQuat).multiply(_qHandLocalDelta);
+  }
+
+  /**
+   * Applies slot-appropriate anatomical wrist posing on keyframe presets that didn't explicitly key hands.
+   */
+  private applySlotDefaultHandOrientation(
+    slot: CustomClipSlot,
+    timeNorm: number,
+    mirroredWaveLeft: boolean,
+    appliedTargets: Set<string>
+  ): void {
+    const rightHandName = this.settings.boneMap.rightHand;
+    const leftHandName = this.settings.boneMap.leftHand;
+    const canPoseR = Boolean(rightHandName && !appliedTargets.has(rightHandName));
+    const canPoseL = Boolean(leftHandName && !appliedTargets.has(leftHandName));
+    if (!canPoseR && !canPoseL) return;
+
+    const phase = timeNorm * Math.PI * 2;
+    const wag = Math.sin(phase);
+    const wagLag = Math.sin(phase - 0.45);
+
+    if (slot === 'wave' || slot === 'interact') {
+      if (mirroredWaveLeft) {
+        if (canPoseL) {
+          this.applyAnatomicalHandPose('left', {
+            twist: 1.54,
+            extend: 0.06,
+            radial: wagLag * 0.36,
+          });
+        }
+        if (canPoseR) {
+          this.applyAnatomicalHandPose('right', { twist: 0.16, extend: 0.06, radial: -0.32 });
+        }
+      } else {
+        if (canPoseR) {
+          this.applyAnatomicalHandPose('right', {
+            twist: 1.54,
+            extend: 0.06,
+            radial: wagLag * 0.36,
+          });
+        }
+        if (canPoseL) {
+          this.applyAnatomicalHandPose('left', { twist: -0.14, extend: -0.05, radial: -0.08 });
+        }
+      }
+      return;
+    }
+
+    if (slot === 'throw') {
+      // Palm faces forward (+Z, same twist basis as wave) with slight wrist layback during recoil
+      // and crisp forward wrist snap through release (timeNorm ~0.48..0.64)
+      let twist = 1.54;
+      let extend = 0.16;
+      let radial = 0.04;
+      if (timeNorm < 0.36) {
+        const w = timeNorm / 0.36;
+        extend = THREE.MathUtils.lerp(0.08, 0.28, w);
+        radial = THREE.MathUtils.lerp(0.02, 0.08, w);
+      } else if (timeNorm < 0.64) {
+        const s = (timeNorm - 0.36) / 0.28;
+        twist = THREE.MathUtils.lerp(1.54, 1.42, s);
+        extend = THREE.MathUtils.lerp(0.28, -0.34, s);
+        radial = THREE.MathUtils.lerp(0.08, -0.14, s);
+      } else {
+        const r = Math.min(1, (timeNorm - 0.64) / 0.36);
+        twist = THREE.MathUtils.lerp(1.42, 0.2, r);
+        extend = THREE.MathUtils.lerp(-0.34, -0.05, r);
+        radial = THREE.MathUtils.lerp(-0.14, -0.08, r);
+      }
+      if (canPoseR) this.applyAnatomicalHandPose('right', { twist, extend, radial });
+      if (canPoseL) this.applyAnatomicalHandPose('left', { twist: -0.22, extend: 0.08, radial: -0.06 });
+      return;
+    }
+
+    if (slot === 'chopWood' || slot === 'attack' || slot === 'swing') {
+      // Wind-up cock -> strike pronation & ulnar whip -> recover
+      const isStrike = timeNorm >= 0.28 && timeNorm <= 0.68;
+      const s = isStrike ? (timeNorm - 0.28) / 0.4 : 0;
+      const twist = isStrike ? THREE.MathUtils.lerp(0.52, -0.48, s) : 0.24;
+      const extend = isStrike ? THREE.MathUtils.lerp(0.3, -0.1, s) : 0.12;
+      const radial = isStrike ? THREE.MathUtils.lerp(0.22, -0.6, s) : -0.32;
+      if (canPoseR) this.applyAnatomicalHandPose('right', { twist, extend, radial });
+      if (canPoseL) this.applyAnatomicalHandPose('left', { twist: -0.25, extend: 0.08, radial: -0.2 });
+      return;
+    }
+
+    if (slot === 'rake' || slot === 'hoe' || slot === 'sweep' || slot === 'dig') {
+      // Staggered two-handed diagonal pole grip: upper right hand high at chest, lower left hand lower down shaft
+      if (canPoseR) {
+        this.applyAnatomicalHandPose('right', {
+          twist: -0.32 + wag * 0.08,
+          extend: 0.06,
+          radial: -0.22 + wag * 0.08,
+        });
+      }
+      if (canPoseL) {
+        this.applyAnatomicalHandPose('left', {
+          twist: 0.34 - wag * 0.08,
+          extend: 0.06,
+          radial: -0.22 - wag * 0.06,
+        });
+      }
+      return;
+    }
+
+    if (slot === 'waterGarden' || slot === 'tinker') {
+      if (canPoseR) {
+        this.applyAnatomicalHandPose('right', {
+          twist: -0.45 + wag * 0.18,
+          extend: 0.08,
+          radial: -0.36 + wag * 0.16,
+        });
+      }
+      if (canPoseL) {
+        this.applyAnatomicalHandPose('left', {
+          twist: 0.42,
+          extend: 0.06,
+          radial: -0.22 - wag * 0.12,
+        });
+      }
+      return;
+    }
+
+    if (slot === 'celebrate' || slot === 'cheer') {
+      if (canPoseR) this.applyAnatomicalHandPose('right', { twist: 0.72, extend: 0.16, radial: 0.14 });
+      if (canPoseL) this.applyAnatomicalHandPose('left', { twist: 0.72, extend: 0.16, radial: 0.14 });
+      return;
+    }
+
+    if (slot === 'talk' || slot === 'laugh' || slot === 'greetBow') {
+      if (canPoseR) {
+        this.applyAnatomicalHandPose('right', {
+          twist: this.hasRightHeldItem() ? 0.18 : 0.62 + wag * 0.22,
+          extend: 0.12,
+          radial: this.hasRightHeldItem() ? -0.34 : 0.06,
+        });
+      }
+      if (canPoseL) {
+        this.applyAnatomicalHandPose('left', {
+          twist: 0.52 - wag * 0.18,
+          extend: 0.1,
+          radial: 0.04,
+        });
+      }
+      return;
+    }
+
+    if (slot === 'eat') {
+      if (canPoseR) this.applyAnatomicalHandPose('right', { twist: 0.78, extend: 0.18, radial: 0.24 });
+      if (canPoseL) this.applyAnatomicalHandPose('left', { twist: -0.22, extend: -0.06, radial: -0.08 });
+      return;
+    }
+
+    if (slot === 'pickFruit' || slot === 'forage') {
+      if (canPoseR) this.applyAnatomicalHandPose('right', { twist: 0.48, extend: 0.24, radial: 0.1 });
+      if (canPoseL) this.applyAnatomicalHandPose('left', { twist: 0.35, extend: 0.14, radial: 0.06 });
+      return;
+    }
+
+    if (slot === 'bowPull') {
+      if (canPoseL) this.applyAnatomicalHandPose('left', { twist: 0.04, extend: 0.12, radial: 0.36 });
+      if (canPoseR) this.applyAnatomicalHandPose('right', { twist: -0.36, extend: 0.08, radial: 0.1 });
+      return;
+    }
+
+    // Default natural anatomical hand carriage for any remaining preset
+    if (canPoseR) {
+      this.applyAnatomicalHandPose(
+        'right',
+        this.hasRightHeldItem()
+          ? { twist: 0.18, extend: 0.06, radial: -0.36 }
+          : { twist: -0.14, extend: -0.05, radial: -0.08 }
+      );
+    }
+    if (canPoseL) {
+      this.applyAnatomicalHandPose(
+        'left',
+        this.hasLeftHeldItem()
+          ? { twist: 0.18, extend: 0.06, radial: -0.34 }
+          : { twist: -0.14, extend: -0.05, radial: -0.08 }
+      );
+    }
   }
 
   private updateEyelidBlinks(dt: number) {
@@ -1641,6 +2079,10 @@ export class ProceduralRigController {
     };
     this.fallbackSlotPresets.clear();
     this.captureFootAnchors();
+    this.handBases = {
+      left: this.captureHandBasis('left'),
+      right: this.captureHandBasis('right'),
+    };
   }
 
   private captureFootAnchors() {
@@ -2061,13 +2503,21 @@ export class ProceduralRigController {
 
   public setBaseHandGrip(grip: number) {
     this.baseHandGrip = THREE.MathUtils.clamp(grip, 0, 1);
-    this.liveRightHandGrip = this.baseHandGrip;
-    this.liveLeftHandGrip = this.baseHandGrip;
+    this.liveRightHandPose = {
+      fingerBend: this.baseHandGrip,
+      thumbBend: this.baseHandGrip,
+      indexBend: this.baseHandGrip,
+    };
+    this.liveLeftHandPose = {
+      fingerBend: this.baseHandGrip,
+      thumbBend: this.baseHandGrip,
+      indexBend: this.baseHandGrip,
+    };
     const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii();
     applySculptedHandGripPose(
       this.sculptedHands,
-      this.liveRightHandGrip,
-      this.liveLeftHandGrip,
+      this.liveRightHandPose,
+      this.liveLeftHandPose,
       rightRadius,
       leftRadius
     );
@@ -2084,8 +2534,8 @@ export class ProceduralRigController {
     const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii();
     applySculptedHandGripPose(
       this.sculptedHands,
-      this.liveRightHandGrip,
-      this.liveLeftHandGrip,
+      this.liveRightHandPose,
+      this.liveLeftHandPose,
       rightRadius,
       leftRadius
     );
@@ -2115,7 +2565,13 @@ export class ProceduralRigController {
       slot === 'tinker' ||
       slot === 'fishing' ||
       slot === 'bowPull';
-    const leftSlotHoldsObject = slot === 'fishing' || slot === 'bowPull';
+    const leftSlotHoldsObject =
+      slot === 'fishing' ||
+      slot === 'bowPull' ||
+      slot === 'rake' ||
+      slot === 'hoe' ||
+      slot === 'sweep' ||
+      slot === 'dig';
 
     const autoRight =
       heldR || this.drinkPropVisible || this.testOverride?.kind === 'glide' || rightSlotHoldsObject
@@ -2158,25 +2614,60 @@ export class ProceduralRigController {
       slot === 'attack' ||
       slot === 'swing' ||
       slot === 'stab' ||
-      slot === 'dig' ||
       slot === 'chopWood' ||
+      slot === 'waterGarden' ||
+      slot === 'tinker'
+    ) {
+      right = Math.max(right, 0.76);
+    } else if (slot === 'throw') {
+      const p =
+        this.testOverride?.kind === 'presetPreview'
+          ? this.getPreviewTimeNorm()
+          : (this.slotElapsed % 0.74) / 0.74;
+      if (p < 0.5) {
+        right = Math.max(right, 0.78);
+      } else if (p < 0.88) {
+        // Actively open fingers to release the rock even while prop is mounted
+        right = 0.02;
+      } else {
+        right = 0.24;
+      }
+    } else if (
       slot === 'rake' ||
       slot === 'hoe' ||
       slot === 'sweep' ||
-      slot === 'waterGarden' ||
-      slot === 'tinker' ||
-      slot === 'throw'
-    ) {
-      right = Math.max(right, 0.76);
-    } else if (
+      slot === 'dig' ||
       slot === 'fishing' ||
       slot === 'pull' ||
       slot === 'lift' ||
       slot === 'bowPull' ||
       slot === 'climbVertical'
     ) {
-      right = Math.max(right, 0.76);
-      left = Math.max(left, 0.74);
+      right = Math.max(right, 0.78);
+      left = Math.max(left, 0.78);
+    } else if (slot === 'push') {
+      if (!heldR) right = 0.05;
+      if (!heldL) left = 0.05;
+    } else if (slot === 'wave' || slot === 'interact') {
+      const waveLeft = this.hasRightHeldItem() && !this.hasLeftHeldItem();
+      if (waveLeft) {
+        left = 0.04;
+      } else if (!heldR) {
+        right = 0.04;
+      }
+    } else if (slot === 'run') {
+      if (!heldR) right = Math.max(right, 0.42);
+      if (!heldL) left = Math.max(left, 0.42);
+    }
+
+    // Active wave overlay opens the waving free hand cleanly
+    if (this.waveOverlayBlend > 0.35) {
+      const armChoice = this.getEffectiveWaveArm();
+      if (armChoice === 'left' && !heldL) {
+        left = THREE.MathUtils.lerp(left, 0.04, this.waveOverlayBlend);
+      } else if (armChoice === 'right' && !heldR) {
+        right = THREE.MathUtils.lerp(right, 0.04, this.waveOverlayBlend);
+      }
     }
 
     return { right, left };
@@ -2184,15 +2675,38 @@ export class ProceduralRigController {
 
   private updateSculptedHandGrips(dt: number, slot: CustomClipSlot) {
     if (!this.sculptedHands.left && !this.sculptedHands.right) return;
-    const { right, left } = this.resolveTargetHandGrips(slot);
-    const alpha = 1 - Math.exp(-18 * Math.max(0.001, dt));
-    this.liveRightHandGrip = THREE.MathUtils.lerp(this.liveRightHandGrip, right, alpha);
-    this.liveLeftHandGrip = THREE.MathUtils.lerp(this.liveLeftHandGrip, left, alpha);
+    const { right: autoRight, left: autoLeft } = this.resolveTargetHandGrips(slot);
+    const targetRight = this.activePresetHandPoses?.right
+      ? normalizeHandPoseState(this.activePresetHandPoses.right)
+      : normalizeHandPoseState(autoRight);
+    const targetLeft = this.activePresetHandPoses?.left
+      ? normalizeHandPoseState(this.activePresetHandPoses.left)
+      : normalizeHandPoseState(autoLeft);
+
+    const snapImmediate =
+      dt <= 0.0005 ||
+      this.testOverride?.kind === 'poseSnapshot' ||
+      (this.testOverride?.kind === 'presetPreview' && !this.testOverride.playing);
+    const alpha = snapImmediate ? 1 : 1 - Math.exp(-18 * Math.max(0.001, dt));
+
+    const curR = normalizeHandPoseState(this.liveRightHandPose);
+    const curL = normalizeHandPoseState(this.liveLeftHandPose);
+    this.liveRightHandPose = {
+      fingerBend: THREE.MathUtils.lerp(curR.fingerBend, targetRight.fingerBend, alpha),
+      thumbBend: THREE.MathUtils.lerp(curR.thumbBend, targetRight.thumbBend, alpha),
+      indexBend: THREE.MathUtils.lerp(curR.indexBend, targetRight.indexBend, alpha),
+    };
+    this.liveLeftHandPose = {
+      fingerBend: THREE.MathUtils.lerp(curL.fingerBend, targetLeft.fingerBend, alpha),
+      thumbBend: THREE.MathUtils.lerp(curL.thumbBend, targetLeft.thumbBend, alpha),
+      indexBend: THREE.MathUtils.lerp(curL.indexBend, targetLeft.indexBend, alpha),
+    };
+
     const { rightRadius, leftRadius } = this.resolveActiveHandObjectRadii(slot);
     applySculptedHandGripPose(
       this.sculptedHands,
-      this.liveRightHandGrip,
-      this.liveLeftHandGrip,
+      this.liveRightHandPose,
+      this.liveLeftHandPose,
       rightRadius,
       leftRadius
     );
@@ -2225,8 +2739,8 @@ export class ProceduralRigController {
   }
 
   private getEffectiveWaveArm(): 'right' | 'left' | 'nod' {
-    if (this.heldHand === 'both') return 'nod';
-    if (this.heldHand === 'right' || this.lastSlot === 'drink') return 'left';
+    if (this.heldHand === 'both' || (this.hasRightHeldItem() && this.hasLeftHeldItem())) return 'nod';
+    if (this.hasRightHeldItem() || this.lastSlot === 'drink') return 'left';
     return 'right';
   }
 
@@ -2250,6 +2764,7 @@ export class ProceduralRigController {
 
     this.waveOverlayPhase += Math.max(0.001, dt) * 7.4;
     const wave = Math.sin(this.waveOverlayPhase);
+    const waveLag = Math.sin(this.waveOverlayPhase - 0.45);
     const b = this.waveOverlayBlend;
     const armChoice = this.getEffectiveWaveArm();
 
@@ -2267,19 +2782,22 @@ export class ProceduralRigController {
     const useLeft = armChoice === 'left';
     const upperRole: RigBoneRole = useLeft ? 'leftUpperArm' : 'rightUpperArm';
     const lowerRole: RigBoneRole = useLeft ? 'leftLowerArm' : 'rightLowerArm';
+    const handRole: RigBoneRole = useLeft ? 'leftHand' : 'rightHand';
     const upperName = this.settings.boneMap[upperRole];
     const upperCap = upperName ? this.allBones.get(upperName) : undefined;
     const fallbackOut = useLeft ? 1 : -1;
     const outwardSign =
       upperCap && Math.abs(upperCap.charPosX) > 0.01 ? Math.sign(upperCap.charPosX) : fallbackOut;
+    const relax = this.getArmRelaxRoll(upperRole, 'wave');
 
     if (upperCap) {
       _qSavedArmA.copy(upperCap.node.quaternion);
+      // Outward stretched horizontal upper arm across both T-pose and A-pose rigs (slight forward yaw, zero droop)
       this.applyCharSpacePose(
         upperRole,
-        -2.05,
-        useLeft ? -0.16 : 0.16,
-        outwardSign * (0.48 + wave * 0.16),
+        0,
+        useLeft ? -0.18 : 0.18,
+        relax + outwardSign * (1.26 + wave * 0.03),
         !useLeft
       );
       upperCap.node.quaternion.slerp(_qSavedArmA, 1 - b);
@@ -2289,14 +2807,28 @@ export class ProceduralRigController {
     const lowerCap = lowerName ? this.allBones.get(lowerName) : undefined;
     if (lowerCap) {
       _qSavedArmB.copy(lowerCap.node.quaternion);
-      this.applyCharSpacePose(
+      // Clean 90-degree upward elbow bend so forearm points straight up
+      this.applyCharSpacePoseLiveParent(
         lowerRole,
-        -0.55,
         0,
-        outwardSign * (-0.18 + wave * 0.44),
+        0,
+        outwardSign * (Math.PI * 0.5 + wave * 0.07),
         !useLeft
       );
       lowerCap.node.quaternion.slerp(_qSavedArmB, 1 - b);
+    }
+
+    // Palm squarely outward/forward toward viewer, fingers pointing straight up, wagging side-to-side at wrist
+    const handName = this.settings.boneMap[handRole];
+    const handCap = handName ? this.allBones.get(handName) : undefined;
+    if (handCap) {
+      _qSavedHand.copy(handCap.node.quaternion);
+      this.applyAnatomicalHandPose(useLeft ? 'left' : 'right', {
+        twist: 1.54,
+        extend: 0.06,
+        radial: waveLag * 0.36,
+      });
+      handCap.node.quaternion.slerp(_qSavedHand, 1 - b);
     }
   }
 
@@ -2524,7 +3056,8 @@ export class ProceduralRigController {
     hipsOffsetY = 0,
     hipsHeightRef?: number,
     canonicalArmRestDeg?: number,
-    isMixamoSource = false
+    isMixamoSource = false,
+    previewSlot?: CustomClipSlot
   ) {
     this.resetToRestPose();
     const hasCanonical = typeof canonicalArmRestDeg === 'number';
@@ -2565,6 +3098,10 @@ export class ProceduralRigController {
           this.applyCharSpacePose('rightUpperArm', 0, 0, rAdapt, true);
         }
       }
+    }
+
+    if (previewSlot) {
+      this.applySlotDefaultHandOrientation(previewSlot, 0, false, appliedNames);
     }
 
     if (Math.abs(hipsOffsetY) > 0.0005) {
@@ -2755,6 +3292,23 @@ export class ProceduralRigController {
       const rRelax = this.getArmRelaxRoll('rightUpperArm', preset.slot);
       this.applyCharSpacePose('rightUpperArm', -0.28, 0.18, rRelax * 0.85, true);
       this.applyCharSpacePose('rightLowerArm', -1.28, 0.22, 0.06, true);
+    }
+    // Always apply anatomical default hand orientation for any unkeyed hand bones (never overrides keyed hands)
+    this.applySlotDefaultHandOrientation(
+      preset.slot,
+      timeNorm,
+      shouldMirrorWaveLeft,
+      appliedTargets
+    );
+
+    // Sample optional sparse keyframe sculpted hand poses (works for custom & Mixamo-imported motions)
+    const sampledHandPoses = sampleMotionHandPosesAtTime(preset, timeNorm);
+    if (sampledHandPoses) {
+      this.activePresetHandPoses = shouldMirrorWaveLeft
+        ? { right: sampledHandPoses.left, left: sampledHandPoses.right }
+        : sampledHandPoses;
+    } else {
+      this.activePresetHandPoses = null;
     }
 
     const hipsY = THREE.MathUtils.lerp(keyA.hipsOffsetY ?? 0, keyB.hipsOffsetY ?? 0, alpha);
@@ -3357,21 +3911,30 @@ export class ProceduralRigController {
     }
 
     this.evaluateUpdatePose(clampedDt, slot, speed);
-    this.updateSculptedHandGrips(rawClampedDt, slot);
+    const effectiveGripSlot: CustomClipSlot =
+      this.testOverride?.kind === 'presetPreview'
+        ? this.testOverride.preset.slot
+        : this.testOverride?.kind === 'logicChainPreview'
+        ? this.testOverride.steps[this.testOverride.activeIndex]?.slot ?? slot
+        : slot;
+    this.updateSculptedHandGrips(rawClampedDt, effectiveGripSlot);
   }
 
   private evaluateUpdatePose(clampedDt: number, slot: CustomClipSlot, speed: number) {
     const slotTuning = resolveSlotMotionTuning(this.settings, slot);
+    this.activePresetHandPoses = null;
     // 0. Motion Editor Pose Snapshot (direct interactive joint posing)
     if (this.testOverride && this.testOverride.kind === 'poseSnapshot') {
       this.hasLivePoseForTransition = false;
       this.transitionDuration = 0;
+      this.activePresetHandPoses = this.testOverride.handPoses ?? null;
       this.applyPoseSnapshot(
         this.testOverride.bones,
         this.testOverride.hipsOffsetY ?? 0,
         this.testOverride.hipsHeightRef,
         this.testOverride.canonicalArmRestDeg,
-        this.testOverride.isMixamoSource ?? false
+        this.testOverride.isMixamoSource ?? false,
+        slot
       );
       return;
     }
@@ -3655,6 +4218,8 @@ export class ProceduralRigController {
       );
       this.applyCharSpacePose('leftLowerArm', -0.24, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', -0.24, 0, 0, true);
+      this.applyAnatomicalHandPose('left', { twist: -0.42, extend: 0.18, radial: -0.18 });
+      this.applyAnatomicalHandPose('right', { twist: -0.42, extend: 0.18, radial: -0.18 });
 
       // Legs trail relaxed beneath the sail with gentle breeze sway
       this.applyCharSpacePose('leftUpperLeg', 0.22 + sway * 0.16, 0, -0.06, false);
@@ -3687,9 +4252,11 @@ export class ProceduralRigController {
       // Left arm raises forward & across chest with live-parent elbow bend so shield faces +Z in front
       this.applyCharSpacePose('leftUpperArm', -0.62, -0.65, leftRelax - 0.16, false);
       this.applyCharSpacePoseLiveParent('leftLowerArm', -0.96, -0.12, 0, false);
-      // Right sword arm holds ready at hip
-      this.applyCharSpacePose('rightUpperArm', -0.28 - stride * 0.25, -0.15, rightRelax, true);
-      this.applyCharSpacePose('rightLowerArm', -0.45, 0, 0, true);
+      this.applyAnatomicalHandPose('left', { twist: 0.3, extend: 0.12, radial: -0.18 });
+      // Right sword arm holds ready at hip with ulnar-tilted weapon wrist
+      this.applyCharSpacePose('rightUpperArm', -0.28 - stride * 0.25, -0.15, rightRelax - 0.1, true);
+      this.applyCharSpacePose('rightLowerArm', -0.52, 0, 0, true);
+      this.applyAnatomicalHandPose('right', { twist: 0.18, extend: 0.06, radial: -0.36 });
 
       this.applyCharSpacePose('leftUpperLeg', -stride - 0.08, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', stride + 0.06, 0, 0, true);
@@ -3968,9 +4535,20 @@ export class ProceduralRigController {
       // Right arm holds/retrieves/stows drink; Left arm rests cleanly by side
       this.applyCharSpacePose('rightUpperArm', rUpperPitch * strength, rUpperYaw, rUpperRoll, true);
       this.applyCharSpacePoseLiveParent('rightLowerArm', rLowerPitch * strength, rLowerYaw, rLowerRoll, true);
+      this.applyAnatomicalHandPose(
+        'right',
+        cupVis
+          ? {
+              twist: THREE.MathUtils.lerp(0.06, 0.34, sipW),
+              extend: 0.04,
+              radial: THREE.MathUtils.lerp(-0.18, 0.32, sipW),
+            }
+          : { twist: -0.14, extend: -0.06, radial: -0.08 }
+      );
 
       this.applyCharSpacePose('leftUpperArm', Math.sin(t * 1.65) * 0.025 * strength, 0, leftRelax + breath * 0.015, false);
       this.applyCharSpacePose('leftLowerArm', -0.15 * strength, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: -0.14, extend: -0.06, radial: -0.08 });
 
       // Grounded comfortable stance
       this.applyCharSpacePose('leftUpperLeg', -0.03 * strength, 0, 0, false);
@@ -3983,21 +4561,34 @@ export class ProceduralRigController {
 
     if (slot === 'wave') {
       const wave = Math.sin(t * 7.2);
+      const waveLag = Math.sin(t * 7.2 - 0.45);
       const armScale = slotTuning.armSwing;
       const leanBias = THREE.MathUtils.degToRad(slotTuning.torsoLean);
-      const useLeft = this.heldHand === 'right';
+      const useLeft = this.hasRightHeldItem() && !this.hasLeftHeldItem();
       this.applyCharSpacePose('spine', -0.03 * strength + leanBias * 0.4, (useLeft ? 0.08 : -0.08) * strength, Math.sin(t * 2.4) * 0.04 * strength);
       this.applyCharSpacePose('head', -0.05 * headMult, Math.sin(t * 2.2) * 0.12 * headMult, (useLeft ? -0.1 : 0.1) * headMult);
       if (useLeft) {
-        this.applyCharSpacePose('leftUpperArm', -2.05 * strength, -0.16, leftRelax * 0.35 + 0.65 + wave * 0.14, false);
-        this.applyCharSpacePose('leftLowerArm', -0.52 * strength, 0, wave * 0.44 * strength * armScale, false);
-        this.applyCharSpacePose('rightUpperArm', -0.26 * strength, 0.18, rightRelax * 0.85, true);
-        this.applyCharSpacePose('rightLowerArm', -1.28 * strength, 0.22, 0.06, true);
+        this.applyCharSpacePose('leftUpperArm', 0, -0.18, leftRelax + 1.26 + wave * 0.03, false);
+        this.applyCharSpacePoseLiveParent('leftLowerArm', 0, 0, (Math.PI * 0.5 + wave * 0.07) * THREE.MathUtils.clamp(armScale, 0.7, 1.2), false);
+        this.applyAnatomicalHandPose('left', {
+          twist: 1.54,
+          extend: 0.06,
+          radial: waveLag * 0.36,
+        });
+        this.applyCharSpacePose('rightUpperArm', -0.22 * strength, 0.12, rightRelax * 0.88 - 0.1, true);
+        this.applyCharSpacePoseLiveParent('rightLowerArm', -0.88 * strength, 0.12, 0.04, true);
+        this.applyAnatomicalHandPose('right', { twist: 0.16, extend: 0.08, radial: -0.32 });
       } else {
-        this.applyCharSpacePose('rightUpperArm', -2.05 * strength, 0.16, rightRelax * 0.35 - 0.65 - wave * 0.14, true);
-        this.applyCharSpacePose('rightLowerArm', -0.52 * strength, 0, -wave * 0.44 * strength * armScale, true);
+        this.applyCharSpacePose('rightUpperArm', 0, 0.18, rightRelax - 1.26 - wave * 0.03, true);
+        this.applyCharSpacePoseLiveParent('rightLowerArm', 0, 0, -(Math.PI * 0.5 + wave * 0.07) * THREE.MathUtils.clamp(armScale, 0.7, 1.2), true);
+        this.applyAnatomicalHandPose('right', {
+          twist: 1.54,
+          extend: 0.06,
+          radial: waveLag * 0.36,
+        });
         this.applyCharSpacePose('leftUpperArm', 0.04 * strength, 0, leftRelax, false);
         this.applyCharSpacePose('leftLowerArm', -0.16 * strength, 0, 0, false);
+        this.applyAnatomicalHandPose('left', { twist: -0.14, extend: -0.06, radial: -0.08 });
       }
       this.pinFeetToGround();
       return 16;
@@ -4011,6 +4602,8 @@ export class ProceduralRigController {
       const leanBias = THREE.MathUtils.degToRad(slotTuning.torsoLean);
       const kneeSoft = THREE.MathUtils.clamp(slotTuning.kneeBend, 0.15, 1.85);
       const armSway = 0.032 * strength * slotTuning.armSwing;
+      const hasRightItem = this.hasRightHeldItem();
+      const hasLeftItem = this.hasLeftHeldItem();
 
       const hipsCap = this.settings.boneMap.hips ? this.allBones.get(this.settings.boneMap.hips) : undefined;
       if (hipsCap) {
@@ -4028,11 +4621,43 @@ export class ProceduralRigController {
       this.applyCharSpacePose('neck', (-leanBias * 0.35 + lookPitch * 0.35) * headMult, lookYaw * 0.35, 0);
       this.applyCharSpacePose('head', -leanBias * 0.45 * headMult + lookPitch, lookYaw, lookRoll);
 
-      // Arms hang relaxed by character's sides with subtle natural breathing sway
-      this.applyCharSpacePose('leftUpperArm', Math.sin(t * 1.85) * armSway, 0, leftRelax + breath * 0.02, false);
-      this.applyCharSpacePose('rightUpperArm', -Math.sin(t * 1.85) * armSway, 0, rightRelax - breath * 0.02, true);
-      this.applyCharSpacePose('leftLowerArm', -0.15 * strength, 0, 0, false);
-      this.applyCharSpacePose('rightLowerArm', -0.15 * strength, 0, 0, true);
+      // Left arm: relaxed natural side hang, or balanced off-hand ready carry if holding an item
+      if (hasLeftItem) {
+        this.applyCharSpacePose('leftUpperArm', -0.16 + breath * 0.025, 0.08, leftRelax + 0.14 + breath * 0.015, false);
+        this.applyCharSpacePoseLiveParent('leftLowerArm', (-0.68 - breath * 0.03) * strength, -0.08, 0, false);
+        this.applyAnatomicalHandPose('left', {
+          twist: 0.14,
+          extend: 0.06,
+          radial: -0.34 + breath * 0.02,
+        });
+      } else {
+        this.applyCharSpacePose('leftUpperArm', Math.sin(t * 1.85) * armSway, 0, leftRelax + breath * 0.02, false);
+        this.applyCharSpacePose('leftLowerArm', -0.15 * strength, 0, 0, false);
+        this.applyAnatomicalHandPose('left', {
+          twist: -0.14,
+          extend: -0.06 + breath * 0.025,
+          radial: -0.08,
+        });
+      }
+
+      // Right arm: combat/tool ready hold when holding an item, or relaxed natural hang when empty
+      if (hasRightItem) {
+        this.applyCharSpacePose('rightUpperArm', -0.16 + breath * 0.025, -0.08, rightRelax - 0.14 - breath * 0.015, true);
+        this.applyCharSpacePoseLiveParent('rightLowerArm', (-0.68 - breath * 0.03) * strength, 0.08, 0, true);
+        this.applyAnatomicalHandPose('right', {
+          twist: 0.14,
+          extend: 0.06,
+          radial: -0.36 + breath * 0.02,
+        });
+      } else {
+        this.applyCharSpacePose('rightUpperArm', -Math.sin(t * 1.85) * armSway, 0, rightRelax - breath * 0.02, true);
+        this.applyCharSpacePose('rightLowerArm', -0.15 * strength, 0, 0, true);
+        this.applyAnatomicalHandPose('right', {
+          twist: -0.14,
+          extend: -0.06 + breath * 0.025,
+          radial: -0.08,
+        });
+      }
 
       this.runBlend = THREE.MathUtils.damp(this.runBlend, 0, 8, clampedDt);
       const strideBias = 0.03 * strength * slotTuning.strideLength;
@@ -4136,16 +4761,52 @@ export class ProceduralRigController {
       this.applyCharSpacePose('leftLowerLeg', leftLeg.knee, 0, 0, false);
       this.applyCharSpacePose('rightLowerLeg', rightLeg.knee, 0, 0, true);
 
-      // Arms rest comfortably by character's sides and counter-swing gently opposite legs
-      this.applyCharSpacePose('leftUpperArm', swingSin * armAmp, 0, walkArmRelaxL, false);
-      this.applyCharSpacePose('rightUpperArm', -swingSin * armAmp, 0, walkArmRelaxR, true);
-
+      // Arms counter-swing naturally when empty, or carry weapons/tools steadily clear of thighs when held
+      const hasRightItem = this.hasRightHeldItem();
+      const hasLeftItem = this.hasLeftHeldItem();
       const elbowBase = THREE.MathUtils.lerp(0.18, 0.58, rb) * strength;
       const elbowSwing = THREE.MathUtils.lerp(0.16, 0.34, rb) * strength * THREE.MathUtils.clamp(armSwingScale, 0.2, 1.6);
       const leftElbow = -elbowBase - Math.max(0, -swingSin) * elbowSwing;
       const rightElbow = -elbowBase - Math.max(0, swingSin) * elbowSwing;
-      this.applyCharSpacePose('leftLowerArm', leftElbow, 0, 0, false);
-      this.applyCharSpacePose('rightLowerArm', rightElbow, 0, 0, true);
+      const stepBob = Math.sin(phiL * 2);
+
+      if (hasLeftItem) {
+        const carrySwing = swingSin * armAmp * 0.36;
+        this.applyCharSpacePose('leftUpperArm', -0.16 + carrySwing, 0.08, walkArmRelaxL + 0.14, false);
+        this.applyCharSpacePoseLiveParent('leftLowerArm', THREE.MathUtils.lerp(-0.66, -0.92, rb) * strength - stepBob * 0.04, -0.08, 0, false);
+        this.applyAnatomicalHandPose('left', {
+          twist: 0.14,
+          extend: 0.06,
+          radial: THREE.MathUtils.lerp(-0.34, -0.42, rb) + stepBob * 0.03,
+        });
+      } else {
+        this.applyCharSpacePose('leftUpperArm', swingSin * armAmp, 0, walkArmRelaxL, false);
+        this.applyCharSpacePose('leftLowerArm', leftElbow, 0, 0, false);
+        this.applyAnatomicalHandPose('left', {
+          twist: THREE.MathUtils.lerp(-0.14, -0.26, rb) - swingSin * 0.1,
+          extend: -0.04 - swingSin * 0.12 + rb * 0.08,
+          radial: -0.07,
+        });
+      }
+
+      if (hasRightItem) {
+        const carrySwing = -swingSin * armAmp * 0.36;
+        this.applyCharSpacePose('rightUpperArm', -0.16 + carrySwing, -0.08, walkArmRelaxR - 0.14, true);
+        this.applyCharSpacePoseLiveParent('rightLowerArm', THREE.MathUtils.lerp(-0.66, -0.92, rb) * strength - stepBob * 0.04, 0.08, 0, true);
+        this.applyAnatomicalHandPose('right', {
+          twist: 0.14,
+          extend: 0.06,
+          radial: THREE.MathUtils.lerp(-0.36, -0.44, rb) + stepBob * 0.03,
+        });
+      } else {
+        this.applyCharSpacePose('rightUpperArm', -swingSin * armAmp, 0, walkArmRelaxR, true);
+        this.applyCharSpacePose('rightLowerArm', rightElbow, 0, 0, true);
+        this.applyAnatomicalHandPose('right', {
+          twist: THREE.MathUtils.lerp(-0.14, -0.26, rb) + swingSin * 0.1,
+          extend: -0.04 + swingSin * 0.12 + rb * 0.08,
+          radial: -0.07,
+        });
+      }
       this.preventFootPenetration();
 
       return 16;
@@ -4168,6 +4829,18 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', -0.48 * strength * armScale, 0, rightRelax * 0.45 - hover * 0.08, true);
       this.applyCharSpacePose('leftLowerArm', -0.45 * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', -0.45 * strength, 0, 0, true);
+      this.applyAnatomicalHandPose(
+        'left',
+        this.hasLeftHeldItem()
+          ? { twist: 0.16, extend: 0.08, radial: -0.36 }
+          : { twist: -0.35, extend: 0.28, radial: 0.06 }
+      );
+      this.applyAnatomicalHandPose(
+        'right',
+        this.hasRightHeldItem()
+          ? { twist: 0.16, extend: 0.08, radial: -0.36 }
+          : { twist: -0.35, extend: 0.28, radial: 0.06 }
+      );
 
       // Knees tucked mid-air
       this.applyCharSpacePose('leftUpperLeg', -0.48 * strength * slotTuning.strideLength, 0, 0, false);
@@ -4189,11 +4862,13 @@ export class ProceduralRigController {
       this.applyCharSpacePose('chest', 0.15 * strength + leanBias * 0.4, stroke * 0.14 * strength, 0);
       this.applyCharSpacePose('head', -0.34 * headMult, stroke * 0.12 * headMult, 0);
 
-      // Alternating sweeping swim strokes
+      // Alternating sweeping swim strokes with cupped pronated paddle hands
       this.applyCharSpacePose('leftUpperArm', (-0.85 + stroke * 0.72 * armScale) * strength, 0, leftRelax * 0.4 + strokeCos * 0.28, false);
       this.applyCharSpacePose('rightUpperArm', (-0.85 - stroke * 0.72 * armScale) * strength, 0, rightRelax * 0.4 - strokeCos * 0.28, true);
       this.applyCharSpacePose('leftLowerArm', (-0.38 - Math.max(0, stroke) * 0.42) * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', (-0.38 - Math.max(0, -stroke) * 0.42) * strength, 0, 0, true);
+      this.applyAnatomicalHandPose('left', { twist: -1.02, extend: stroke * 0.22, radial: -0.06 });
+      this.applyAnatomicalHandPose('right', { twist: -1.02, extend: -stroke * 0.22, radial: -0.06 });
 
       // Flutter kick
       this.applyCharSpacePose('leftUpperLeg', (0.2 + kick * 0.38 * slotTuning.strideLength) * strength, 0, 0, false);
@@ -4204,7 +4879,7 @@ export class ProceduralRigController {
     }
 
     if (slot === 'attack' || slot === 'swing') {
-      // Forehand right-hand swing: wind back outward to the right with elbow bent back -> swing inward -> recover
+      // Forehand sword/axe swing: wind back with wrist cock -> pronating ulnar whip through strike -> recover
       const cycle = (this.attackElapsed % 0.48) / 0.48;
       const armScale = slotTuning.armSwing;
       const kneeScale = slotTuning.kneeBend;
@@ -4217,11 +4892,14 @@ export class ProceduralRigController {
       let rArmRollOffset = 0;
       let rElbowPitch = -0.18;
       let rElbowRoll = 0;
+      let rWristTwist = 0.18;
+      let rWristExtend = 0.06;
+      let rWristRadial = -0.36;
       let lArmPitch = 0;
       let lArmRollOffset = 0;
 
       if (cycle < 0.30) {
-        // Phase 1: Backswing outward to the right, bending back at the elbow joint
+        // Phase 1: Wind-up outward — forearm supinates & wrist cocks back radially to load the strike
         const w = Math.sin((cycle / 0.30) * Math.PI * 0.5);
         torsoYaw = -0.44 * w;
         torsoPitch = -0.08 * w;
@@ -4230,10 +4908,13 @@ export class ProceduralRigController {
         rArmRollOffset = -1.16 * w;
         rElbowPitch = THREE.MathUtils.lerp(-0.18, 0.94, w);
         rElbowRoll = -0.36 * w;
+        rWristTwist = THREE.MathUtils.lerp(0.18, 0.58, w);
+        rWristExtend = THREE.MathUtils.lerp(0.06, 0.34, w);
+        rWristRadial = THREE.MathUtils.lerp(-0.34, 0.26, w);
         lArmPitch = -0.22 * w;
         lArmRollOffset = 0.22 * w;
       } else if (cycle < 0.68) {
-        // Phase 2: Drive torso & right arm forward and inward across the front
+        // Phase 2: Drive torso & arm through slash — forearm pronates & wrist whips into strong ulnar snap
         const s = (cycle - 0.30) / 0.38;
         const ease = 1 - Math.pow(1 - s, 2.8);
         torsoYaw = THREE.MathUtils.lerp(-0.44, 0.56, ease);
@@ -4246,19 +4927,25 @@ export class ProceduralRigController {
             ? THREE.MathUtils.lerp(0.94, -0.24, s / 0.45)
             : THREE.MathUtils.lerp(-0.24, -0.68, (s - 0.45) / 0.55);
         rElbowRoll = THREE.MathUtils.lerp(-0.36, 0.28, ease);
+        rWristTwist = THREE.MathUtils.lerp(0.58, -0.52, ease);
+        rWristExtend = THREE.MathUtils.lerp(0.34, -0.12, ease);
+        rWristRadial = THREE.MathUtils.lerp(0.26, -0.64, ease);
         lArmPitch = THREE.MathUtils.lerp(-0.22, 0.38, ease);
         lArmRollOffset = THREE.MathUtils.lerp(0.22, 0.14, ease);
       } else {
-        // Phase 3: Smooth recovery back to ready stance
+        // Phase 3: Smooth recovery back to combat-ready ulnar-tilted stance
         const r = (cycle - 0.68) / 0.32;
         const ease = r * r * (3 - 2 * r);
         torsoYaw = THREE.MathUtils.lerp(0.56, 0, ease);
         torsoPitch = THREE.MathUtils.lerp(0.22, 0, ease);
-        rArmPitch = THREE.MathUtils.lerp(-1.08, 0, ease);
-        rArmYaw = THREE.MathUtils.lerp(1.18, 0, ease);
-        rArmRollOffset = THREE.MathUtils.lerp(-0.46, 0, ease);
-        rElbowPitch = THREE.MathUtils.lerp(-0.68, -0.18, ease);
+        rArmPitch = THREE.MathUtils.lerp(-1.08, -0.16, ease);
+        rArmYaw = THREE.MathUtils.lerp(1.18, -0.06, ease);
+        rArmRollOffset = THREE.MathUtils.lerp(-0.46, -0.12, ease);
+        rElbowPitch = THREE.MathUtils.lerp(-0.68, -0.48, ease);
         rElbowRoll = THREE.MathUtils.lerp(0.28, 0, ease);
+        rWristTwist = THREE.MathUtils.lerp(-0.52, 0.18, ease);
+        rWristExtend = THREE.MathUtils.lerp(-0.12, 0.06, ease);
+        rWristRadial = THREE.MathUtils.lerp(-0.64, -0.36, ease);
         lArmPitch = THREE.MathUtils.lerp(0.38, 0, ease);
         lArmRollOffset = THREE.MathUtils.lerp(0.14, 0, ease);
       }
@@ -4281,6 +4968,11 @@ export class ProceduralRigController {
         rElbowRoll * strength * armScale,
         true
       );
+      this.applyAnatomicalHandPose('right', {
+        twist: rWristTwist,
+        extend: rWristExtend,
+        radial: rWristRadial,
+      });
 
       // Left arm braces outward/back for balance
       this.applyCharSpacePose(
@@ -4291,6 +4983,7 @@ export class ProceduralRigController {
         false
       );
       this.applyCharSpacePose('leftLowerArm', -0.45 * strength, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: -0.22, extend: 0.12, radial: -0.1 });
 
       // Athletic split stance
       this.applyCharSpacePose('leftUpperLeg', -0.24 * strength * slotTuning.strideLength, 0, 0, false);
@@ -4321,6 +5014,19 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', -0.42 * strength, 0, rightRelax * 0.85, true);
       this.applyCharSpacePose('leftLowerArm', -0.62 * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', -0.62 * strength, 0, 0, true);
+      // Palms rest naturally downward on thighs/lap unless holding an object
+      this.applyAnatomicalHandPose(
+        'left',
+        this.hasLeftHeldItem()
+          ? { twist: 0.16, extend: 0.06, radial: -0.28 }
+          : { twist: -0.82, extend: -0.12, radial: -0.06 }
+      );
+      this.applyAnatomicalHandPose(
+        'right',
+        this.hasRightHeldItem()
+          ? { twist: 0.16, extend: 0.06, radial: -0.28 }
+          : { twist: -0.82, extend: -0.12, radial: -0.06 }
+      );
       return 16;
     }
 
@@ -4339,6 +5045,8 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', -0.15, 0, rightRelax * 0.45, true);
       this.applyCharSpacePose('leftLowerArm', -0.35, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', -0.35, 0, 0, true);
+      this.applyAnatomicalHandPose('left', { twist: -0.35, extend: -0.18, radial: -0.06 });
+      this.applyAnatomicalHandPose('right', { twist: -0.35, extend: -0.18, radial: -0.06 });
       this.applyCharSpacePose('leftUpperLeg', -0.08, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', -0.12, 0, 0, true);
       this.applyCharSpacePose('leftLowerLeg', 0.12, 0, 0, false);
@@ -4360,6 +5068,9 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', (-1.82 + reach * 0.62 * armScale) * strength, 0, rightRelax * 0.45, true);
       this.applyCharSpacePose('leftLowerArm', (-0.75 + reachCos * 0.35) * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', (-0.75 - reachCos * 0.35) * strength, 0, 0, true);
+      // Pronated overhand ledge/rung grip
+      this.applyAnatomicalHandPose('left', { twist: -0.95, extend: 0.32, radial: -0.1 });
+      this.applyAnatomicalHandPose('right', { twist: -0.95, extend: 0.32, radial: -0.1 });
       this.applyCharSpacePose('leftUpperLeg', (-0.78 + reach * 0.45) * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', (-0.78 - reach * 0.45) * strength, 0, 0, true);
       this.applyCharSpacePose('leftLowerLeg', (1.12 - reach * 0.52) * strength * kneeScale, 0, 0, false);
@@ -4384,6 +5095,13 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', s * 0.42 * armScale * strength, 0, rightRelax, true);
       this.applyCharSpacePose('leftLowerArm', (-0.36 - Math.max(0, c) * 0.25) * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', (-0.36 - Math.max(0, -c) * 0.25) * strength, 0, 0, true);
+      this.applyAnatomicalHandPose('left', { twist: -0.18, extend: s * 0.12, radial: -0.08 });
+      this.applyAnatomicalHandPose(
+        'right',
+        this.hasRightHeldItem()
+          ? { twist: 0.16, extend: 0.06, radial: -0.38 }
+          : { twist: -0.18, extend: -s * 0.12, radial: -0.08 }
+      );
       return 18;
     }
 
@@ -4407,37 +5125,137 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', (-0.28 + step * 0.25) * strength, 0, rightRelax * 1.1, true);
       this.applyCharSpacePose('leftLowerArm', -0.68 * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', -0.68 * strength, 0, 0, true);
+      this.applyAnatomicalHandPose(
+        'left',
+        this.hasLeftHeldItem()
+          ? { twist: 0.18, extend: 0.06, radial: -0.36 }
+          : { twist: -0.38, extend: 0.14, radial: -0.06 }
+      );
+      this.applyAnatomicalHandPose(
+        'right',
+        this.hasRightHeldItem()
+          ? { twist: 0.18, extend: 0.06, radial: -0.38 }
+          : { twist: -0.38, extend: 0.14, radial: -0.06 }
+      );
       return 16;
     }
 
     if (slot === 'hold') {
-      const sway = Math.sin(t * 2.1) * 0.04;
-      this.applyCharSpacePose('spine', 0.05 * strength, 0, 0);
-      this.applyCharSpacePose('chest', 0.04 * strength, 0, 0);
-      this.applyCharSpacePose('rightUpperArm', (-0.72 + sway) * strength, 0.15, rightRelax * 0.65, true);
-      this.applyCharSpacePose('rightLowerArm', -0.82 * strength, 0, 0, true);
+      // Heroic vertical weapon/torch/tool ready hold with balanced elbow bend & upright ulnar wrist
+      const sway = Math.sin(t * 2.1) * 0.035;
+      this.applyCharSpacePose('spine', 0.04 * strength, -0.04 * strength, 0);
+      this.applyCharSpacePose('chest', 0.03 * strength, -0.03 * strength, 0);
+      this.applyCharSpacePose('rightUpperArm', (-0.32 + sway) * strength, 0.12, rightRelax * 0.82 - 0.1, true);
+      this.applyCharSpacePoseLiveParent('rightLowerArm', (-1.08 - sway * 0.5) * strength, 0.12, 0, true);
+      this.applyAnatomicalHandPose('right', {
+        twist: 0.18,
+        extend: 0.08,
+        radial: -0.26 + sway * 0.6,
+      });
       this.applyCharSpacePose('leftUpperArm', sway * 0.5, 0, leftRelax, false);
       this.applyCharSpacePose('leftLowerArm', -0.22 * strength, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: -0.18, extend: -0.05, radial: -0.08 });
       return 16;
     }
 
     if (slot === 'throw') {
-      const p = (this.slotElapsed % 0.85) / 0.85;
-      if (p < 0.38) {
-        const w = p / 0.38;
-        this.applyCharSpacePose('spine', -0.1 * w, -0.45 * w, 0);
-        this.applyCharSpacePose('rightUpperArm', -1.85 * w, -0.3 * w, rightRelax * 0.4 - 0.5 * w, true);
-        this.applyCharSpacePose('rightLowerArm', -1.05 * w, 0, 0, true);
-        this.applyCharSpacePose('leftUpperArm', -0.65 * w, 0.25 * w, leftRelax * 0.6, false);
+      const p = (this.slotElapsed % 0.74) / 0.74;
+      const armOutRoll = rightRelax - 1.26; // Horizontal 90-deg outward upper arm (same basis as wave)
+      let spinePitch = 0;
+      let spineYaw = 0;
+      let upperX = 0;
+      let upperY = -0.08;
+      let upperZ = armOutRoll;
+      let elbowBend = Math.PI * 0.5;
+      let handTwist = 1.54;
+      let handExtend = 0.12;
+      let handRadial = 0.04;
+      let leftArmX = -0.45;
+      let leftArmY = 0.34;
+      let leftElbow = -0.78;
+
+      if (p < 0.34) {
+        // Set -> Recoil back: upper arm stays out at 90 deg and rotates backward (-0.94 rad)
+        const w = p / 0.34;
+        const e = w * w * (3 - 2 * w);
+        spinePitch = THREE.MathUtils.lerp(-0.04, -0.11, e);
+        spineYaw = THREE.MathUtils.lerp(-0.18, -0.42, e);
+        upperX = THREE.MathUtils.lerp(0, -0.94, e);
+        upperY = THREE.MathUtils.lerp(-0.07, -0.22, e);
+        upperZ = armOutRoll;
+        elbowBend = Math.PI * 0.5;
+        handExtend = THREE.MathUtils.lerp(0.08, 0.28, e);
+        handRadial = THREE.MathUtils.lerp(0.02, 0.08, e);
+        leftArmX = THREE.MathUtils.lerp(-0.48, -0.88, e);
+        leftArmY = THREE.MathUtils.lerp(0.34, 0.42, e);
+        leftElbow = THREE.MathUtils.lerp(-0.74, -0.98, e);
+      } else if (p < 0.6) {
+        // Explosive forward snap through release
+        const s = (p - 0.34) / 0.26;
+        const e = 1 - Math.pow(1 - s, 2.2);
+        spinePitch = THREE.MathUtils.lerp(-0.11, 0.22, e);
+        spineYaw = THREE.MathUtils.lerp(-0.42, 0.38, e);
+        upperX = THREE.MathUtils.lerp(-0.94, 1.16, e);
+        upperY = THREE.MathUtils.lerp(-0.22, 0.38, e);
+        upperZ = THREE.MathUtils.lerp(armOutRoll, armOutRoll + 0.12, e);
+        elbowBend = THREE.MathUtils.lerp(Math.PI * 0.5, 1.12, e);
+        handTwist = THREE.MathUtils.lerp(1.54, 1.42, e);
+        handExtend = THREE.MathUtils.lerp(0.28, -0.34, e);
+        handRadial = THREE.MathUtils.lerp(0.08, -0.14, e);
+        leftArmX = THREE.MathUtils.lerp(-0.88, 0.28, e);
+        leftArmY = THREE.MathUtils.lerp(0.42, -0.28, e);
+        leftElbow = THREE.MathUtils.lerp(-0.98, -1.12, e);
+      } else if (p < 0.8) {
+        // Follow-through forward & across
+        const f = (p - 0.6) / 0.2;
+        const e = 1 - Math.pow(1 - f, 2);
+        spinePitch = THREE.MathUtils.lerp(0.22, 0.25, e);
+        spineYaw = THREE.MathUtils.lerp(0.38, 0.48, e);
+        upperX = THREE.MathUtils.lerp(1.16, 1.82, e);
+        upperY = THREE.MathUtils.lerp(0.38, 0.58, e);
+        upperZ = THREE.MathUtils.lerp(armOutRoll + 0.12, armOutRoll + 0.32, e);
+        elbowBend = THREE.MathUtils.lerp(1.12, 0.56, e);
+        handTwist = THREE.MathUtils.lerp(1.42, 1.05, e);
+        handExtend = -0.32;
+        handRadial = -0.12;
+        leftArmX = 0.3;
+        leftArmY = -0.28;
+        leftElbow = -0.88;
       } else {
-        const s = Math.min(1, (p - 0.38) / 0.34);
-        this.applyCharSpacePose('spine', THREE.MathUtils.lerp(-0.1, 0.28, s), THREE.MathUtils.lerp(-0.45, 0.55, s), 0);
-        this.applyCharSpacePose('rightUpperArm', THREE.MathUtils.lerp(-1.85, -0.42, s), THREE.MathUtils.lerp(-0.3, 0.45, s), rightRelax * 0.6, true);
-        this.applyCharSpacePose('rightLowerArm', THREE.MathUtils.lerp(-1.05, -0.18, s), 0, 0, true);
-        this.applyCharSpacePose('leftUpperArm', 0.25 * s, 0, leftRelax, false);
+        // Recover smoothly back to ready L-pose
+        const r = (p - 0.8) / 0.2;
+        const e = r * r * (3 - 2 * r);
+        spinePitch = THREE.MathUtils.lerp(0.25, -0.04, e);
+        spineYaw = THREE.MathUtils.lerp(0.48, -0.18, e);
+        upperX = THREE.MathUtils.lerp(1.82, 0, e);
+        upperY = THREE.MathUtils.lerp(0.58, -0.07, e);
+        upperZ = THREE.MathUtils.lerp(armOutRoll + 0.32, armOutRoll, e);
+        elbowBend = THREE.MathUtils.lerp(0.56, Math.PI * 0.5, e);
+        handTwist = THREE.MathUtils.lerp(1.05, 1.54, e);
+        handExtend = THREE.MathUtils.lerp(-0.32, 0.08, e);
+        handRadial = THREE.MathUtils.lerp(-0.12, 0.02, e);
+        leftArmX = THREE.MathUtils.lerp(0.3, -0.48, e);
+        leftArmY = THREE.MathUtils.lerp(-0.28, 0.34, e);
+        leftElbow = THREE.MathUtils.lerp(-0.88, -0.74, e);
       }
-      this.applyCharSpacePose('leftUpperLeg', -0.26 * strength, 0, 0, false);
+
+      this.applyCharSpacePose('spine', spinePitch * strength, spineYaw * strength, 0);
+      this.applyCharSpacePose('head', -0.03 * headMult, -spineYaw * 0.85 * headMult, 0);
+      this.applyCharSpacePose('rightUpperArm', upperX, upperY, upperZ, true);
+      this.applyCharSpacePose('rightLowerArm', 0, 0, -elbowBend, true);
+      this.applyAnatomicalHandPose('right', {
+        twist: handTwist,
+        extend: handExtend,
+        radial: handRadial,
+      });
+      this.applyCharSpacePose('leftUpperArm', leftArmX, leftArmY, leftRelax * 0.75, false);
+      this.applyCharSpacePose('leftLowerArm', leftElbow, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: -0.22, extend: 0.08, radial: -0.06 });
+      this.applyCharSpacePose('leftUpperLeg', -0.28 * strength, 0, 0, false);
+      this.applyCharSpacePose('leftLowerLeg', 0.32 * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', 0.24 * strength, 0, 0, true);
+      this.applyCharSpacePose('rightLowerLeg', 0.28 * strength, 0, 0, true);
+      this.pinFeetToGround();
       return 22;
     }
 
@@ -4448,8 +5266,10 @@ export class ProceduralRigController {
       this.applyCharSpacePose('head', -0.08 * headMult, 0.1 * headMult, 0);
       this.applyCharSpacePose('rightUpperArm', (-0.75 + gentle) * strength, 0.12, rightRelax * 0.5, true);
       this.applyCharSpacePose('rightLowerArm', -0.45 * strength, 0, 0, true);
+      this.applyAnatomicalHandPose('right', { twist: 0.22, extend: 0.12, radial: -0.28 + gentle * 0.8 });
       this.applyCharSpacePose('leftUpperArm', (-0.42 - gentle * 0.5) * strength, -0.2, leftRelax * 0.65, false);
       this.applyCharSpacePose('leftLowerArm', -0.58 * strength, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: -0.35, extend: 0.14, radial: -0.12 });
       this.applyCharSpacePose('leftUpperLeg', -0.15 * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', 0.15 * strength, 0, 0, true);
       return 16;
@@ -4467,6 +5287,14 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', THREE.MathUtils.lerp(-0.95, -2.05, p) * strength, 0, rightRelax * 0.55, true);
       this.applyCharSpacePose('leftLowerArm', THREE.MathUtils.lerp(-0.4, -0.85, p) * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', THREE.MathUtils.lerp(-0.4, -0.85, p) * strength, 0, 0, true);
+      // Palms supinated upward underneath the lifted object, flexing up into overhead press
+      const liftWrist: AnatomicalHandPose = {
+        twist: THREE.MathUtils.lerp(1.15, 0.82, p),
+        extend: THREE.MathUtils.lerp(0.52, 0.85, p),
+        radial: -0.08,
+      };
+      this.applyAnatomicalHandPose('left', liftWrist);
+      this.applyAnatomicalHandPose('right', liftWrist);
       this.applyCharSpacePose('leftUpperLeg', THREE.MathUtils.lerp(-0.72, -0.12, p) * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', THREE.MathUtils.lerp(-0.72, -0.12, p) * strength, 0, 0, true);
       this.applyCharSpacePose('leftLowerLeg', THREE.MathUtils.lerp(1.05, 0.16, p) * strength, 0, 0, false);
@@ -4482,6 +5310,8 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', (-1.05 + tug * 0.24) * strength, -0.15, rightRelax * 0.5, true);
       this.applyCharSpacePose('leftLowerArm', (-0.82 - tug * 0.26) * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', (-0.82 - tug * 0.26) * strength, 0, 0, true);
+      this.applyAnatomicalHandPose('left', { twist: -0.68, extend: -0.16, radial: -0.14 });
+      this.applyAnatomicalHandPose('right', { twist: -0.68, extend: -0.16, radial: -0.14 });
       this.applyCharSpacePose('leftUpperLeg', -0.45 * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', 0.26 * strength, 0, 0, true);
       this.applyCharSpacePose('leftLowerLeg', 0.55 * strength, 0, 0, false);
@@ -4494,10 +5324,13 @@ export class ProceduralRigController {
       this.applyCharSpacePose('spine', (0.34 + shove * 0.06) * strength, 0, 0);
       this.applyCharSpacePose('chest', (0.18 + shove * 0.04) * strength, 0, 0);
       this.applyCharSpacePose('head', -0.22 * headMult, 0, 0);
-      this.applyCharSpacePose('leftUpperArm', (-1.42 - shove * 0.14) * strength, 0, leftRelax * 0.4, false);
-      this.applyCharSpacePose('rightUpperArm', (-1.42 - shove * 0.14) * strength, 0, rightRelax * 0.4, true);
-      this.applyCharSpacePose('leftLowerArm', -0.24 * strength, 0, 0, false);
-      this.applyCharSpacePose('rightLowerArm', -0.24 * strength, 0, 0, true);
+      this.applyCharSpacePose('leftUpperArm', (-1.42 - shove * 0.12) * strength, 0, leftRelax * 0.85, false);
+      this.applyCharSpacePose('rightUpperArm', (-1.42 - shove * 0.12) * strength, 0, rightRelax * 0.85, true);
+      this.applyCharSpacePoseLiveParent('leftLowerArm', -0.22 * strength, 0, 0, false);
+      this.applyCharSpacePoseLiveParent('rightLowerArm', -0.22 * strength, 0, 0, true);
+      // Pronated + deeply extended wrists so flat open palms press forward with fingers pointing skyward
+      this.applyAnatomicalHandPose('left', { twist: -1.18, extend: 1.24, radial: 0.04 });
+      this.applyAnatomicalHandPose('right', { twist: -1.18, extend: 1.24, radial: 0.04 });
       this.applyCharSpacePose('leftUpperLeg', (-0.32 + shove * 0.28) * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', (0.38 - shove * 0.28) * strength, 0, 0, true);
       this.applyCharSpacePose('leftLowerLeg', 0.42 * strength, 0, 0, false);
@@ -4505,19 +5338,75 @@ export class ProceduralRigController {
       return 16;
     }
 
-    if (slot === 'dig') {
-      const cyc = (t * 1.15) % 1;
-      const scoop = Math.sin(cyc * Math.PI * 2);
-      this.applyCharSpacePose('spine', (0.28 + scoop * 0.26) * strength, scoop * 0.15, 0);
-      this.applyCharSpacePose('chest', (0.16 + scoop * 0.14) * strength, scoop * 0.12, 0);
-      this.applyCharSpacePose('head', (0.18 + scoop * 0.12) * headMult, 0, 0);
-      this.applyCharSpacePose('rightUpperArm', (-0.85 + scoop * 0.45) * strength, 0.24, rightRelax * 0.55, true);
-      this.applyCharSpacePose('leftUpperArm', (-1.05 + scoop * 0.35) * strength, -0.24, leftRelax * 0.55, false);
-      this.applyCharSpacePose('rightLowerArm', (-0.65 - scoop * 0.2) * strength, 0, 0, true);
-      this.applyCharSpacePose('leftLowerArm', (-0.52 - scoop * 0.2) * strength, 0, 0, false);
-      this.applyCharSpacePose('leftUpperLeg', -0.34 * strength, 0, 0, false);
-      this.applyCharSpacePose('rightUpperLeg', 0.24 * strength, 0, 0, true);
-      this.applyCharSpacePose('leftLowerLeg', 0.46 * strength, 0, 0, false);
+    if (slot === 'dig' || slot === 'rake' || slot === 'hoe' || slot === 'sweep') {
+      // Two-handed diagonal pole motion: bend forward & reach out -> pull arms back in & straighten upright -> lift slightly on return
+      const speedMul = slot === 'dig' ? 0.74 : slot === 'sweep' ? 0.67 : 0.62;
+      const cyc = (t * speedMul) % 1;
+      // pull = 0 at full forward reach (cyc=0), 1 at full pull-back upright (cyc=0.5)
+      const pull = 0.5 - 0.5 * Math.cos(cyc * Math.PI * 2);
+      // returnLift peaks gently during return stroke (cyc=0.75) so tines/blade clear the ground
+      const returnLift = cyc > 0.5 ? Math.sin((cyc - 0.5) * Math.PI * 2) : 0;
+      const yawSweep = slot === 'sweep' ? 0.2 : 0.12;
+      const d2r = THREE.MathUtils.degToRad;
+
+      this.applyCharSpacePose(
+        'spine',
+        THREE.MathUtils.lerp(d2r(24), d2r(4), pull) * strength,
+        THREE.MathUtils.lerp(-yawSweep, yawSweep, pull) * strength,
+        0
+      );
+      this.applyCharSpacePose(
+        'chest',
+        THREE.MathUtils.lerp(d2r(10), d2r(2), pull) * strength,
+        THREE.MathUtils.lerp(-yawSweep * 0.7, yawSweep * 0.7, pull) * strength,
+        0
+      );
+      this.applyCharSpacePose(
+        'head',
+        THREE.MathUtils.lerp(d2r(-16), d2r(6), pull) * headMult,
+        THREE.MathUtils.lerp(d2r(4), d2r(-6), pull) * headMult,
+        0
+      );
+
+      // Upper Right Hand: high at chest with anatomical 1-DOF elbow bend
+      this.applyCharSpacePose(
+        'rightUpperArm',
+        THREE.MathUtils.lerp(d2r(-10), d2r(29), pull) * strength,
+        THREE.MathUtils.lerp(d2r(34), d2r(32), pull) * strength,
+        rightRelax + THREE.MathUtils.lerp(d2r(-3), d2r(-5), pull) * strength,
+        true
+      );
+      this.applyCharSpacePose(
+        'rightLowerArm',
+        THREE.MathUtils.lerp(d2r(-127), d2r(-134), pull) * strength,
+        THREE.MathUtils.lerp(d2r(39), d2r(36), pull) * strength,
+        THREE.MathUtils.lerp(d2r(70), d2r(74), pull) * strength,
+        true
+      );
+
+      // Lower Left Hand: lower & farther forward down shaft -> pulls back toward hip/thigh, lifts gently on return
+      this.applyCharSpacePose(
+        'leftUpperArm',
+        THREE.MathUtils.lerp(d2r(-67), d2r(-36), pull) * strength,
+        THREE.MathUtils.lerp(d2r(-41), d2r(-45), pull) * strength,
+        leftRelax + THREE.MathUtils.lerp(d2r(-16), d2r(-22), pull) * strength,
+        false
+      );
+      this.applyCharSpacePose(
+        'leftLowerArm',
+        (THREE.MathUtils.lerp(d2r(-9), d2r(-13), pull) - d2r(18) * returnLift) * strength,
+        (THREE.MathUtils.lerp(d2r(-8), d2r(-13), pull) - d2r(16) * returnLift) * strength,
+        (d2r(-1) - d2r(6) * returnLift) * strength,
+        false
+      );
+
+      this.applyAnatomicalHandPose('right', { twist: -0.32, extend: 0.06, radial: -0.22 });
+      this.applyAnatomicalHandPose('left', { twist: 0.34, extend: 0.06, radial: -0.22 });
+      this.applyCharSpacePose('leftUpperLeg', THREE.MathUtils.lerp(d2r(-20), d2r(-8), pull) * strength, 0, 0, false);
+      this.applyCharSpacePose('leftLowerLeg', THREE.MathUtils.lerp(d2r(26), d2r(10), pull) * strength, 0, 0, false);
+      this.applyCharSpacePose('rightUpperLeg', THREE.MathUtils.lerp(d2r(12), d2r(-10), pull) * strength, 0, 0, true);
+      this.applyCharSpacePose('rightLowerLeg', d2r(14) * strength, 0, 0, true);
+      this.pinFeetToGround();
       return 18;
     }
 
@@ -4528,7 +5417,14 @@ export class ProceduralRigController {
       this.applyCharSpacePose('chest', 0.12 * thrust * strength, -0.22 * thrust * strength, 0);
       this.applyCharSpacePose('rightUpperArm', (-0.5 - thrust * 1.05) * strength, 0.1 * thrust, rightRelax * 0.45, true);
       this.applyCharSpacePose('rightLowerArm', (-0.95 + thrust * 0.85) * strength, 0, 0, true);
+      // Strong ulnar deviation locks blade straight along thrust axis
+      this.applyAnatomicalHandPose('right', {
+        twist: -0.22,
+        extend: 0.04,
+        radial: THREE.MathUtils.lerp(-0.34, -0.68, Math.max(0, thrust)),
+      });
       this.applyCharSpacePose('leftUpperArm', -0.45 * strength, 0, leftRelax * 0.75, false);
+      this.applyAnatomicalHandPose('left', { twist: -0.2, extend: 0.1, radial: -0.1 });
       this.applyCharSpacePose('leftUpperLeg', (-0.22 - thrust * 0.34) * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', (0.22 + thrust * 0.32) * strength, 0, 0, true);
       this.applyCharSpacePose('leftLowerLeg', (0.3 + Math.max(0, thrust) * 0.42) * strength, 0, 0, false);
@@ -4542,8 +5438,10 @@ export class ProceduralRigController {
       this.applyCharSpacePose('head', -0.04 * headMult, 0.56 * headMult, 0);
       this.applyCharSpacePose('leftUpperArm', -1.48 * strength, 0.55, leftRelax * 0.25, false);
       this.applyCharSpacePose('leftLowerArm', -0.12 * strength, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: 0.08, extend: 0.14, radial: -0.22 });
       this.applyCharSpacePose('rightUpperArm', -1.18 * strength, -0.42 * draw, rightRelax * 0.35 - 0.45, true);
       this.applyCharSpacePose('rightLowerArm', (-1.15 - 0.48 * draw) * strength, 0, 0, true);
+      this.applyAnatomicalHandPose('right', { twist: -0.38, extend: 0.08, radial: 0.1 });
       this.applyCharSpacePose('leftUpperLeg', -0.22 * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', 0.22 * strength, 0, 0, true);
       return 18;
@@ -4558,6 +5456,8 @@ export class ProceduralRigController {
       this.applyCharSpacePose('rightUpperArm', (-1.18 - squeeze * 0.16) * strength, -0.45 - squeeze * 0.32, rightRelax * 0.45, true);
       this.applyCharSpacePose('leftLowerArm', (-0.88 - squeeze * 0.34) * strength, 0, 0, false);
       this.applyCharSpacePose('rightLowerArm', (-0.88 - squeeze * 0.34) * strength, 0, 0, true);
+      this.applyAnatomicalHandPose('left', { twist: 0.25, extend: -0.14, radial: 0.04 });
+      this.applyAnatomicalHandPose('right', { twist: 0.25, extend: -0.14, radial: 0.04 });
       return 16;
     }
 
@@ -4584,8 +5484,16 @@ export class ProceduralRigController {
       this.applyCharSpacePose('head', 0, -yaw * 0.55 * headMult, 0);
       this.applyCharSpacePose('rightUpperArm', (-0.42 - Math.max(0, ext) * 1.15) * strength, 0.18 * ext, rightRelax * 0.45, true);
       this.applyCharSpacePose('rightLowerArm', THREE.MathUtils.lerp(-1.42, -0.1, Math.max(0, ext)) * strength, 0, 0, true);
+      // Authentic corkscrew punch: chambered supinated at hip -> pronated horizontal knuckles on impact
+      const punchExt = THREE.MathUtils.clamp(ext, 0, 1);
+      this.applyAnatomicalHandPose('right', {
+        twist: THREE.MathUtils.lerp(0.75, -0.92, punchExt),
+        extend: 0.04,
+        radial: -0.06,
+      });
       this.applyCharSpacePose('leftUpperArm', -0.92 * strength, 0.25, leftRelax * 0.65, false);
       this.applyCharSpacePose('leftLowerArm', -1.25 * strength, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: 0.35, extend: 0.04, radial: -0.06 });
       this.applyCharSpacePose('leftUpperLeg', -0.26 * strength, 0, 0, false);
       this.applyCharSpacePose('rightUpperLeg', 0.26 * strength, 0, 0, true);
       return 26;
@@ -4613,6 +5521,13 @@ export class ProceduralRigController {
       this.applyCharSpacePose('chest', -0.14 * (lift / 1.52) * strength, 0, 0);
       this.applyCharSpacePose('leftUpperArm', -0.78 * strength, 0, leftRelax * 1.4, false);
       this.applyCharSpacePose('rightUpperArm', -0.45 * strength, 0, rightRelax * 1.4, true);
+      this.applyAnatomicalHandPose('left', { twist: -0.22, extend: 0.14, radial: -0.06 });
+      this.applyAnatomicalHandPose(
+        'right',
+        this.hasRightHeldItem()
+          ? { twist: 0.18, extend: 0.06, radial: -0.36 }
+          : { twist: -0.22, extend: 0.14, radial: -0.06 }
+      );
       this.applyCharSpacePose('rightUpperLeg', -lift * strength, 0, 0, true);
       this.applyCharSpacePose('rightLowerLeg', kneeBend * strength, 0, 0, true);
       this.applyCharSpacePose('leftUpperLeg', 0.18 * (lift / 1.52) * strength, 0, 0, false);
@@ -4620,24 +5535,37 @@ export class ProceduralRigController {
       return 24;
     }
 
-    // 'interact' (friendly wave + head tilt, respecting held-hand rule!)
+    // 'interact' (friendly wave + head tilt: elbow raised upward, palm turned forward, wrist wagging!)
     const wave = Math.sin(t * 7.2);
+    const waveLag = Math.sin(t * 7.2 - 0.45);
     const armScale = slotTuning.armSwing;
     const leanBias = THREE.MathUtils.degToRad(slotTuning.torsoLean);
-    const useLeft = this.heldHand === 'right';
+    const useLeft = this.hasRightHeldItem() && !this.hasLeftHeldItem();
     this.applyCharSpacePose('spine', -0.04 * strength + leanBias * 0.5, (useLeft ? 0.08 : -0.08) * strength, Math.sin(t * 2.4) * 0.05 * strength);
     this.applyCharSpacePose('head', -0.06 * headMult, Math.sin(t * 2.2) * 0.14 * headMult, (useLeft ? -0.14 : 0.14) * headMult);
 
     if (useLeft) {
-      this.applyCharSpacePose('leftUpperArm', -0.35 * strength * armScale, 0, leftRelax * 0.25 + 0.85, false);
-      this.applyCharSpacePose('leftLowerArm', -0.42 * strength, 0, wave * 0.48 * strength * armScale, false);
-      this.applyCharSpacePose('rightUpperArm', -0.24 * strength, 0.16, rightRelax * 0.85, true);
-      this.applyCharSpacePose('rightLowerArm', -1.24 * strength, 0.18, 0.05, true);
+      this.applyCharSpacePose('leftUpperArm', 0, -0.18, leftRelax + 1.26 + wave * 0.03, false);
+      this.applyCharSpacePoseLiveParent('leftLowerArm', 0, 0, (Math.PI * 0.5 + wave * 0.07) * THREE.MathUtils.clamp(armScale, 0.7, 1.2), false);
+      this.applyAnatomicalHandPose('left', {
+        twist: 1.54,
+        extend: 0.06,
+        radial: waveLag * 0.36,
+      });
+      this.applyCharSpacePose('rightUpperArm', -0.22 * strength, 0.12, rightRelax * 0.88 - 0.1, true);
+      this.applyCharSpacePoseLiveParent('rightLowerArm', -0.88 * strength, 0.12, 0.04, true);
+      this.applyAnatomicalHandPose('right', { twist: 0.16, extend: 0.08, radial: -0.32 });
     } else {
-      this.applyCharSpacePose('rightUpperArm', -0.35 * strength * armScale, 0, rightRelax * 0.25 - 0.85, true);
-      this.applyCharSpacePose('rightLowerArm', -0.42 * strength, 0, wave * 0.48 * strength * armScale, true);
+      this.applyCharSpacePose('rightUpperArm', 0, 0.18, rightRelax - 1.26 - wave * 0.03, true);
+      this.applyCharSpacePoseLiveParent('rightLowerArm', 0, 0, -(Math.PI * 0.5 + wave * 0.07) * THREE.MathUtils.clamp(armScale, 0.7, 1.2), true);
+      this.applyAnatomicalHandPose('right', {
+        twist: 1.54,
+        extend: 0.06,
+        radial: waveLag * 0.36,
+      });
       this.applyCharSpacePose('leftUpperArm', 0.06 * strength, 0, leftRelax, false);
       this.applyCharSpacePose('leftLowerArm', -0.18 * strength, 0, 0, false);
+      this.applyAnatomicalHandPose('left', { twist: -0.14, extend: -0.06, radial: -0.08 });
     }
     return 16;
   }

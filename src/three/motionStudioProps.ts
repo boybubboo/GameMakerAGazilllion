@@ -240,54 +240,60 @@ function buildAxeProp(): THREE.Group {
     makeWoodMat('#8B5630')
   );
   handle.rotation.x = Math.PI / 2;
-  handle.position.set(0, 0, 0.28);
+  handle.position.set(0, 0, 0.24);
 
   const gripWrap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.029, 0.029, 0.18, 8),
+    new THREE.CylinderGeometry(0.029, 0.029, 0.2, 8),
     makeDarkWoodMat('#422719', 0.9)
   );
   gripWrap.rotation.x = Math.PI / 2;
-  gripWrap.position.set(0, 0, 0.04);
+  gripWrap.position.set(0, 0, 0);
+
+  // Orient cutting blade along -X (forward along knuckles / chop arc in RightHandGripPocket space)
+  const headGroup = new THREE.Group();
+  headGroup.rotation.z = -Math.PI / 2;
 
   const collar = new THREE.Mesh(
     new THREE.BoxGeometry(0.064, 0.088, 0.12),
     makeIronMat('#64748B', 0.36, 0.82)
   );
-  collar.position.set(0, 0.012, 0.59);
+  collar.position.set(0, 0.012, 0.55);
 
   const cheek = new THREE.Mesh(
     new THREE.BoxGeometry(0.048, 0.22, 0.18),
     makeIronMat('#94A3B8', 0.3, 0.85)
   );
-  cheek.position.set(0, -0.075, 0.62);
+  cheek.position.set(0, -0.075, 0.58);
 
   const edge = new THREE.Mesh(
     new THREE.CylinderGeometry(0.014, 0.014, 0.23, 4),
     makeSteelMat('#F1F5F9', 0.16, 0.94)
   );
   edge.rotation.x = Math.PI / 2;
-  edge.position.set(0, -0.175, 0.63);
+  edge.position.set(0, -0.175, 0.59);
 
-  g.add(handle, gripWrap, collar, cheek, edge);
+  headGroup.add(collar, cheek, edge);
+  g.add(handle, gripWrap, headGroup);
   enableShadows(g, true, false);
   return g;
 }
 
 function buildShovelProp(): THREE.Group {
   const g = new THREE.Group();
+  g.userData.twoHandPoleTool = true;
   const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.021, 0.024, 1.02, 8),
+    new THREE.CylinderGeometry(0.02, 0.023, 1.12, 8),
     makeWoodMat('#9E6B40')
   );
   shaft.rotation.x = Math.PI / 2;
-  shaft.position.set(0, 0, 0.44);
+  shaft.position.set(0, 0, 0.36);
 
   const handleBar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.018, 0.018, 0.16, 8),
+    new THREE.CylinderGeometry(0.018, 0.018, 0.15, 8),
     makeDarkWoodMat('#5B371E')
   );
   handleBar.rotation.z = Math.PI / 2;
-  handleBar.position.set(0, 0, -0.08);
+  handleBar.position.set(0, 0, -0.2);
 
   const ferrule = new THREE.Mesh(
     new THREE.CylinderGeometry(0.028, 0.024, 0.14, 8),
@@ -297,15 +303,15 @@ function buildShovelProp(): THREE.Group {
   ferrule.position.set(0, 0, 0.92);
 
   const bladeMat = makeSteelMat('#9CA8B8', 0.32, 0.85);
-  const spade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.022, 0.26), bladeMat);
-  spade.position.set(0, -0.01, 1.1);
+  const spade = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.022, 0.24), bladeMat);
+  spade.position.set(0, -0.01, 1.08);
   spade.rotation.x = 0.14;
 
   const spadeTip = new THREE.Mesh(new THREE.ConeGeometry(0.14, 0.12, 4), bladeMat);
   spadeTip.rotation.x = Math.PI / 2 + 0.14;
   spadeTip.rotation.y = Math.PI / 4;
   spadeTip.scale.set(1.2, 1, 0.2);
-  spadeTip.position.set(0, -0.028, 1.25);
+  spadeTip.position.set(0, -0.026, 1.22);
 
   g.add(shaft, handleBar, ferrule, spade, spadeTip);
   enableShadows(g, true, false);
@@ -314,29 +320,35 @@ function buildShovelProp(): THREE.Group {
 
 function buildRakeProp(): THREE.Group {
   const g = new THREE.Group();
+  g.userData.twoHandPoleTool = true;
+  // Butt extends ~24cm above upper right hand; shaft passes through lower left hand down to ground (~1.16m)
   const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02, 0.022, 1.24, 8),
+    new THREE.CylinderGeometry(0.019, 0.022, 1.38, 8),
     makeWoodMat('#A67346')
   );
   shaft.rotation.x = Math.PI / 2;
-  shaft.position.set(0, 0, 0.5);
+  shaft.position.set(0, 0, 0.45);
 
-  const grip = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.025, 0.18, 8),
+  const buttCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.022, 0.021, 0.06, 8),
     makeDarkWoodMat('#54341F')
   );
-  grip.rotation.x = Math.PI / 2;
-  grip.position.set(0, 0, -0.02);
+  buttCap.rotation.x = Math.PI / 2;
+  buttCap.position.set(0, 0, -0.24);
 
   const headMat = makeIronMat('#64748B', 0.38, 0.78);
-  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.036, 0.044), headMat);
-  crossBar.position.set(0, -0.01, 1.13);
-  g.add(shaft, grip, crossBar);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.032, 0.12, 8), headMat);
+  neck.rotation.x = Math.PI / 2;
+  neck.position.set(0, 0, 1.1);
+
+  const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.034, 0.042), headMat);
+  crossBar.position.set(0, -0.01, 1.16);
+  g.add(shaft, buttCap, neck, crossBar);
 
   for (let i = -3; i <= 3; i++) {
-    const tine = new THREE.Mesh(new THREE.ConeGeometry(0.012, 0.14, 5), headMat);
+    const tine = new THREE.Mesh(new THREE.ConeGeometry(0.011, 0.14, 5), headMat);
     tine.rotation.x = Math.PI;
-    tine.position.set(i * 0.06, -0.08, 1.13);
+    tine.position.set(i * 0.064, -0.08, 1.16);
     g.add(tine);
   }
   enableShadows(g, true, false);
@@ -345,24 +357,25 @@ function buildRakeProp(): THREE.Group {
 
 function buildHoeProp(): THREE.Group {
   const g = new THREE.Group();
+  g.userData.twoHandPoleTool = true;
   const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.021, 0.023, 1.18, 8),
+    new THREE.CylinderGeometry(0.02, 0.022, 1.34, 8),
     makeWoodMat('#936037')
   );
   shaft.rotation.x = Math.PI / 2;
-  shaft.position.set(0, 0, 0.48);
+  shaft.position.set(0, 0, 0.45);
 
   const collar = new THREE.Mesh(
-    new THREE.BoxGeometry(0.065, 0.065, 0.09),
+    new THREE.BoxGeometry(0.064, 0.064, 0.09),
     makeIronMat('#475569', 0.4, 0.8)
   );
-  collar.position.set(0, 0, 1.05);
+  collar.position.set(0, 0, 1.1);
 
   const blade = new THREE.Mesh(
     new THREE.BoxGeometry(0.18, 0.22, 0.026),
     makeSteelMat('#B6C2D1', 0.28, 0.88)
   );
-  blade.position.set(0, -0.1, 1.09);
+  blade.position.set(0, -0.1, 1.14);
   blade.rotation.x = -0.18;
 
   g.add(shaft, collar, blade);
@@ -372,32 +385,33 @@ function buildHoeProp(): THREE.Group {
 
 function buildBroomProp(): THREE.Group {
   const g = new THREE.Group();
+  g.userData.twoHandPoleTool = true;
   const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.02, 0.022, 1.24, 8),
+    new THREE.CylinderGeometry(0.019, 0.021, 1.2, 8),
     makeWoodMat('#A67549')
   );
   shaft.rotation.x = Math.PI / 2;
-  shaft.position.set(0, 0, 0.5);
+  shaft.position.set(0, 0, 0.38);
 
   const binding = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055, 0.075, 0.14, 10),
+    new THREE.CylinderGeometry(0.052, 0.072, 0.14, 10),
     makeDarkWoodMat('#7C2D12', 0.85)
   );
   binding.rotation.x = Math.PI / 2;
-  binding.position.set(0, 0, 1.08);
+  binding.position.set(0, 0, 0.98);
 
   const strawMat = new THREE.MeshStandardMaterial({ color: '#E2BA68', roughness: 0.92 });
-  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.145, 0.34, 12), strawMat);
+  const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.15, 0.34, 12), strawMat);
   skirt.rotation.x = Math.PI / 2;
   skirt.scale.set(1.25, 1, 0.65);
-  skirt.position.set(0, -0.02, 1.28);
+  skirt.position.set(0, -0.02, 1.16);
 
   const band = new THREE.Mesh(
     new THREE.TorusGeometry(0.092, 0.011, 6, 14),
     new THREE.MeshStandardMaterial({ color: '#B45309', roughness: 0.78 })
   );
   band.scale.set(1.22, 0.68, 1);
-  band.position.set(0, -0.01, 1.22);
+  band.position.set(0, -0.01, 1.1);
 
   g.add(shaft, binding, skirt, band);
   enableShadows(g, true, false);
@@ -451,33 +465,33 @@ function buildWateringCanProp(): THREE.Group {
 function buildSwordProp(): THREE.Group {
   const g = new THREE.Group();
   const grip = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.025, 0.028, 0.2, 8),
+    new THREE.CylinderGeometry(0.024, 0.027, 0.2, 8),
     makeDarkWoodMat('#4B2D1B', 0.88)
   );
   grip.rotation.x = Math.PI / 2;
-  grip.position.set(0, 0, 0.04);
+  grip.position.set(0, 0, 0.01);
 
   const pommel = new THREE.Mesh(
-    new THREE.SphereGeometry(0.04, 8, 8),
+    new THREE.SphereGeometry(0.038, 8, 8),
     makeIronMat('#D97706', 0.28, 0.82)
   );
-  pommel.position.set(0, 0, -0.07);
+  pommel.position.set(0, 0, -0.1);
 
   const guard = new THREE.Mesh(
     new THREE.BoxGeometry(0.22, 0.042, 0.048),
     makeIronMat('#D97706', 0.3, 0.82)
   );
-  guard.position.set(0, 0, 0.14);
+  guard.position.set(0, 0, 0.11);
 
   const bladeMat = makeSteelMat('#E2E8F0', 0.2, 0.9);
   const blade = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.022, 0.62), bladeMat);
-  blade.position.set(0, 0, 0.46);
+  blade.position.set(0, 0, 0.43);
 
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.14, 4), bladeMat);
   tip.rotation.x = Math.PI / 2;
   tip.rotation.y = Math.PI / 4;
   tip.scale.set(1.1, 1, 0.38);
-  tip.position.set(0, 0, 0.84);
+  tip.position.set(0, 0, 0.81);
 
   g.add(grip, pommel, guard, blade, tip);
   enableShadows(g, true, false);
@@ -489,6 +503,21 @@ function buildBowAndArrowProp(): THREE.Group {
   const woodMat = makeWoodMat('#7D4825', 0.72);
   const hornMat = makeDarkWoodMat('#2F1C12', 0.65);
 
+  // Orient local bow frame (+Y stave, +Z aim/belly, -Z string) into LeftHandGripPocket space:
+  // local +Y -> +Z (vertical stave along thumb-to-pinky axis), local +Z -> +X (aim straight out left arm)
+  const orient = new THREE.Group();
+  const m = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(1, 0, 0)
+  );
+  orient.quaternion.setFromRotationMatrix(m);
+
+  // Shift bowBody by -0.12 along local Z so the leather grip (at z = +0.12) sits DEAD CENTER at (0,0,0)
+  const bowBody = new THREE.Group();
+  bowBody.position.set(0, 0, -0.12);
+  orient.add(bowBody);
+
   const curve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0, -0.56, -0.18),
     new THREE.Vector3(0, -0.34, 0.02),
@@ -499,7 +528,7 @@ function buildBowAndArrowProp(): THREE.Group {
   const stave = new THREE.Mesh(new THREE.TubeGeometry(curve, 20, 0.022, 8, false), woodMat);
 
   const grip = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.03, 0.03, 0.16, 8),
+    new THREE.CylinderGeometry(0.029, 0.029, 0.17, 8),
     makeDarkWoodMat('#432414', 0.9)
   );
   grip.position.set(0, 0, 0.12);
@@ -510,7 +539,7 @@ function buildBowAndArrowProp(): THREE.Group {
   tipBot.rotation.x = Math.PI;
   tipBot.position.set(0, -0.58, -0.19);
 
-  // Dynamic Bowstring (drawn backward along -Z according to drawBlend 0..1)
+  // Dynamic Bowstring (drawn backward along local -Z inside bowBody = -X toward right draw hand)
   const stringGeo = new THREE.BufferGeometry();
   stringGeo.setAttribute(
     'position',
@@ -528,7 +557,7 @@ function buildBowAndArrowProp(): THREE.Group {
     new THREE.LineBasicMaterial({ color: '#F1EFEA', linewidth: 2 })
   );
 
-  // Nocked arrow extending along +Z (slides backward with string as draw increases)
+  // Nocked arrow extending along local +Z inside bowBody (= +X straight toward target)
   const arrowGroup = new THREE.Group();
   const arrowShaft = new THREE.Mesh(
     new THREE.CylinderGeometry(0.011, 0.011, 0.84, 6),
@@ -549,10 +578,11 @@ function buildBowAndArrowProp(): THREE.Group {
   fletch.position.set(0, 0.02, -0.13);
   arrowGroup.add(arrowShaft, arrowHead, fletch);
 
+  bowBody.add(stave, grip, tipTop, tipBot, stringLine, arrowGroup);
   g.userData.bowStringLine = stringLine;
   g.userData.bowArrowGroup = arrowGroup;
 
-  g.add(stave, grip, tipTop, tipBot, stringLine, arrowGroup);
+  g.add(orient);
   enableShadows(g, true, false);
   return g;
 }
@@ -571,21 +601,21 @@ function buildShieldProp(): THREE.Group {
 function buildTorchProp(): THREE.Group {
   const g = new THREE.Group();
   const stick = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.034, 0.024, 0.64, 8),
+    new THREE.CylinderGeometry(0.032, 0.024, 0.62, 8),
     makeWoodMat('#7D4A27', 0.84)
   );
-  stick.rotation.x = Math.PI / 2 - 0.36;
-  stick.position.set(0, 0.08, 0.22);
+  stick.rotation.x = Math.PI / 2;
+  stick.position.set(0, 0, 0.2);
 
   const wrap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.052, 0.042, 0.14, 8),
+    new THREE.CylinderGeometry(0.048, 0.038, 0.14, 8),
     makeDarkWoodMat('#3B2314', 0.92)
   );
-  wrap.rotation.x = Math.PI / 2 - 0.36;
-  wrap.position.set(0, 0.17, 0.4);
+  wrap.rotation.x = Math.PI / 2;
+  wrap.position.set(0, 0, 0.44);
 
   const outerFlame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.09, 0.24, 7),
+    new THREE.ConeGeometry(0.085, 0.22, 7),
     new THREE.MeshStandardMaterial({
       color: '#FF9E2C',
       emissive: '#FF5E00',
@@ -593,10 +623,11 @@ function buildTorchProp(): THREE.Group {
       roughness: 0.25,
     })
   );
-  outerFlame.position.set(0, 0.24, 0.46);
+  outerFlame.rotation.x = Math.PI / 2;
+  outerFlame.position.set(0, 0, 0.58);
 
   const innerFlame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.048, 0.14, 6),
+    new THREE.ConeGeometry(0.045, 0.13, 6),
     new THREE.MeshStandardMaterial({
       color: '#FFF3B0',
       emissive: '#FBBF24',
@@ -604,7 +635,8 @@ function buildTorchProp(): THREE.Group {
       roughness: 0.15,
     })
   );
-  innerFlame.position.set(0, 0.22, 0.46);
+  innerFlame.rotation.x = Math.PI / 2;
+  innerFlame.position.set(0, 0, 0.55);
 
   g.add(stick, wrap, outerFlame, innerFlame);
   enableShadows(g, true, false);
@@ -617,17 +649,17 @@ function buildFishingPoleProp(): THREE.Group {
   const bambooMat = makeWoodMat('#D0A054', 0.66);
   const goldMat = makeIronMat('#F59E0B', 0.32, 0.78);
 
-  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.034, 0.26, 8), corkMat);
+  const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.031, 0.26, 8), corkMat);
   grip.rotation.x = Math.PI / 2;
-  grip.position.set(0, 0, 0.06);
+  grip.position.set(0, 0, 0.02);
 
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.026, 1.66, 8), bambooMat);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.025, 1.66, 8), bambooMat);
   shaft.rotation.x = Math.PI / 2;
-  shaft.position.set(0, 0, 0.97);
+  shaft.position.set(0, 0, 0.93);
 
-  const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.044, 10), goldMat);
-  reel.rotation.z = Math.PI / 2;
-  reel.position.set(0.038, -0.04, 0.22);
+  const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.042, 10), goldMat);
+  reel.rotation.y = Math.PI / 2;
+  reel.position.set(-0.046, 0.02, 0.18);
 
   // Hanging line & bobber + hooked fish below rod tip
   const linePivot = new THREE.Group();
@@ -750,24 +782,23 @@ function buildFruitProp(): THREE.Group {
     roughness: 0.32,
     metalness: 0.04,
   });
-  const body = new THREE.Mesh(new THREE.SphereGeometry(0.095, 14, 12), appleMat);
-  body.scale.set(1.06, 0.94, 1.04);
-  body.position.set(0, 0, 0.04);
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.062, 14, 12), appleMat);
+  body.scale.set(1.04, 0.94, 1.04);
 
   const stem = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.009, 0.011, 0.05, 6),
+    new THREE.CylinderGeometry(0.007, 0.009, 0.04, 6),
     makeDarkWoodMat('#5C3A21')
   );
   stem.rotation.z = 0.24;
-  stem.position.set(0.008, 0.095, 0.04);
+  stem.position.set(0.006, 0.064, 0);
 
   const leaf = new THREE.Mesh(
-    new THREE.SphereGeometry(0.036, 7, 6),
+    new THREE.SphereGeometry(0.026, 7, 6),
     new THREE.MeshStandardMaterial({ color: '#4ADE80', roughness: 0.65 })
   );
   leaf.scale.set(1.4, 0.28, 0.72);
   leaf.rotation.z = 0.4;
-  leaf.position.set(0.038, 0.1, 0.04);
+  leaf.position.set(0.028, 0.07, 0);
 
   g.add(body, stem, leaf);
   enableShadows(g, true, false);
@@ -787,19 +818,19 @@ function buildHeldFishProp(): THREE.Group {
 
 function buildSnowballProp(): THREE.Group {
   const g = new THREE.Group();
+  g.userData.throwableProp = true;
   const snowMat = new THREE.MeshStandardMaterial({
     color: '#F1F7FF',
     roughness: 0.88,
     metalness: 0.02,
   });
-  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 1), snowMat);
-  core.position.set(0, 0.01, 0.04);
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.042, 1), snowMat);
 
   const packMat = new THREE.MeshStandardMaterial({ color: '#DCEBFA', roughness: 0.92 });
-  const bumpA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.058, 0), packMat);
-  bumpA.position.set(0.04, 0.03, 0.07);
-  const bumpB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.052, 0), packMat);
-  bumpB.position.set(-0.04, -0.02, 0.02);
+  const bumpA = new THREE.Mesh(new THREE.DodecahedronGeometry(0.022, 0), packMat);
+  bumpA.position.set(0.016, 0.011, 0.012);
+  const bumpB = new THREE.Mesh(new THREE.DodecahedronGeometry(0.02, 0), packMat);
+  bumpB.position.set(-0.015, -0.009, -0.01);
 
   g.add(core, bumpA, bumpB);
   enableShadows(g, true, false);
@@ -845,21 +876,21 @@ function buildFirewoodBundleProp(): THREE.Group {
 
 function buildHeldRockProp(): THREE.Group {
   const g = new THREE.Group();
+  g.userData.throwableProp = true;
   const tex = getOrCreateRockPatternTexture('speckled', '#888F99', '#A89F91', 0.6);
   const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88, flatShading: true });
-  const main = new THREE.Mesh(buildSculptedRockGeometry('cobble', 0.6, 17, 0.11, true), mat);
-  main.position.set(0, 0, 0.05);
+  const main = new THREE.Mesh(buildSculptedRockGeometry('cobble', 0.45, 17, 0.04, true), mat);
   const chip = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.048, 0),
+    new THREE.DodecahedronGeometry(0.016, 0),
     new THREE.MeshStandardMaterial({ color: '#6E7580', roughness: 0.92, flatShading: true })
   );
-  chip.position.set(0.045, -0.03, 0.07);
+  chip.position.set(0.016, -0.01, 0.009);
   const moss = new THREE.Mesh(
-    new THREE.DodecahedronGeometry(0.04, 0),
+    new THREE.DodecahedronGeometry(0.014, 0),
     new THREE.MeshStandardMaterial({ color: '#5A8548', roughness: 0.9 })
   );
-  moss.scale.set(1.2, 0.5, 1.1);
-  moss.position.set(-0.03, 0.06, 0.04);
+  moss.scale.set(1.15, 0.48, 1.05);
+  moss.position.set(-0.01, 0.021, 0.005);
   g.add(main, chip, moss);
   enableShadows(g, true, false);
   return g;
@@ -1059,13 +1090,16 @@ export function applyStudioHeldObject(opts: {
   }
   runtime.activePropPivot = null;
 
-  // Always reset inventory/native equipment cleanly before applying studio selection
+  // Always reset inventory/native equipment & sculpted hand hold state cleanly before applying studio selection
   applyStudioInventoryAttachment({
     runtime,
     item: null,
     customAssets,
     visualStyle,
   });
+  runtime.instance.setHeldHand('none');
+  runtime.instance.proceduralRig?.setHandObjectRadius('right', 0);
+  runtime.instance.proceduralRig?.setHandObjectRadius('left', 0);
 
   if (!heldObjectId || heldObjectId === 'none') return;
 
@@ -1130,6 +1164,13 @@ export function applyStudioHeldObject(opts: {
     runtime.studioHeldGroup = boneHost;
     runtime.activePropPivot = gripPivot;
     runtime.activePropCharScale = charScale;
+    if (part === 'rightHand') {
+      runtime.instance.setHeldHand('right');
+      runtime.instance.proceduralRig?.setHandObjectRadius('right', 0.028 * charScale);
+    } else if (part === 'leftHand') {
+      runtime.instance.setHeldHand('left');
+      runtime.instance.proceduralRig?.setHandObjectRadius('left', 0.028 * charScale);
+    }
     return;
   }
 
@@ -1182,6 +1223,57 @@ export function applyStudioHeldObject(opts: {
   runtime.studioHeldGroup = boneHost;
   runtime.activePropPivot = gripPivot;
   runtime.activePropCharScale = charScale;
+
+  // Sync sculpted hand grip & exact non-penetrating handle/object radius with ProceduralRigController
+  const STUDIO_PROP_GRIP_RADIUS: Record<Exclude<StudioHeldObjectId, 'none' | 'iceSkates'>, number> = {
+    axe: 0.029,
+    shovel: 0.023,
+    rake: 0.025,
+    hoe: 0.023,
+    broom: 0.022,
+    wateringCan: 0.024,
+    sword: 0.027,
+    bowAndArrow: 0.03,
+    shield: 0.028,
+    torch: 0.03,
+    fishingPole: 0.031,
+    mug: 0.044,
+    warmDrinkCup: 0.042,
+    fruit: 0.06,
+    fish: 0.04,
+    snowball: 0.038,
+    firewoodBundle: 0.055,
+    rock: 0.036,
+    boulder: 0.068,
+    heavyCrate: 0.055,
+  };
+  const isTwoHandCarry =
+    studioId === 'boulder' ||
+    studioId === 'heavyCrate' ||
+    studioId === 'firewoodBundle' ||
+    studioId === 'rake' ||
+    studioId === 'hoe' ||
+    studioId === 'broom' ||
+    studioId === 'shovel';
+  const radiusScaled = (STUDIO_PROP_GRIP_RADIUS[studioId] ?? 0.028) * charScale;
+  if (isTwoHandCarry) {
+    runtime.instance.setHeldHand('both');
+    runtime.instance.proceduralRig?.setHandObjectRadius('right', radiusScaled);
+    runtime.instance.proceduralRig?.setHandObjectRadius('left', radiusScaled);
+  } else if (part === 'leftHand') {
+    runtime.instance.setHeldHand(studioId === 'bowAndArrow' ? 'both' : 'left');
+    runtime.instance.proceduralRig?.setHandObjectRadius('left', radiusScaled);
+    runtime.instance.proceduralRig?.setHandObjectRadius(
+      'right',
+      studioId === 'bowAndArrow' ? 0.014 * charScale : 0
+    );
+  } else if (part === 'rightHand') {
+    runtime.instance.setHeldHand('right');
+    runtime.instance.proceduralRig?.setHandObjectRadius('right', radiusScaled);
+  }
+
+  // Immediately align two-handed pole tools (rake, hoe, broom, shovel) between both hands
+  alignTwoHandPoleTool(runtime);
 }
 
 // ==================== INTERACTED OBJECT BUILDERS ====================
@@ -2014,5 +2106,91 @@ export function updateStudioPropsTick(
         bowArrow.position.z = THREE.MathUtils.lerp(0, -0.26, draw);
       }
     }
+
+    let throwable: THREE.Object3D | undefined;
+    held.traverse((o) => {
+      if (o.userData?.throwableProp) throwable = o;
+    });
+    if (throwable) {
+      if (previewSlot === 'throw' && typeof previewTimeNorm === 'number') {
+        const released = previewTimeNorm >= 0.56 && previewTimeNorm <= 0.94;
+        throwable.visible = !released;
+      } else {
+        throwable.visible = true;
+      }
+    }
+
+    alignTwoHandPoleTool(runtime);
   }
 }
+
+const _poleUpperPos = new THREE.Vector3();
+const _poleLowerPos = new THREE.Vector3();
+const _poleZAxis = new THREE.Vector3();
+const _poleXAxis = new THREE.Vector3();
+const _poleYAxis = new THREE.Vector3();
+const _poleWorldUp = new THREE.Vector3(0, 1, 0);
+const _poleWorldMat = new THREE.Matrix4();
+const _poleWorldQuat = new THREE.Quaternion();
+const _poleParentQuat = new THREE.Quaternion();
+
+/**
+ * Dynamically aligns long two-handed pole tools (rake, hoe, broom, shovel) so the shaft
+ * runs from the upper Right Hand Grip Pocket straight through the lower Left Hand Grip Pocket
+ * and downward to the ground, with the crossbar / blade level with the ground plane.
+ */
+export function alignTwoHandPoleTool(runtime?: StudioActorRuntime | null): void {
+  const held = runtime?.studioHeldGroup;
+  if (!held || !runtime) return;
+
+  let poleInner: THREE.Object3D | undefined;
+  held.traverse((o) => {
+    if (o.userData?.twoHandPoleTool) poleInner = o;
+  });
+  if (!poleInner || !poleInner.parent) return;
+
+  // Respect explicit user rotation edits on the prop grip pivot
+  const pivot = runtime.activePropPivot;
+  if (
+    pivot &&
+    Math.abs(pivot.rotation.x) + Math.abs(pivot.rotation.y) + Math.abs(pivot.rotation.z) > 0.015
+  ) {
+    return;
+  }
+
+  const rightPocket = resolveAttachmentBone(runtime, 'rightHand');
+  const leftPocket = resolveAttachmentBone(runtime, 'leftHand');
+  if (!rightPocket || !leftPocket || rightPocket === leftPocket) return;
+
+  runtime.instance.group.updateMatrixWorld(true);
+  rightPocket.getWorldPosition(_poleUpperPos);
+  leftPocket.getWorldPosition(_poleLowerPos);
+
+  _poleZAxis.subVectors(_poleLowerPos, _poleUpperPos);
+  const handSpan = _poleZAxis.length();
+  if (handSpan < 0.06) return;
+  _poleZAxis.divideScalar(handSpan);
+
+  // If left hand is way above right hand (rare inverted pose), still aim downward toward the ground
+  if (_poleZAxis.y > 0.25) {
+    _poleZAxis.negate();
+  }
+
+  // Keep working head (rake crossbar / hoe blade / broom fan) level horizontally (+X) with tines/blade (-Y) digging into ground
+  _poleXAxis.crossVectors(_poleWorldUp, _poleZAxis);
+  if (_poleXAxis.lengthSq() < 1e-4) {
+    _poleXAxis.set(1, 0, 0);
+  } else {
+    _poleXAxis.normalize();
+  }
+  _poleYAxis.crossVectors(_poleZAxis, _poleXAxis).normalize();
+
+  _poleWorldMat.makeBasis(_poleXAxis, _poleYAxis, _poleZAxis);
+  _poleWorldQuat.setFromRotationMatrix(_poleWorldMat);
+
+  // Convert desired world orientation into poleInner's parent local space
+  poleInner.parent.updateWorldMatrix(true, false);
+  poleInner.parent.getWorldQuaternion(_poleParentQuat);
+  poleInner.quaternion.copy(_poleParentQuat).invert().multiply(_poleWorldQuat);
+}
+

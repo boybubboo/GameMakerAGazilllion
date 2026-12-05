@@ -221,6 +221,30 @@ export type MotionEasing = 'linear' | 'smooth' | 'easeIn' | 'easeOut' | 'elastic
 /** Character-space Euler delta angles [rxDeg, ryDeg, rzDeg] relative to a bone's rest pose */
 export type BonePoseAngles = [number, number, number];
 
+export type HandGesturePresetId =
+  | 'open'
+  | 'relaxed'
+  | 'grip'
+  | 'fist'
+  | 'thumbsUp'
+  | 'point';
+
+export interface HandPoseState {
+  /** Hand / fingers bend (0 = open palm straight, 0.2 = relaxed, 0.78 = object grip, 1 = tight fist) */
+  fingerBend: number;
+  /** Independent thumb bend / opposition (0 = extended out / thumbs up .. 1 = locked across fingers) */
+  thumbBend: number;
+  /** Optional independent pointer/index finger bend (0 = pointing straight .. 1 = curled). Defaults to fingerBend. */
+  indexBend?: number;
+  /** Optional named gesture preset tag for UI selection state */
+  preset?: HandGesturePresetId;
+}
+
+export interface KeyframeHandPoses {
+  right?: HandPoseState;
+  left?: HandPoseState;
+}
+
 export interface CustomPoseKeyframe {
   id: string;
   /** Normalized timeline position in [0, 1] */
@@ -229,6 +253,8 @@ export interface CustomPoseKeyframe {
   bones: Record<string, BonePoseAngles>;
   /** Optional vertical hips bounce offset in model units */
   hipsOffsetY?: number;
+  /** Optional per-hand sculpted grip & gesture pose keyed at this timeline point */
+  handPoses?: KeyframeHandPoses;
   /** Optional per-segment easing override from this keyframe to the next */
   easing?: MotionEasing;
 }
@@ -297,6 +323,8 @@ export interface SavedPosePreset {
   bones: Record<string, BonePoseAngles>;
   /** Vertical hips bounce offset in model units */
   hipsOffsetY: number;
+  /** Optional per-hand sculpted grip & gesture pose saved with this pose */
+  handPoses?: KeyframeHandPoses;
   /** Captured studio 3D thumbnail data URL */
   thumbnailDataUrl?: string;
   createdAt: string;

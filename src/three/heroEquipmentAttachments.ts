@@ -1840,6 +1840,33 @@ function findNamedBoneInRoot(
   return null;
 }
 
+function resolveSculptedHandStudioAnchor(
+  root: THREE.Object3D,
+  side: 'right' | 'left'
+): THREE.Object3D | null {
+  const prefix = side === 'right' ? 'Right' : 'Left';
+  const pocket = root.getObjectByName(`${prefix}HandGripPocket`);
+  if (!pocket) return null;
+  const anchorName = `StudioHandGripAnchor_${prefix}`;
+  let anchor = pocket.getObjectByName(anchorName);
+  if (!anchor) {
+    anchor = new THREE.Object3D();
+    anchor.name = anchorName;
+    pocket.add(anchor);
+  }
+  const sculptedHand =
+    pocket.parent?.name === `${prefix}SculptedHand`
+      ? pocket.parent
+      : root.getObjectByName(`${prefix}SculptedHand`);
+  if (sculptedHand) {
+    // Undo sculpted hand's local basis rotation so anchor axes match bind RightHand/LeftHand
+    // (+Z = thumb/shaft forward, -Z = pinky/pommel, -Y = inner palm, ∓X = distal)
+    // while inheriting the live non-penetrating GripPocket position every frame!
+    anchor.quaternion.copy(sculptedHand.quaternion).invert();
+  }
+  return anchor;
+}
+
 export function resolveAttachmentBone(
   runtime: {
     instance: CustomModelInstance;
@@ -1860,6 +1887,7 @@ export function resolveAttachmentBone(
     case 'rightHand':
       return (
         heroRig?.handGripR ??
+        resolveSculptedHandStudioAnchor(root, 'right') ??
         customHandles?.handGripR ??
         resolveRoleBone(runtime.instance, 'rightHand') ??
         heroRig?.forearmR ??
@@ -1872,6 +1900,7 @@ export function resolveAttachmentBone(
     case 'leftHand':
       return (
         heroRig?.handGripL ??
+        resolveSculptedHandStudioAnchor(root, 'left') ??
         customHandles?.handGripL ??
         resolveRoleBone(runtime.instance, 'leftHand') ??
         heroRig?.forearmL ??
@@ -2307,5 +2336,21 @@ export function applyStudioInventoryAttachment(opts: {
   runtime.studioAttachedGroup = boneHost;
   runtime.activePropPivot = gripPivot;
   runtime.activePropCharScale = charScale;
+
+  // Inform sculpted hand rig about the mounted inventory prop so fingers & thumb wrap without penetration
+  const gripRadius = (item.toolKind === 'bow' ? 0.03 : 0.028) * charScale;
+  if (part === 'rightHand') {
+    runtime.instance.setHeldHand('right');
+    runtime.instance.proceduralRig?.setHandObjectRadius('right', gripRadius);
+    runtime.instance.proceduralRig?.setHandObjectRadius('left', 0);
+  } else if (part === 'leftHand') {
+    runtime.instance.setHeldHand('left');
+    runtime.instance.proceduralRig?.setHandObjectRadius('left', gripRadius);
+    runtime.instance.proceduralRig?.setHandObjectRadius('right', 0);
+  } else {
+    runtime.instance.setHeldHand('none');
+    runtime.instance.proceduralRig?.setHandObjectRadius('right', 0);
+    runtime.instance.proceduralRig?.setHandObjectRadius('left', 0);
+  }
 }
 

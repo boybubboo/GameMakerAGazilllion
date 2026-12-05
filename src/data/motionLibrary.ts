@@ -4,6 +4,7 @@ import type {
   CustomClipSlot,
   CustomMotionPreset,
   CustomPoseKeyframe,
+  KeyframeHandPoses,
   MotionActorCategory,
   MotionEasing,
   MotionEventMarker,
@@ -1692,13 +1693,15 @@ export function buildStandardMotionPresetTemplate(
     time: number,
     roles: RolePoseMap,
     hipsOffsetY = 0,
-    easing: MotionEasing = 'smooth'
+    easing: MotionEasing = 'smooth',
+    handPoses?: KeyframeHandPoses
   ): CustomPoseKeyframe => ({
     id: uid(),
     time,
     bones: mapRolePosesToBoneMap(boneMap, roles),
     hipsOffsetY,
     easing,
+    ...(handPoses ? { handPoses } : {}),
   });
 
   if (archetype === 'quadruped') {
@@ -1909,11 +1912,11 @@ export function buildStandardMotionPresetTemplate(
 
     case 'wave':
     case 'interact':
-      duration = 1.15;
+      duration = 1.05;
       loop = true;
       keyframes = [
-        mkFrame(0, { spine: [-3, -6, 3], head: [-4, 8, 8], rightUpperArm: [-118, 0, 34], rightLowerArm: [-32, 0, -22], leftUpperArm: [4, 0, -8], leftLowerArm: [-14, 0, 0] }, 0),
-        mkFrame(0.5, { spine: [-3, 4, -3], head: [-4, -8, -8], rightUpperArm: [-122, 0, 22], rightLowerArm: [-36, 0, 24], leftUpperArm: [4, 0, -8], leftLowerArm: [-14, 0, 0] }, 0.015),
+        mkFrame(0, { spine: [-2, -4, 2], head: [-4, 6, 6], rightUpperArm: [0, 12, -74], rightLowerArm: [0, 0, -90], leftUpperArm: [4, 0, 8], leftLowerArm: [-12, 0, 0] }, 0),
+        mkFrame(0.5, { spine: [-2, 4, -2], head: [-4, -6, -6], rightUpperArm: [0, 12, -70], rightLowerArm: [0, 0, -86], leftUpperArm: [4, 0, 8], leftLowerArm: [-12, 0, 0] }, 0.012),
       ];
       break;
 
@@ -1985,16 +1988,136 @@ export function buildStandardMotionPresetTemplate(
       ];
       break;
 
-    case 'throw':
-      duration = 0.65;
+    case 'throw': {
+      duration = 0.74;
       loop = false;
+      const gripRight: KeyframeHandPoses = {
+        right: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+        left: { fingerBend: 0.24, thumbBend: 0.24, indexBend: 0.24, preset: 'relaxed' },
+      };
+      const releaseRight: KeyframeHandPoses = {
+        right: { fingerBend: 0, thumbBend: 0, indexBend: 0, preset: 'open' },
+        left: { fingerBend: 0.24, thumbBend: 0.24, indexBend: 0.24, preset: 'relaxed' },
+      };
+      const relaxedBoth: KeyframeHandPoses = {
+        right: { fingerBend: 0.24, thumbBend: 0.24, indexBend: 0.24, preset: 'relaxed' },
+        left: { fingerBend: 0.24, thumbBend: 0.24, indexBend: 0.24, preset: 'relaxed' },
+      };
       keyframes = [
-        mkFrame(0, { spine: [-10, -28, 0], rightUpperArm: [-135, -18, 32], rightLowerArm: [-68, 0, 0], leftUpperArm: [-42, 16, -14] }, 0),
-        mkFrame(0.42, { spine: [18, 32, 0], rightUpperArm: [-48, 22, 12], rightLowerArm: [-14, 0, 0], leftUpperArm: [18, 0, -14] }, 0, 'easeOut'),
-        mkFrame(1.0, { spine: [0, 0, 0] }, 0),
+        // 0%: Set in wave-style 90-deg outward upper arm & 90-deg upward forearm with rock gripped
+        mkFrame(
+          0,
+          {
+            spine: [-2, -10, 2],
+            head: [-2, 10, 0],
+            rightUpperArm: [0, -4, -74],
+            rightLowerArm: [0, 0, -90],
+            leftUpperArm: [-28, 20, -14],
+            leftLowerArm: [-42, 0, 0],
+            leftUpperLeg: [-14, 0, 0],
+            leftLowerLeg: [16, 0, 0],
+            rightUpperLeg: [12, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          0,
+          'smooth',
+          gripRight
+        ),
+        // 32%: Upper arm joint rotates BACK (-54 deg X) so angled 90-deg forearm & gripped rock recoil behind shoulder
+        mkFrame(
+          0.32,
+          {
+            spine: [-6, -24, 4],
+            head: [-2, 22, 0],
+            rightUpperArm: [-54, -12, -74],
+            rightLowerArm: [0, 0, -90],
+            leftUpperArm: [-50, 24, -16],
+            leftLowerArm: [-56, 0, 0],
+            leftUpperLeg: [-18, 0, 0],
+            leftLowerLeg: [20, 0, 0],
+            rightUpperLeg: [18, 0, 0],
+            rightLowerLeg: [22, 0, 0],
+          },
+          -0.015,
+          'easeIn',
+          gripRight
+        ),
+        // 48%: Upper arm whips forward past vertical, rock still gripped during peak acceleration
+        mkFrame(
+          0.48,
+          {
+            spine: [6, 12, -2],
+            head: [0, -10, 0],
+            rightUpperArm: [28, 12, -72],
+            rightLowerArm: [0, 0, -86],
+            leftUpperArm: [6, -10, -16],
+            leftLowerArm: [-68, 0, 0],
+            leftUpperLeg: [-22, 0, 0],
+            leftLowerLeg: [24, 0, 0],
+            rightUpperLeg: [18, 0, 0],
+            rightLowerLeg: [18, 0, 0],
+          },
+          -0.01,
+          'easeOut',
+          gripRight
+        ),
+        // 58%: Forward snap & Release — fingers spring open, releasing the rock forward
+        mkFrame(
+          0.58,
+          {
+            spine: [12, 22, -4],
+            head: [2, -18, 0],
+            rightUpperArm: [66, 22, -68],
+            rightLowerArm: [0, 0, -64],
+            leftUpperArm: [16, -16, -16],
+            leftLowerArm: [-62, 0, 0],
+            leftUpperLeg: [-22, 0, 0],
+            leftLowerLeg: [24, 0, 0],
+            rightUpperLeg: [20, 0, 0],
+            rightLowerLeg: [16, 0, 0],
+          },
+          -0.008,
+          'easeOut',
+          releaseRight
+        ),
+        // 78%: Follow-through forward & across with hand open
+        mkFrame(
+          0.78,
+          {
+            spine: [14, 28, -5],
+            head: [4, -22, 0],
+            rightUpperArm: [104, 34, -56],
+            rightLowerArm: [0, 0, -32],
+            leftUpperArm: [18, -16, -14],
+            leftLowerArm: [-46, 0, 0],
+            leftUpperLeg: [-18, 0, 0],
+            leftLowerLeg: [20, 0, 0],
+            rightUpperLeg: [14, 0, 0],
+            rightLowerLeg: [18, 0, 0],
+          },
+          -0.005,
+          'easeOut',
+          releaseRight
+        ),
+        // 100%: Recover cleanly to balanced stance
+        mkFrame(
+          1.0,
+          {
+            spine: [2, 0, 0],
+            head: [0, 0, 0],
+            rightUpperArm: [0, 0, 0],
+            rightLowerArm: [-12, 0, 0],
+            leftUpperArm: [0, 0, 0],
+            leftLowerArm: [-12, 0, 0],
+          },
+          0,
+          'smooth',
+          relaxedBoth
+        ),
       ];
-      events = [{ id: uid(), time: 0.42, kind: 'impact', label: 'Projectile Release' }];
+      events = [{ id: uid(), time: 0.55, kind: 'impact', label: 'Projectile Release' }];
       break;
+    }
 
     case 'sleep':
       duration = 2.0;
@@ -2042,14 +2165,77 @@ export function buildStandardMotionPresetTemplate(
       ];
       break;
 
-    case 'dig':
-      duration = 0.95;
+    case 'dig': {
+      duration = 1.35;
       loop = true;
+      const bothGrip: KeyframeHandPoses = {
+        right: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+        left: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+      };
       keyframes = [
-        mkFrame(0, { spine: [12, -10, 0], rightUpperArm: [-48, 12, 12], leftUpperArm: [-64, -12, -12], rightLowerArm: [-36, 0, 0], leftLowerArm: [-30, 0, 0], leftUpperLeg: [-20, 0, 0], rightUpperLeg: [14, 0, 0] }, 0),
-        mkFrame(0.45, { spine: [34, 8, 0], rightUpperArm: [-78, 14, 10], leftUpperArm: [-82, -14, -10], rightLowerArm: [-20, 0, 0], leftLowerArm: [-20, 0, 0], leftUpperLeg: [-28, 0, 0], leftLowerLeg: [38, 0, 0] }, -0.06),
+        // 0%: Bend forward & extend both hands forward to plant shovel into earth
+        mkFrame(
+          0,
+          {
+            spine: [24, -6, 0],
+            chest: [10, -4, 0],
+            head: [-14, 4, 0],
+            rightUpperArm: [-10, 34, -3],
+            rightLowerArm: [-127, 39, 70],
+            leftUpperArm: [-67, -41, -16],
+            leftLowerArm: [-9, -8, -1],
+            leftUpperLeg: [-20, 0, 0],
+            leftLowerLeg: [26, 0, 0],
+            rightUpperLeg: [12, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          -0.045,
+          'smooth',
+          bothGrip
+        ),
+        // 50%: Pull arms back in & straighten torso to lift and scoop dirt
+        mkFrame(
+          0.5,
+          {
+            spine: [4, 10, 0],
+            chest: [2, 8, 0],
+            head: [6, -8, 0],
+            rightUpperArm: [29, 32, -5],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-36, -45, -22],
+            leftLowerArm: [-13, -13, -1],
+            leftUpperLeg: [-8, 0, 0],
+            leftLowerLeg: [10, 0, 0],
+            rightUpperLeg: [-10, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          0.0,
+          'easeOut',
+          bothGrip
+        ),
+        // 78%: Lift spade gently & lean forward for next scoop
+        mkFrame(
+          0.78,
+          {
+            spine: [14, -2, 0],
+            chest: [6, -2, 0],
+            head: [-4, 2, 0],
+            rightUpperArm: [7, 34, -6],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-56, -43, -16],
+            leftLowerArm: [-29, -26, -7],
+            leftUpperLeg: [-14, 0, 0],
+            leftLowerLeg: [18, 0, 0],
+            rightUpperLeg: [4, 0, 0],
+            rightLowerLeg: [12, 0, 0],
+          },
+          -0.02,
+          'smooth',
+          bothGrip
+        ),
       ];
       break;
+    }
 
     case 'climbVertical':
       duration = 0.9;
@@ -2146,33 +2332,221 @@ export function buildStandardMotionPresetTemplate(
       events = [{ id: uid(), time: 0.76, kind: 'windupLock', label: 'Strike Ready' }];
       break;
 
-    case 'sweep':
+    case 'sweep': {
       duration = 1.5;
       loop = true;
+      const bothGrip: KeyframeHandPoses = {
+        right: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+        left: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+      };
       keyframes = [
-        mkFrame(0, { spine: [14, -18, -4], chest: [8, -14, 0], head: [14, -10, 0], leftUpperArm: [-54, 22, -10], leftLowerArm: [-52, 0, 0], rightUpperArm: [-64, -12, 16], rightLowerArm: [-62, 0, 0], leftUpperLeg: [-14, 0, 0], rightUpperLeg: [10, 0, 0] }, -0.02),
-        mkFrame(0.5, { spine: [14, 20, 4], chest: [8, 16, 0], head: [14, 12, 0], leftUpperArm: [-62, -16, -16], leftLowerArm: [-58, 0, 0], rightUpperArm: [-52, 26, 10], rightLowerArm: [-48, 0, 0], leftUpperLeg: [10, 0, 0], rightUpperLeg: [-14, 0, 0] }, -0.02),
+        // 0%: Lean forward & extend both hands forward/out with broom bristles touching ground
+        mkFrame(
+          0,
+          {
+            spine: [20, -10, -2],
+            chest: [8, -8, 0],
+            head: [-12, 8, 0],
+            rightUpperArm: [-10, 34, -3],
+            rightLowerArm: [-127, 39, 70],
+            leftUpperArm: [-67, -41, -16],
+            leftLowerArm: [-9, -8, -1],
+            leftUpperLeg: [-18, 0, 0],
+            leftLowerLeg: [24, 0, 0],
+            rightUpperLeg: [12, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          -0.03,
+          'smooth',
+          bothGrip
+        ),
+        // 50%: Sweep broom back & across while pulling arms in and straightening upright
+        mkFrame(
+          0.5,
+          {
+            spine: [4, 12, 2],
+            chest: [2, 10, 0],
+            head: [6, -10, 0],
+            rightUpperArm: [29, 32, -5],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-36, -45, -22],
+            leftLowerArm: [-13, -13, -1],
+            leftUpperLeg: [-8, 0, 0],
+            leftLowerLeg: [10, 0, 0],
+            rightUpperLeg: [-10, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          0,
+          'smooth',
+          bothGrip
+        ),
+        // 78%: Lift bristles lightly and lean back forward into next stroke
+        mkFrame(
+          0.78,
+          {
+            spine: [14, -4, 0],
+            chest: [6, -4, 0],
+            head: [-4, 2, 0],
+            rightUpperArm: [7, 34, -6],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-56, -43, -16],
+            leftLowerArm: [-29, -26, -7],
+            leftUpperLeg: [-14, 0, 0],
+            leftLowerLeg: [18, 0, 0],
+            rightUpperLeg: [4, 0, 0],
+            rightLowerLeg: [12, 0, 0],
+          },
+          -0.015,
+          'smooth',
+          bothGrip
+        ),
       ];
       break;
+    }
 
-    case 'rake':
+    case 'rake': {
       duration = 1.65;
       loop = true;
+      const bothGrip: KeyframeHandPoses = {
+        right: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+        left: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+      };
       keyframes = [
-        mkFrame(0, { spine: [22, -8, 0], chest: [10, -6, 0], head: [16, -4, 0], leftUpperArm: [-84, 14, -10], leftLowerArm: [-24, 0, 0], rightUpperArm: [-76, -14, 12], rightLowerArm: [-32, 0, 0], leftUpperLeg: [-28, 0, 0], leftLowerLeg: [34, 0, 0], rightUpperLeg: [18, 0, 0] }, -0.04),
-        mkFrame(0.52, { spine: [6, 10, 0], chest: [4, 8, 0], head: [12, 6, 0], leftUpperArm: [-38, 14, -12], leftLowerArm: [-74, 0, 0], rightUpperArm: [-32, -12, 14], rightLowerArm: [-78, 0, 0], leftUpperLeg: [-10, 0, 0], leftLowerLeg: [14, 0, 0], rightUpperLeg: [-18, 0, 0], rightLowerLeg: [24, 0, 0] }, 0.01),
+        // 0%: Reach out & bend forward — upper right hand high at chest, lower left hand low & forward, rake tines on ground out front
+        mkFrame(
+          0,
+          {
+            spine: [24, -6, 0],
+            chest: [10, -4, 0],
+            head: [-16, 4, 0],
+            rightUpperArm: [-10, 34, -3],
+            rightLowerArm: [-127, 39, 70],
+            leftUpperArm: [-67, -41, -16],
+            leftLowerArm: [-9, -8, -1],
+            leftUpperLeg: [-20, 0, 0],
+            leftLowerLeg: [26, 0, 0],
+            rightUpperLeg: [12, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          -0.04,
+          'smooth',
+          bothGrip
+        ),
+        // 52%: Drag rake back toward feet — pull right hand back to chest & left hand back near hip while straightening body upright
+        mkFrame(
+          0.52,
+          {
+            spine: [4, 8, 0],
+            chest: [2, 6, 0],
+            head: [6, -6, 0],
+            rightUpperArm: [29, 32, -5],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-36, -45, -22],
+            leftLowerArm: [-13, -13, -1],
+            leftUpperLeg: [-8, 0, 0],
+            leftLowerLeg: [10, 0, 0],
+            rightUpperLeg: [-10, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          0,
+          'easeOut',
+          bothGrip
+        ),
+        // 78%: Gentle lift & lean forward to return rake out for next pull
+        mkFrame(
+          0.78,
+          {
+            spine: [14, -2, 0],
+            chest: [6, -2, 0],
+            head: [-4, 2, 0],
+            rightUpperArm: [7, 34, -6],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-56, -43, -16],
+            leftLowerArm: [-29, -26, -7],
+            leftUpperLeg: [-14, 0, 0],
+            leftLowerLeg: [18, 0, 0],
+            rightUpperLeg: [4, 0, 0],
+            rightLowerLeg: [12, 0, 0],
+          },
+          -0.02,
+          'smooth',
+          bothGrip
+        ),
       ];
       break;
+    }
 
-    case 'hoe':
+    case 'hoe': {
       duration = 1.55;
       loop = true;
+      const bothGrip: KeyframeHandPoses = {
+        right: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+        left: { fingerBend: 0.78, thumbBend: 0.78, indexBend: 0.78, preset: 'grip' },
+      };
       keyframes = [
-        mkFrame(0, { spine: [-6, -10, 0], chest: [-4, -8, 0], head: [8, 0, 0], leftUpperArm: [-96, 16, -12], leftLowerArm: [-46, 0, 0], rightUpperArm: [-92, -16, 12], rightLowerArm: [-48, 0, 0], leftUpperLeg: [-16, 0, 0], rightUpperLeg: [12, 0, 0] }, 0.02),
-        mkFrame(0.42, { spine: [28, 8, 0], chest: [14, 6, 0], head: [20, 0, 0], leftUpperArm: [-52, 14, -10], leftLowerArm: [-34, 0, 0], rightUpperArm: [-48, -14, 10], rightLowerArm: [-34, 0, 0], leftUpperLeg: [-28, 0, 0], leftLowerLeg: [36, 0, 0], rightUpperLeg: [16, 0, 0] }, -0.05, 'easeOut'),
-        mkFrame(0.75, { spine: [14, 4, 0], head: [14, 4, 0], leftUpperArm: [-58, 14, -10], leftLowerArm: [-54, 0, 0], rightUpperArm: [-54, -14, 10], rightLowerArm: [-54, 0, 0] }, -0.02),
+        // 0%: Reach out & bend forward, planting hoe blade into ground ahead
+        mkFrame(
+          0,
+          {
+            spine: [26, -6, 0],
+            chest: [10, -4, 0],
+            head: [-16, 4, 0],
+            rightUpperArm: [-10, 34, -3],
+            rightLowerArm: [-127, 39, 70],
+            leftUpperArm: [-67, -41, -16],
+            leftLowerArm: [-9, -8, -1],
+            leftUpperLeg: [-20, 0, 0],
+            leftLowerLeg: [26, 0, 0],
+            rightUpperLeg: [12, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          -0.045,
+          'easeOut',
+          bothGrip
+        ),
+        // 52%: Drag soil back toward feet as arms pull in & torso straightens
+        mkFrame(
+          0.52,
+          {
+            spine: [4, 8, 0],
+            chest: [2, 6, 0],
+            head: [6, -6, 0],
+            rightUpperArm: [29, 32, -5],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-36, -45, -22],
+            leftLowerArm: [-13, -13, -1],
+            leftUpperLeg: [-8, 0, 0],
+            leftLowerLeg: [10, 0, 0],
+            rightUpperLeg: [-10, 0, 0],
+            rightLowerLeg: [14, 0, 0],
+          },
+          0,
+          'smooth',
+          bothGrip
+        ),
+        // 78%: Lift hoe blade slightly & lean forward into the next strike
+        mkFrame(
+          0.78,
+          {
+            spine: [14, -2, 0],
+            chest: [6, -2, 0],
+            head: [-4, 2, 0],
+            rightUpperArm: [7, 34, -6],
+            rightLowerArm: [-134, 36, 74],
+            leftUpperArm: [-56, -43, -16],
+            leftLowerArm: [-29, -26, -7],
+            leftUpperLeg: [-14, 0, 0],
+            leftLowerLeg: [18, 0, 0],
+            rightUpperLeg: [4, 0, 0],
+            rightLowerLeg: [12, 0, 0],
+          },
+          -0.015,
+          'easeIn',
+          bothGrip
+        ),
       ];
       break;
+    }
 
     case 'waterGarden':
       duration = 1.8;

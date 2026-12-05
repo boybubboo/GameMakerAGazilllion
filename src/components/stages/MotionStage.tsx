@@ -88,6 +88,7 @@ import type {
   CustomPoseKeyframe,
   CustomRigSettings,
   HeldHandKind,
+  KeyframeHandPoses,
   LogicChainStep,
   MotionActorCategory,
   MotionEasing,
@@ -117,6 +118,11 @@ import { MotionAssignModal } from '../shared/MotionAssignModal';
 import { MixamoImportModal } from '../shared/MixamoImportModal';
 import { MotionBrowserPanel } from '../shared/MotionBrowserPanel';
 import { PropPlacementPanel } from '../shared/PropPlacementPanel';
+import { HandPoseControlsCard, type HandEditTarget } from '../shared/HandPoseControlsCard';
+import {
+  HAND_GESTURE_PRESETS,
+  getHandGesturePresetPose,
+} from '../../three/characterMaker/handBuilder';
 import {
   RigPreviewStage,
   type GizmoAxisFilter,
@@ -753,12 +759,14 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
   const [timelineSpeed, setTimelineSpeed] = useState<number>(1);
   const [workingBones, setWorkingBones] = useState<Record<string, BonePoseAngles>>({});
   const [workingHipsY, setWorkingHipsY] = useState<number>(0);
+  const [workingHandPoses, setWorkingHandPoses] = useState<KeyframeHandPoses>({});
   const [isDirtyPose, setIsDirtyPose] = useState<boolean>(false);
   const [selectedBone, setSelectedBone] = useState<string | null>(null);
   const [unlockedJoints, setUnlockedJoints] = useState<Record<string, boolean>>({});
   const [clipboardPose, setClipboardPose] = useState<{
     bones: Record<string, BonePoseAngles>;
     hipsY: number;
+    handPoses?: KeyframeHandPoses;
   } | null>(null);
   const [leftSidebarTab, setLeftSidebarTab] = useState<'poses' | 'library'>('library');
   const [activeSavedPoseId, setActiveSavedPoseId] = useState<string | null>(null);
@@ -882,6 +890,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       const startSample = sampleMotionPresetToPose(cloned, 0);
       setWorkingBones(startSample.bones);
       setWorkingHipsY(startSample.hipsOffsetY);
+      setWorkingHandPoses(startSample.handPoses ? { ...startSample.handPoses } : {});
       setIsPlaying(initialSlot === 'idle' && cloned.keyframes.length >= 2);
       const rec =
         cloned.propPlacement?.heldObjectId ||
@@ -912,6 +921,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       const startSample = sampleMotionPresetToPose(template, 0);
       setWorkingBones(startSample.bones);
       setWorkingHipsY(startSample.hipsOffsetY);
+      setWorkingHandPoses(startSample.handPoses ? { ...startSample.handPoses } : {});
       setIsPlaying(initialSlot === 'idle' && template.keyframes.length >= 2);
       const rec = getRecommendedPropsForSlot(initialSlot);
       setContextProps((p) => ({
@@ -982,6 +992,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     const sampled = sampleMotionPresetToPose(rebuilt, playhead);
     setWorkingBones(sampled.bones);
     setWorkingHipsY(sampled.hipsOffsetY);
+    setWorkingHandPoses(sampled.handPoses ? { ...sampled.handPoses } : {});
   }, [
     boneNames,
     effectiveRig,
@@ -1387,6 +1398,8 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         : isLegacyBuiltinCanonicalPreset(draft)
         ? 0
         : undefined;
+    const activeHandPoses =
+      workingHandPoses.right || workingHandPoses.left ? workingHandPoses : undefined;
     return {
       kind: 'poseSnapshot',
       bones: workingBones,
@@ -1394,6 +1407,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       hipsHeightRef: draft.hipsHeightRef,
       canonicalArmRestDeg: effectiveCanonicalArmRestDeg,
       isMixamoSource: draft.sourceType === 'mixamo',
+      handPoses: activeHandPoses,
     };
   }, [
     boneNames.length,
@@ -1414,6 +1428,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     isPlaying ? 0 : playhead,
     workingBones,
     workingHipsY,
+    workingHandPoses,
   ]);
 
   const ghostStartPose = useMemo(() => {
@@ -1638,6 +1653,19 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       if (!effectiveRig) return;
       setIsPlaying(false);
       setWorkingBones((prev) => mirrorPoseBones(prev, boneNames, effectiveRig.boneMap, mode));
+      setWorkingHandPoses((prev) => {
+        if (!prev.right && !prev.left) return prev;
+        if (mode === 'flip') {
+          return {
+            ...(prev.left ? { right: { ...prev.left } } : {}),
+            ...(prev.right ? { left: { ...prev.right } } : {}),
+          };
+        }
+        if (mode === 'leftToRight') {
+          return prev.left ? { left: { ...prev.left }, right: { ...prev.left } } : prev;
+        }
+        return prev.right ? { left: { ...prev.right }, right: { ...prev.right } } : prev;
+      });
       setIsDirtyPose(true);
       flashToast(
         mode === 'flip'
@@ -1656,7 +1684,167 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     setActiveSavedPoseId(null);
     setWorkingBones({});
     setWorkingHipsY(0);
+    setWorkingHandPoses({});
   }, []);
+
+  const cloneHandPosesOpt = useCallback((hp?: KeyframeHandPoses): KeyframeHandPoses | undefined => {
+    if (!hp || (!hp.right && !hp.left)) return undefined;
+    return {
+      ...(hp.right ? { right: { ...hp.right } } : {}),
+      ...(hp.left ? { left: { ...hp.left } } : {}),
+    };
+  }, []);
+
+  const handleChangeWorkingHandPoses = useCallback((next: KeyframeHandPoses) => {
+    setIsPlaying(false);
+    setActiveSavedPoseId(null);
+    setWorkingHandPoses(next);
+    setIsDirtyPose(true);
+  }, []);
+
+  const handleKeyHandAtPlayhead = useCallback(
+    (target: HandEditTarget, overridePoses?: KeyframeHandPoses) => {
+      setIsPlaying(false);
+      const source = overridePoses ?? workingHandPoses;
+      const fallbackPose = canPlaceActiveProp
+        ? getHandGesturePresetPose('grip')
+        : getHandGesturePresetPose('relaxed');
+      const nextWorking: KeyframeHandPoses = { ...source };
+      if ((target === 'right' || target === 'both') && !nextWorking.right) {
+        nextWorking.right = { ...fallbackPose };
+      }
+      if ((target === 'left' || target === 'both') && !nextWorking.left) {
+        nextWorking.left = { ...fallbackPose };
+      }
+      setWorkingHandPoses(nextWorking);
+
+      setDraft((prev) => {
+        const clonedBones: Record<string, BonePoseAngles> = {};
+        for (const [k, v] of Object.entries(workingBones)) {
+          clonedBones[k] = [v[0], v[1], v[2]];
+        }
+        const existingIdx = prev.keyframes.findIndex((kf) => Math.abs(kf.time - playhead) < 0.018);
+        let nextKeys: CustomPoseKeyframe[];
+        if (existingIdx >= 0) {
+          nextKeys = prev.keyframes.map((kf, i) => {
+            if (i !== existingIdx) return kf;
+            const mergedHands: KeyframeHandPoses = { ...(kf.handPoses ?? {}) };
+            if ((target === 'right' || target === 'both') && nextWorking.right) {
+              mergedHands.right = { ...nextWorking.right };
+            }
+            if ((target === 'left' || target === 'both') && nextWorking.left) {
+              mergedHands.left = { ...nextWorking.left };
+            }
+            return {
+              ...kf,
+              bones: clonedBones,
+              hipsOffsetY: workingHipsY,
+              handPoses: cloneHandPosesOpt(mergedHands),
+            };
+          });
+        } else {
+          const keyedHands: KeyframeHandPoses = {};
+          if ((target === 'right' || target === 'both') && nextWorking.right) {
+            keyedHands.right = { ...nextWorking.right };
+          }
+          if ((target === 'left' || target === 'both') && nextWorking.left) {
+            keyedHands.left = { ...nextWorking.left };
+          }
+          nextKeys = [
+            ...prev.keyframes,
+            {
+              id: uid(),
+              time: Math.round(playhead * 100) / 100,
+              bones: clonedBones,
+              hipsOffsetY: workingHipsY,
+              handPoses: cloneHandPosesOpt(keyedHands),
+            },
+          ].sort((a, b) => a.time - b.time);
+        }
+        return { ...prev, keyframes: nextKeys, updatedAt: new Date().toISOString() };
+      });
+      setIsDirtyPose(false);
+      const sideLabel = target === 'both' ? 'Hands' : target === 'right' ? 'Right hand' : 'Left hand';
+      flashToast(`${sideLabel} keyed at ${Math.round(playhead * 100)}%`);
+    },
+    [workingHandPoses, canPlaceActiveProp, workingBones, workingHipsY, playhead, cloneHandPosesOpt, flashToast]
+  );
+
+  const handleApplyHandToWholeMove = useCallback(
+    (target: HandEditTarget) => {
+      setIsPlaying(false);
+      const fallbackPose = canPlaceActiveProp
+        ? getHandGesturePresetPose('grip')
+        : getHandGesturePresetPose('relaxed');
+      const poseR =
+        target === 'right' || target === 'both'
+          ? { ...(workingHandPoses.right ?? workingHandPoses.left ?? fallbackPose) }
+          : undefined;
+      const poseL =
+        target === 'left' || target === 'both'
+          ? { ...(workingHandPoses.left ?? workingHandPoses.right ?? fallbackPose) }
+          : undefined;
+
+      setWorkingHandPoses((prev) => ({
+        ...prev,
+        ...(poseR ? { right: poseR } : {}),
+        ...(poseL ? { left: poseL } : {}),
+      }));
+
+      setDraft((prev) => {
+        const sorted = [...prev.keyframes].sort((a, b) => a.time - b.time);
+        if (sorted.length === 0) return prev;
+        const firstId = sorted[0].id;
+        const nextKeys = sorted.map((kf) => {
+          const nextHands: KeyframeHandPoses = { ...(kf.handPoses ?? {}) };
+          if (kf.id === firstId) {
+            if (poseR) nextHands.right = { ...poseR };
+            if (poseL) nextHands.left = { ...poseL };
+          } else {
+            if (poseR) delete nextHands.right;
+            if (poseL) delete nextHands.left;
+          }
+          const clean = cloneHandPosesOpt(nextHands);
+          if (clean) return { ...kf, handPoses: clean };
+          const { handPoses: _removed, ...rest } = kf;
+          return rest;
+        });
+        return { ...prev, keyframes: nextKeys, updatedAt: new Date().toISOString() };
+      });
+      setIsDirtyPose(false);
+      const sideLabel = target === 'both' ? 'Both hands' : target === 'right' ? 'Right hand' : 'Left hand';
+      flashToast(`${sideLabel} pose held across entire move`);
+    },
+    [canPlaceActiveProp, workingHandPoses, cloneHandPosesOpt, flashToast]
+  );
+
+  const handleClearHandKeysInMove = useCallback(
+    (target: HandEditTarget) => {
+      setIsPlaying(false);
+      setWorkingHandPoses((prev) => {
+        const next = { ...prev };
+        if (target === 'right' || target === 'both') delete next.right;
+        if (target === 'left' || target === 'both') delete next.left;
+        return next;
+      });
+      setDraft((prev) => {
+        const nextKeys = prev.keyframes.map((kf) => {
+          if (!kf.handPoses) return kf;
+          const nextHands: KeyframeHandPoses = { ...kf.handPoses };
+          if (target === 'right' || target === 'both') delete nextHands.right;
+          if (target === 'left' || target === 'both') delete nextHands.left;
+          const clean = cloneHandPosesOpt(nextHands);
+          if (clean) return { ...kf, handPoses: clean };
+          const { handPoses: _removed, ...rest } = kf;
+          return rest;
+        });
+        return { ...prev, keyframes: nextKeys, updatedAt: new Date().toISOString() };
+      });
+      const sideLabel = target === 'both' ? 'Both hands' : target === 'right' ? 'Right hand' : 'Left hand';
+      flashToast(`${sideLabel} reset to automatic grip`);
+    },
+    [cloneHandPosesOpt, flashToast]
+  );
 
   const handleScrub = useCallback(
     (timeNorm: number) => {
@@ -1666,6 +1854,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       const sampled = sampleMotionPresetToPose(draft, timeNorm);
       setWorkingBones(sampled.bones);
       setWorkingHipsY(sampled.hipsOffsetY);
+      setWorkingHandPoses(sampled.handPoses ? { ...sampled.handPoses } : {});
       setIsDirtyPose(false);
     },
     [draft]
@@ -1684,6 +1873,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         const sampled = sampleMotionPresetToPose(nextDraft, clampedTime);
         setWorkingBones(sampled.bones);
         setWorkingHipsY(sampled.hipsOffsetY);
+        setWorkingHandPoses(sampled.handPoses ? { ...sampled.handPoses } : {});
         return nextDraft;
       });
       setPlayhead(clampedTime);
@@ -1698,6 +1888,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         const sampled = sampleMotionPresetToPose(draft, playhead);
         setWorkingBones(sampled.bones);
         setWorkingHipsY(sampled.hipsOffsetY);
+        setWorkingHandPoses(sampled.handPoses ? { ...sampled.handPoses } : {});
         setIsDirtyPose(false);
       }
       setIsPlaying(false);
@@ -1721,14 +1912,20 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       for (const [k, v] of Object.entries(workingBones)) {
         clonedBones[k] = [v[0], v[1], v[2]];
       }
+      const clonedHands = cloneHandPosesOpt(workingHandPoses);
       const existingIdx = prev.keyframes.findIndex(
         (kf) => Math.abs(kf.time - playhead) < 0.018
       );
       let nextKeys: CustomPoseKeyframe[];
       if (existingIdx >= 0) {
-        nextKeys = prev.keyframes.map((kf, i) =>
-          i === existingIdx ? { ...kf, bones: clonedBones, hipsOffsetY: workingHipsY } : kf
-        );
+        nextKeys = prev.keyframes.map((kf, i) => {
+          if (i !== existingIdx) return kf;
+          if (clonedHands) {
+            return { ...kf, bones: clonedBones, hipsOffsetY: workingHipsY, handPoses: clonedHands };
+          }
+          const { handPoses: _removed, ...rest } = kf;
+          return { ...rest, bones: clonedBones, hipsOffsetY: workingHipsY };
+        });
       } else {
         nextKeys = [
           ...prev.keyframes,
@@ -1737,6 +1934,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             time: Math.round(playhead * 100) / 100,
             bones: clonedBones,
             hipsOffsetY: workingHipsY,
+            ...(clonedHands ? { handPoses: clonedHands } : {}),
           },
         ].sort((a, b) => a.time - b.time);
       }
@@ -1744,7 +1942,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     });
     setIsDirtyPose(false);
     flashToast(`Keyframe saved at ${(playhead * draft.duration).toFixed(2)}s`);
-  }, [workingBones, workingHipsY, playhead, draft.duration, flashToast]);
+  }, [workingBones, workingHipsY, workingHandPoses, cloneHandPosesOpt, playhead, draft.duration, flashToast]);
 
   const handleDeleteKeyframe = useCallback(
     (kfId: string) => {
@@ -1756,6 +1954,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         const sampled = sampleMotionPresetToPose(nextDraft, playhead);
         setWorkingBones(sampled.bones);
         setWorkingHipsY(sampled.hipsOffsetY);
+        setWorkingHandPoses(sampled.handPoses ? { ...sampled.handPoses } : {});
         setIsDirtyPose(false);
         return nextDraft;
       });
@@ -1774,12 +1973,19 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         startBonesCopy[k] = [v[0], v[1], v[2]];
       }
       const startHips = start.hipsOffsetY ?? 0;
+      const startHands = cloneHandPosesOpt(start.handPoses);
       const endIdx = sorted.findIndex((kf) => kf.time >= 0.98);
       let nextKeys: CustomPoseKeyframe[];
       if (endIdx >= 0 && sorted[endIdx].id !== start.id) {
         nextKeys = sorted.map((kf, idx) =>
           idx === endIdx
-            ? { ...kf, time: 1, bones: startBonesCopy, hipsOffsetY: startHips }
+            ? {
+                ...kf,
+                time: 1,
+                bones: startBonesCopy,
+                hipsOffsetY: startHips,
+                ...(startHands ? { handPoses: startHands } : {}),
+              }
             : kf
         );
       } else {
@@ -1790,17 +1996,19 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             time: 1,
             bones: startBonesCopy,
             hipsOffsetY: startHips,
+            ...(startHands ? { handPoses: startHands } : {}),
           },
         ];
       }
       setPlayhead(1);
       setWorkingBones(startBonesCopy);
       setWorkingHipsY(startHips);
+      setWorkingHandPoses(startHands ? { ...startHands } : {});
       setIsDirtyPose(false);
       return { ...prev, keyframes: nextKeys, updatedAt: new Date().toISOString() };
     });
     flashToast('End keyframe matched to 0% Start');
-  }, [flashToast]);
+  }, [cloneHandPosesOpt, flashToast]);
 
   const handleGrabLivePose = useCallback(
     (slot: CustomClipSlot) => {
@@ -1952,11 +2160,17 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       for (const [k, v] of Object.entries(workingBones)) {
         clonedBones[k] = [v[0], v[1], v[2]];
       }
+      const clonedHands = cloneHandPosesOpt(workingHandPoses);
       const existingIdx = keys.findIndex((kf) => Math.abs(kf.time - playhead) < 0.018);
       if (existingIdx >= 0) {
-        keys = keys.map((kf, i) =>
-          i === existingIdx ? { ...kf, bones: clonedBones, hipsOffsetY: workingHipsY } : kf
-        );
+        keys = keys.map((kf, i) => {
+          if (i !== existingIdx) return kf;
+          if (clonedHands) {
+            return { ...kf, bones: clonedBones, hipsOffsetY: workingHipsY, handPoses: clonedHands };
+          }
+          const { handPoses: _removed, ...rest } = kf;
+          return { ...rest, bones: clonedBones, hipsOffsetY: workingHipsY };
+        });
       } else {
         keys = [
           ...keys,
@@ -1965,6 +2179,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             time: Math.round(playhead * 100) / 100,
             bones: clonedBones,
             hipsOffsetY: workingHipsY,
+            ...(clonedHands ? { handPoses: clonedHands } : {}),
           },
         ].sort((a, b) => a.time - b.time);
       }
@@ -2162,6 +2377,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     const startSample = sampleMotionPresetToPose(cloned, 0);
     setWorkingBones(startSample.bones);
     setWorkingHipsY(startSample.hipsOffsetY);
+    setWorkingHandPoses(startSample.handPoses ? { ...startSample.handPoses } : {});
     setIsDirtyPose(false);
     const rec = getInitialPropsForPreset(cloned);
     if (cloned.propPlacement?.heldObjectId) {
@@ -2193,6 +2409,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     const startSample = sampleMotionPresetToPose(preset, 0);
     setWorkingBones(startSample.bones);
     setWorkingHipsY(startSample.hipsOffsetY);
+    setWorkingHandPoses(startSample.handPoses ? { ...startSample.handPoses } : {});
     setIsDirtyPose(true);
     setIsPlaying(preset.keyframes.length >= 2);
     const rec = getInitialPropsForPreset(preset);
@@ -2235,6 +2452,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       const startSample = sampleMotionPresetToPose(preset, 0);
       setWorkingBones(startSample.bones);
       setWorkingHipsY(startSample.hipsOffsetY);
+      setWorkingHandPoses(startSample.handPoses ? { ...startSample.handPoses } : {});
       setIsDirtyPose(true);
       setIsPlaying(true);
       const rec = getRecommendedPropsForSlot(preset.slot);
@@ -2278,6 +2496,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
     const startSample = sampleMotionPresetToPose(template, 0);
     setWorkingBones(startSample.bones);
     setWorkingHipsY(startSample.hipsOffsetY);
+    setWorkingHandPoses(startSample.handPoses ? { ...startSample.handPoses } : {});
     setIsDirtyPose(false);
     setIsPlaying(autoPlay && template.keyframes.length >= 2);
     const rec = getRecommendedPropsForSlot(slot);
@@ -2574,11 +2793,13 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       const slotLabel = SLOT_OPTIONS.find((s) => s.slot === draft.slot)?.short ?? 'Pose';
       const poseName = rawName.trim() || `${slotLabel} Pose ${savedPoses.length + 1}`;
       const thumbnailDataUrl = capturePoseThumbnailRef.current?.() ?? undefined;
+      const savedHands = cloneHandPosesOpt(workingHandPoses);
       const newPose: SavedPosePreset = {
         id: uid(),
         name: poseName,
         bones: clonePoseBones(workingBones),
         hipsOffsetY: workingHipsY,
+        ...(savedHands ? { handPoses: savedHands } : {}),
         thumbnailDataUrl,
         createdAt: new Date().toISOString(),
       };
@@ -2587,7 +2808,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       void store.saveUniversalPosePreset(newPose, selectedActor.target, selectedAsset ?? undefined);
       flashToast(`Captured pose "${poseName}"`);
     },
-    [selectedActor, selectedAsset, draft.slot, savedPoses.length, workingBones, workingHipsY, clonePoseBones, store, flashToast]
+    [selectedActor, selectedAsset, draft.slot, savedPoses.length, workingBones, workingHipsY, workingHandPoses, cloneHandPosesOpt, clonePoseBones, store, flashToast]
   );
 
   const handleApplySavedPose = useCallback(
@@ -2595,12 +2816,20 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       setStudioMode('pose');
       setIsPlaying(false);
       let nextBones = clonePoseBones(pose.bones);
+      let nextHands = cloneHandPosesOpt(pose.handPoses);
       if (opts?.mirror) {
         nextBones = mirrorPoseBones(nextBones, boneNames, effectiveRig?.boneMap ?? {}, 'flip');
+        if (nextHands) {
+          nextHands = cloneHandPosesOpt({
+            right: nextHands.left,
+            left: nextHands.right,
+          });
+        }
       }
       const nextHipsY = pose.hipsOffsetY ?? 0;
       setWorkingBones(nextBones);
       setWorkingHipsY(nextHipsY);
+      setWorkingHandPoses(nextHands ? { ...nextHands } : {});
       setActiveSavedPoseId(pose.id);
 
       if (opts?.saveKeyframe) {
@@ -2609,7 +2838,14 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
           let nextKeys: CustomPoseKeyframe[];
           if (existingIdx >= 0) {
             nextKeys = prev.keyframes.map((kf, i) =>
-              i === existingIdx ? { ...kf, bones: nextBones, hipsOffsetY: nextHipsY } : kf
+              i === existingIdx
+                ? {
+                    ...kf,
+                    bones: nextBones,
+                    hipsOffsetY: nextHipsY,
+                    ...(nextHands ? { handPoses: nextHands } : {}),
+                  }
+                : kf
             );
           } else {
             nextKeys = [
@@ -2619,6 +2855,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 time: Math.round(playhead * 100) / 100,
                 bones: nextBones,
                 hipsOffsetY: nextHipsY,
+                ...(nextHands ? { handPoses: nextHands } : {}),
               },
             ].sort((a, b) => a.time - b.time);
           }
@@ -2635,7 +2872,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
         );
       }
     },
-    [boneNames, effectiveRig?.boneMap, playhead, clonePoseBones, flashToast]
+    [boneNames, effectiveRig?.boneMap, playhead, cloneHandPosesOpt, clonePoseBones, flashToast]
   );
 
   const handleOverwriteSavedPose = useCallback(
@@ -2644,17 +2881,19 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
       const target = savedPoses.find((p) => p.id === poseId);
       if (!target) return;
       const thumbnailDataUrl = capturePoseThumbnailRef.current?.() ?? target.thumbnailDataUrl;
+      const savedHands = cloneHandPosesOpt(workingHandPoses);
       const updated: SavedPosePreset = {
         ...target,
         bones: clonePoseBones(workingBones),
         hipsOffsetY: workingHipsY,
+        handPoses: savedHands,
         thumbnailDataUrl,
       };
       setActiveSavedPoseId(poseId);
       void store.saveUniversalPosePreset(updated, selectedActor.target, selectedAsset ?? undefined);
       flashToast(`Updated pose "${target.name}"`);
     },
-    [selectedActor, selectedAsset, savedPoses, workingBones, workingHipsY, clonePoseBones, store, flashToast]
+    [selectedActor, selectedAsset, savedPoses, workingBones, workingHipsY, workingHandPoses, cloneHandPosesOpt, clonePoseBones, store, flashToast]
   );
 
   const handleRenameSavedPose = useCallback(
@@ -4901,6 +5140,24 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                 </div>
               </div>
 
+              {/* Hand Grip & Gestures (Sculpted Hand Keyframing for Custom & Mixamo Moves) */}
+              {activeArchetype !== 'quadruped' && (
+                <HandPoseControlsCard
+                  handPoses={workingHandPoses}
+                  hasHeldProp={Boolean(canPlaceActiveProp)}
+                  hasActiveKeyframe={Boolean(activeKeyframe)}
+                  playheadPct={Math.round(playhead * 100)}
+                  keyedHandCount={
+                    draft.keyframes.filter((kf) => Boolean(kf.handPoses?.right || kf.handPoses?.left))
+                      .length
+                  }
+                  onChangeHandPoses={handleChangeWorkingHandPoses}
+                  onKeyHandAtPlayhead={handleKeyHandAtPlayhead}
+                  onApplyHandToWholeMove={handleApplyHandToWholeMove}
+                  onClearHandKeysInMove={handleClearHandKeysInMove}
+                />
+              )}
+
               {/* Mirror Pose & Symmetry Tool */}
               <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#12151E] border border-slate-200/70 dark:border-white/[0.08] space-y-2">
                 <div className="flex items-center justify-between gap-2">
@@ -5485,6 +5742,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   setClipboardPose({
                     bones: JSON.parse(JSON.stringify(workingBones)),
                     hipsY: workingHipsY,
+                    handPoses: cloneHandPosesOpt(workingHandPoses),
                   });
                   flashToast('Pose copied');
                 }}
@@ -5501,6 +5759,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                     setIsPlaying(false);
                     setWorkingBones({ ...clipboardPose.bones });
                     setWorkingHipsY(clipboardPose.hipsY);
+                    setWorkingHandPoses(clipboardPose.handPoses ? { ...clipboardPose.handPoses } : {});
                     setIsDirtyPose(true);
                   }}
                   className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-[#1F2430] hover:bg-slate-200 dark:hover:bg-[#2A3142] text-xs font-semibold whitespace-nowrap shrink-0"
@@ -5809,7 +6068,20 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                   <button
                     key={kf.id}
                     type="button"
-                    title={`Keyframe ${idx + 1} (${(kf.time * draft.duration).toFixed(2)}s · ${Math.round(kf.time * 100)}%) — Click to scrub or drag horizontally to move${
+                    title={`Keyframe ${idx + 1} (${(kf.time * draft.duration).toFixed(2)}s · ${Math.round(kf.time * 100)}%)${
+                      kf.handPoses?.right || kf.handPoses?.left
+                        ? ` · Hand: ${[
+                            kf.handPoses?.right
+                              ? `R ${HAND_GESTURE_PRESETS.find((p) => p.id === kf.handPoses?.right?.preset)?.shortLabel ?? `${Math.round(kf.handPoses.right.fingerBend * 100)}%`}`
+                              : null,
+                            kf.handPoses?.left
+                              ? `L ${HAND_GESTURE_PRESETS.find((p) => p.id === kf.handPoses?.left?.preset)?.shortLabel ?? `${Math.round(kf.handPoses.left.fingerBend * 100)}%`}`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' / ')}`
+                        : ''
+                    } — Click to scrub or drag horizontally to move${
                       isOnionPrev ? ' · Onion Skin Prev' : isOnionNext ? ' · Onion Skin Next' : ''
                     }`}
                     onPointerDown={(e) => {
@@ -5950,6 +6222,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
                       const sampled = sampleMotionPresetToPose(next, playhead);
                       setWorkingBones(sampled.bones);
                       setWorkingHipsY(sampled.hipsOffsetY);
+                      setWorkingHandPoses(sampled.handPoses ? { ...sampled.handPoses } : {});
                       flashToast('Clamped angles to natural character range');
                     }}
                     className="px-2 py-0.5 rounded bg-[#F59E0B]/15 text-[#D97706] dark:text-[#FBBF24] font-bold whitespace-nowrap"
@@ -6204,6 +6477,7 @@ export const MotionStage: React.FC<{ store: MakerStore }> = ({ store }) => {
             const sampled = sampleMotionPresetToPose(next, playhead);
             setWorkingBones(sampled.bones);
             setWorkingHipsY(sampled.hipsOffsetY);
+            setWorkingHandPoses(sampled.handPoses ? { ...sampled.handPoses } : {});
           }}
           onAssign={async ({ preset, slot, scope, entityId }) => {
             await store.assignMotionPresetToScope({
