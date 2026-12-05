@@ -1107,7 +1107,7 @@ export function createFloatingIslandVillageEntities(worldRadius = IslandTerrain.
     // Orchard & Gardens Merchant NPC (pay 2 Coins to pick orchard fruit!) + Interactive Garden Beds
     place('npc', 'Bran the Orchard Keeper', 25.2, 26.8, {
       dialogue:
-        'Welcome to Riverhaven Orchard & Gardens! Pay 2 Coins for a harvest pass and pick all the crisp apples and garden greens you can carry!',
+        'Welcome to Hanklin Village Orchard & Gardens! Pay 2 Coins for a harvest pass and pick all the crisp apples and garden greens you can carry!',
       styleTint: '#15803D',
       strollSkillEnabled: false,
       autoHeadFocus: true,
@@ -1124,32 +1124,32 @@ export function createFloatingIslandVillageEntities(worldRadius = IslandTerrain.
       propPreset: 'gardenPatch',
       scale: 1.15,
       rotation: 14,
-      notes: 'Riverhaven Orchard Garden',
+      notes: 'Hanklin Orchard Garden',
     }),
     place('prop', 'Sunlit Vegetable Garden Bed', 32.0, 22.8, {
       propPreset: 'gardenPatch',
       scale: 1.15,
       rotation: -12,
-      notes: 'Riverhaven Orchard Garden',
+      notes: 'Hanklin Orchard Garden',
     }),
     place('prop', 'Heirloom Flower & Melon Patch', 30.2, 19.6, {
       propPreset: 'gardenPatch',
       scale: 1.1,
       rotation: 4,
-      notes: 'Riverhaven Orchard Garden',
+      notes: 'Hanklin Orchard Garden',
     }),
     // Pickable Orchard Apples resting in harvest baskets near the orchard trees
     place('treasure', 'Orchard Apple Basket', 26.8, 24.4, {
       pickupable: true,
       pickupItemId: 'orchard_apple',
       pickupQty: 3,
-      notes: 'Riverhaven Orchard Basket',
+      notes: 'Hanklin Orchard Basket',
     }),
     place('treasure', 'Sweet Cider Apples', 33.8, 20.6, {
       pickupable: true,
       pickupItemId: 'orchard_apple',
       pickupQty: 3,
-      notes: 'Riverhaven Orchard Basket',
+      notes: 'Hanklin Orchard Basket',
     }),
 
     // Strolling Village Townsfolk & Square Greeters
@@ -1157,7 +1157,7 @@ export function createFloatingIslandVillageEntities(worldRadius = IslandTerrain.
       brain: 'wander',
       speed: 1.15,
       dialogue:
-        'Hear ye! Riverhaven Market is open—fresh loaves at the Bakery, glowing elixirs at the Apothecary, and horses hitched outside the Golden Tankard Tavern!',
+        'Hear ye! Hanklin Village Market is open—fresh loaves at the Bakery, glowing elixirs at the Apothecary, and horses hitched outside the Golden Tankard Tavern!',
       styleTint: '#B45309',
       strollSkillEnabled: true,
       autoHeadFocus: true,
@@ -1169,7 +1169,7 @@ export function createFloatingIslandVillageEntities(worldRadius = IslandTerrain.
       styleTint: '#0369A1',
       strollSkillEnabled: false,
       autoHeadFocus: true,
-      notes: 'Riverhaven Boathouse NPC',
+      notes: 'Hanklin Boathouse NPC',
     }),
     place('npc', 'Rowan the Shepherd', 29.2, 4.2, {
       dialogue:
@@ -1177,11 +1177,11 @@ export function createFloatingIslandVillageEntities(worldRadius = IslandTerrain.
       styleTint: '#4D7C0F',
       strollSkillEnabled: true,
       autoHeadFocus: true,
-      notes: 'Riverhaven Pasture NPC',
+      notes: 'Hanklin Pasture NPC',
     }),
 
     // Livestock Pasture Yards (34, -2): Dairy Cows, Farm Pigs & Wandering Chickens
-    place('prop', 'Riverhaven Dairy Cow', 29.2, -1.6, {
+    place('prop', 'Hanklin Dairy Cow', 29.2, -1.6, {
       notes: 'RPG Prop: pastureCow',
       scale: 1.02,
       rotation: 42,
@@ -1244,7 +1244,7 @@ export const RIVERHAVEN_ENTITY_MARKER = 'Tavern Hitching Horses';
 export function buildRiverhavenStarterObjective(): { id: string; text: string; isOptional: boolean } {
   return {
     id: uid(),
-    text: 'Explore Riverhaven Village, cross the Covered Bridge & visit the Orchard & Pastures',
+    text: 'Explore Hanklin Village, cross the Covered Bridge & visit the Orchard & Pastures',
     isOptional: false,
   };
 }

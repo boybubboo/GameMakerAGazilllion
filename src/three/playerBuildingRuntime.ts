@@ -7460,16 +7460,16 @@ export class PlayerBuildingRuntime {
         pieceIds.push(e.piece.id);
 
         const pid = e.piece.pieceId;
-        if (pid === 'signTavern' || pid === 'tavernBarCounter') shopName = 'Riverhaven Lantern Tavern';
+        if (pid === 'signTavern' || pid === 'tavernBarCounter') shopName = 'Hanklin Lantern Tavern';
         else if (pid === 'signBlacksmith' || pid === 'blacksmithForge' || pid === 'blacksmithPlatform') shopName = 'Ironhearth Blacksmith Forge';
-        else if (pid === 'signBakery' || pid === 'bakeryBrickOven' || pid === 'bakeryDisplayRack') shopName = 'Riverhaven Hearth Bakery';
-        else if (pid === 'signBank' || pid === 'bankTellerCounter') shopName = 'Riverhaven Merchant Bank';
-        else if (pid === 'signMercantile' || pid === 'mercantileCounter') shopName = 'Riverhaven General Mercantile';
+        else if (pid === 'signBakery' || pid === 'bakeryBrickOven' || pid === 'bakeryDisplayRack') shopName = 'Hanklin Hearth Bakery';
+        else if (pid === 'signBank' || pid === 'bankTellerCounter') shopName = 'Hanklin Merchant Bank';
+        else if (pid === 'signMercantile' || pid === 'mercantileCounter') shopName = 'Hanklin General Mercantile';
         else if (pid === 'signApothecary' || pid === 'apothecaryPotionShelf' || pid === 'hangingHerbBundles') shopName = 'Silverleaf Apothecary & Herbs';
-        else if (pid === 'signGreengrocer' || pid === 'greengrocerProduceStall') shopName = 'Riverhaven Produce & Orchard';
+        else if (pid === 'signGreengrocer' || pid === 'greengrocerProduceStall') shopName = 'Hanklin Produce & Orchard';
         else if (pid === 'signButcher' || pid === 'butcherCounterBlock') shopName = 'Cloverfield Butcher Shop';
-        else if (pid === 'watermillWheel') shopName = 'Riverhaven Old Watermill';
-        else if (pid === 'grainSilo') shopName = 'Riverhaven Grain Storehouse';
+        else if (pid === 'watermillWheel') shopName = 'Hanklin Old Watermill';
+        else if (pid === 'grainSilo') shopName = 'Hanklin Grain Storehouse';
         else if (pid === 'lumberSawmillYard') shopName = 'Whispering Woods Sawmill';
       }
 
@@ -7491,19 +7491,19 @@ export class PlayerBuildingRuntime {
       const interiorMinZ = Number.isFinite(wallMinZ) ? wallMinZ : minZ;
       const interiorMaxZ = Number.isFinite(wallMaxZ) ? wallMaxZ : maxZ;
 
-      // Coordinate proximity fallback for known Riverhaven village buildings
+      // Coordinate proximity fallback for known Hanklin Village buildings
       if (!shopName) {
-        if (Math.hypot(centerX - (-21), centerZ - 70) <= 9.0) shopName = 'Riverhaven Lantern Tavern';
+        if (Math.hypot(centerX - (-21), centerZ - 70) <= 9.0) shopName = 'Hanklin Lantern Tavern';
         else if (Math.hypot(centerX - (-11), centerZ - 36) <= 9.0) shopName = 'Ironhearth Blacksmith Forge';
-        else if (Math.hypot(centerX - (-2), centerZ - 70) <= 9.0) shopName = 'Riverhaven Hearth Bakery';
-        else if (Math.hypot(centerX - 15, centerZ - 68) <= 9.0) shopName = 'Riverhaven Merchant Bank';
-        else if (Math.hypot(centerX - 12, centerZ - 56) <= 9.0) shopName = 'Riverhaven General Mercantile';
+        else if (Math.hypot(centerX - (-2), centerZ - 70) <= 9.0) shopName = 'Hanklin Hearth Bakery';
+        else if (Math.hypot(centerX - 15, centerZ - 68) <= 9.0) shopName = 'Hanklin Merchant Bank';
+        else if (Math.hypot(centerX - 12, centerZ - 56) <= 9.0) shopName = 'Hanklin General Mercantile';
         else if (Math.hypot(centerX - 4, centerZ - 46) <= 9.0) shopName = 'Silverleaf Apothecary & Herbs';
-        else if (Math.hypot(centerX - (-25), centerZ - 39) <= 9.0) shopName = 'Riverhaven Produce & Orchard';
+        else if (Math.hypot(centerX - (-25), centerZ - 39) <= 9.0) shopName = 'Hanklin Produce & Orchard';
         else if (Math.hypot(centerX - (-33), centerZ - 52) <= 9.0) shopName = 'Cloverfield Butcher Shop';
-        else if (Math.hypot(centerX - (-1), centerZ - 29) <= 9.0) shopName = 'Riverhaven Old Watermill';
+        else if (Math.hypot(centerX - (-1), centerZ - 29) <= 9.0) shopName = 'Hanklin Old Watermill';
         else if (Math.hypot(centerX - (-36), centerZ - 26) <= 9.0) shopName = 'Whispering Woods Sawmill';
-        else if (Math.hypot(centerX - (-18), centerZ - 14.5) <= 9.0) shopName = "Boatman's Riverhaven Haven";
+        else if (Math.hypot(centerX - (-18), centerZ - 14.5) <= 9.0) shopName = "Boatman's Hanklin Haven";
         else if (Math.hypot(centerX - 30, centerZ - 22) <= 9.0) shopName = 'Orchard Meadow Cottage';
         else if (Math.hypot(centerX - 34, centerZ - (-2)) <= 9.0) shopName = 'Pastoral Hill Cottage';
       }

@@ -93,6 +93,7 @@ export interface CustomModelInstance {
   setWaveOverlay: (active: boolean) => void;
   setDrinkEpisodeDuration: (seconds: number) => void;
   setRuntimeLogicPreset: (cfg: { preset: CustomMotionPreset; elapsed: number; fadeSec?: number } | null) => void;
+  setSpeechOwnerKey: (ownerKey: string | null) => void;
   isDrinkPropVisible: () => boolean;
 }
 
@@ -1288,7 +1289,7 @@ function instantiateFromCached(
         }
         const safeStep = Math.min(0.05, Math.max(0, dt)) * THREE.MathUtils.clamp(spd, 0.15, 2.2);
         mixer?.update(safeStep);
-        proceduralRig?.applyPostClipAdjustments(instance.currentSlot);
+        proceduralRig?.applyPostClipAdjustments(instance.currentSlot, dt);
       } else if (
         proceduralRig &&
         (hasCustomDefaultForSlot(instance.currentSlot) ||
@@ -1320,7 +1321,7 @@ function instantiateFromCached(
           }
           const safeStep = Math.min(0.05, Math.max(0, dt)) * THREE.MathUtils.clamp(spd, 0.15, 2.2);
           mixer.update(safeStep);
-          proceduralRig?.applyPostClipAdjustments(instance.currentSlot);
+          proceduralRig?.applyPostClipAdjustments(instance.currentSlot, dt);
           instance.activeDriver = 'clip';
         } else {
           instance.activeDriver = 'none';
@@ -1378,6 +1379,9 @@ function instantiateFromCached(
     },
     setRuntimeLogicPreset(cfg) {
       proceduralRig?.setRuntimeLogicPreset(cfg);
+    },
+    setSpeechOwnerKey(ownerKey: string | null) {
+      proceduralRig?.setSpeechOwnerKey(ownerKey);
     },
     isDrinkPropVisible() {
       return proceduralRig?.isDrinkPropVisible() ?? false;

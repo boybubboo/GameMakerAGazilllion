@@ -157,6 +157,25 @@ export function migrateProject(proj: GameProject): GameProject {
     } else {
       migratedTerrain = ensureUpgradedTerrain(lvl.terrain);
     }
+    const renameTownText = (str?: string): string | undefined => {
+      if (!str || !str.includes('Riverhaven')) return str;
+      return str
+        .replace(/Riverhaven Village/g, 'Hanklin Village')
+        .replace(/Riverhaven/g, 'Hanklin Village');
+    };
+    const migratedObjectives = (lvl.objectives ?? []).map((o) =>
+      o.text.includes('Riverhaven') ? { ...o, text: renameTownText(o.text) ?? o.text } : o
+    );
+    const migratedEntities = (lvl.entities ?? []).map((e) => {
+      const nextName = renameTownText(e.name) ?? e.name;
+      const nextDialogue = renameTownText(e.dialogue);
+      if (nextName === e.name && nextDialogue === e.dialogue) return e;
+      return {
+        ...e,
+        name: nextName,
+        ...(nextDialogue !== undefined ? { dialogue: nextDialogue } : {}),
+      };
+    });
     return {
       ...lvl,
       environmentType: env,
@@ -164,6 +183,8 @@ export function migrateProject(proj: GameProject): GameProject {
       cameraMode: lvl.cameraMode ?? (env === 'sideScroller' ? 'sideScroll' : 'front'),
       ...(defaultCanopy ? { canopyEngine: defaultCanopy } : {}),
       terrain: migratedTerrain,
+      objectives: migratedObjectives,
+      entities: migratedEntities,
     };
   });
 

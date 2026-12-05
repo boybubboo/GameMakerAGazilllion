@@ -53,6 +53,7 @@ import {
   type SeasonId,
   DEFAULT_SURFACE_TREATMENT,
 } from '../../types/maker';
+import type { VoiceInferenceContext } from '../../utils/gibberishSpeech';
 import {
   Anvil,
   Backpack,
@@ -65,6 +66,7 @@ import {
   Eye,
   Fish,
   Flame,
+  Gamepad2,
   Gauge,
   Hammer,
   Map as MapIcon,
@@ -87,6 +89,15 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import {
+  GamepadButtonIndex,
+  GamepadInputPoller,
+  formatGamepadName,
+  loadGamepadSettings,
+  pulseGamepadRumble,
+  saveGamepadSettings,
+  type GamepadSettings,
+} from '../../utils/gamepadController';
 import {
   resolveChatBubbleStyle,
   resolveChatDisplaySettings,
@@ -544,6 +555,7 @@ import {
   spawnRpgSwordSlashArc,
   spawnRpgMagicZapBeam,
   spawnRpgOgreThrowWave,
+  spawnVictimHitGhost,
   buildRpgArrowProjectileMesh,
   updateRpgVisualFx,
 } from '../../features/play/systems/enemyHealthBar';
@@ -555,6 +567,7 @@ import {
 import { RpgGameHudOverlay } from '../../features/play/components/RpgGameHudOverlay';
 import { buildChestLootEntriesForEntity } from '../../features/play/systems/chestLootGenerator';
 import { PlayPauseModal } from '../../features/play/components/PlayPauseModal';
+import { GamepadSettingsModal } from '../../features/play/components/GamepadSettingsModal';
 import { RoguelikeRelicDraftModal } from '../../features/play/components/RoguelikeRelicDraftModal';
 import { PlayGameOverModal } from '../../features/play/components/PlayGameOverModal';
 import { PlayLevelCompleteModal } from '../../features/play/components/PlayLevelCompleteModal';
@@ -568,12 +581,15 @@ import {
 
 import {
   animateCreatureRig,
+  resolveEnemyWeaponCombatProfile,
+  resolveHeroWeaponCombatProfile,
   splitDialogueLines,
   syncVillagerHandPropForSlot,
   type ActiveCharacterSpeech,
   type BaddieAIState,
   type RuntimeEntity,
 } from './playRuntimeHelpers';
+import { SpeechVisemeBus } from '../../utils/gibberishSpeech';
 
 const _bubbleProjVec = new THREE.Vector3();
 
@@ -1388,6 +1404,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
   }, []);
 
   const advanceOrDismissSpeechRef = useRef<(key: string) => void>(() => {});
+  const entityVoiceCtxMapRef = useRef<Map<string, VoiceInferenceContext>>(new Map());
 
   const playSpeechVoiceForLine = useCallback(
     (
@@ -1395,15 +1412,48 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       voiceConfig: DialogueVoiceConfig | undefined,
       outputMode: DialogueOutputMode,
       lineIndex: number,
-      allowAudioPlayback = true
+      allowAudioPlayback = true,
+      lineText?: string,
+      bubbleStyle?: Partial<ChatBubbleStyle>,
+      speakerMeta?: { speaker?: string; kind?: EntityKind | 'hero' }
     ) => {
       if (!allowAudioPlayback || outputMode === 'text') return;
       const clipId = resolveVoiceClipForLine(voiceConfig, lineIndex);
-      if (!clipId) return;
-      AudioEngine.playVoiceClip(clipId, {
+      if (clipId) {
+        AudioEngine.playVoiceClip(clipId, {
+          ownerKey: key,
+          volume: voiceConfig?.volume ?? 1.0,
+          playbackRate: voiceConfig?.playbackRate ?? 1.0,
+          mood: voiceConfig?.voiceMood,
+          expressiveness: voiceConfig?.expressiveness,
+          onEnded: () => {
+            if (voiceConfig?.autoAdvance || outputMode === 'audio') {
+              advanceOrDismissSpeechRef.current(key);
+            }
+          },
+        });
+        return;
+      }
+
+      // Skip gibberish audio/lip-sync for the player hero (camera is behind them)
+      if (key === 'hero' || speakerMeta?.kind === 'hero') return;
+      if (voiceConfig?.gibberishEnabled === false) return;
+      const trimmed = (lineText ?? '').trim();
+      if (!trimmed) return;
+
+      const baseCtx = entityVoiceCtxMapRef.current.get(key);
+      const voiceCtx: VoiceInferenceContext = {
+        name: baseCtx?.name ?? speakerMeta?.speaker,
+        presetId: baseCtx?.presetId,
+        entityKind: baseCtx?.entityKind ?? speakerMeta?.kind,
+        characterVoice: baseCtx?.characterVoice,
+        dialogueVoice: voiceConfig,
+      };
+      AudioEngine.playGibberishSpeech(trimmed, voiceCtx, {
         ownerKey: key,
-        volume: voiceConfig?.volume ?? 1.0,
-        playbackRate: voiceConfig?.playbackRate ?? 1.0,
+        volume: (voiceConfig?.volume ?? 0.9) * 0.9,
+        typewriterEnabled: bubbleStyle?.typewriterEffect ?? true,
+        typewriterSpeedCps: bubbleStyle?.typewriterSpeed ?? 42,
         onEnded: () => {
           if (voiceConfig?.autoAdvance || outputMode === 'audio') {
             advanceOrDismissSpeechRef.current(key);
@@ -1434,7 +1484,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         speech.voiceConfig,
         outputMode,
         speech.lineIndex,
-        allowAudioPlayback
+        allowAudioPlayback,
+        text,
+        speech.style,
+        { speaker: speech.speaker, kind: speech.kind }
       );
       setActiveSpeeches((prev) => {
         const existing = prev.find((s) => s.key === speech.key);
@@ -1467,7 +1520,16 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         if (nextLine && current.outputMode !== 'audio') {
           appendHistory(current.speaker, current.style.speakerColor, nextLine);
         }
-        playSpeechVoiceForLine(key, current.voiceConfig, current.outputMode, nextIdx, true);
+        playSpeechVoiceForLine(
+          key,
+          current.voiceConfig,
+          current.outputMode,
+          nextIdx,
+          true,
+          nextLine,
+          current.style,
+          { speaker: current.speaker, kind: current.kind }
+        );
         setActiveSpeeches((prev) =>
           prev.map((s) =>
             s.key === key
@@ -1519,8 +1581,12 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     const timer = window.setInterval(() => {
       const now = performance.now();
       setActiveSpeeches((prev) => {
-        const filtered = prev.filter((s) => s.expiresAt === null || s.expiresAt > now);
-        return filtered.length === prev.length ? prev : filtered;
+        const expired = prev.filter((s) => s.expiresAt !== null && s.expiresAt <= now);
+        if (expired.length === 0) return prev;
+        for (const item of expired) {
+          AudioEngine.stopVoice(item.key);
+        }
+        return prev.filter((s) => s.expiresAt === null || s.expiresAt > now);
       });
     }, 180);
     return () => window.clearInterval(timer);
@@ -2191,6 +2257,21 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     return () => window.removeEventListener('resize', onResizeWindow);
   }, []);
 
+  const [gamepadSettings, setGamepadSettings] = useState<GamepadSettings>(() =>
+    loadGamepadSettings()
+  );
+  const gamepadSettingsRef = useRef<GamepadSettings>(gamepadSettings);
+  gamepadSettingsRef.current = gamepadSettings;
+  const [gamepadSettingsOpen, setGamepadSettingsOpen] = useState(false);
+  const gamepadSettingsOpenRef = useRef(false);
+  gamepadSettingsOpenRef.current = gamepadSettingsOpen;
+
+  const handleUpdateGamepadSettings = useCallback((next: GamepadSettings) => {
+    const saved = saveGamepadSettings(next);
+    gamepadSettingsRef.current = saved;
+    setGamepadSettings(saved);
+  }, []);
+
   const flagsRef = useRef({
     paused: false,
     pausedByScreen: true,
@@ -2210,6 +2291,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       panelPausesMovement ||
       inventoryOpen ||
       worldMapOpen ||
+      gamepadSettingsOpen ||
       fastTravelState !== null ||
       activeChestLoot !== null ||
       hasRelicDraftOpen,
@@ -2225,6 +2307,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         dead ||
         inventoryOpen ||
         worldMapOpen ||
+        gamepadSettingsOpen ||
         fastTravelState !== null ||
         activeChestLoot !== null ||
         hasRelicDraftOpen
@@ -2237,6 +2320,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     dead,
     inventoryOpen,
     worldMapOpen,
+    gamepadSettingsOpen,
     fastTravelState,
     activeChestLoot,
     hasRelicDraftOpen,
@@ -2289,12 +2373,21 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     dead,
   ]);
 
-  // Keep keyboard callbacks in a ref so window key listeners never detach/re-attach mid-walk
+  const [gamepadConnectedName, setGamepadConnectedName] = useState<string | null>(null);
+  const gamepadConnectedNameRef = useRef<string | null>(null);
+  gamepadConnectedNameRef.current = gamepadConnectedName;
+  const gamepadPollerRef = useRef<GamepadInputPoller | null>(null);
+  if (!gamepadPollerRef.current) {
+    gamepadPollerRef.current = new GamepadInputPoller();
+  }
+
+  // Keep keyboard & gamepad callbacks in a ref so window listeners and tick() never detach/re-attach mid-walk
   const keyCallbacksRef = useRef({
     advanceOrDismissSpeech,
     dismissCharacterSpeech,
     triggerHeroSpeech,
     handleHoldItem,
+    handleTakeAllChestEntries,
     showToastGlobal,
     toggleCharacterPov,
   });
@@ -2303,9 +2396,66 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     dismissCharacterSpeech,
     triggerHeroSpeech,
     handleHoldItem,
+    handleTakeAllChestEntries,
     showToastGlobal,
     toggleCharacterPov,
   };
+
+  // HTML5 Gamepad connection & disconnection listeners
+  useEffect(() => {
+    const syncInitialGamepad = () => {
+      if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return;
+      try {
+        const pads = navigator.getGamepads();
+        for (let i = 0; i < pads.length; i++) {
+          const p = pads[i];
+          if (p && p.connected) {
+            const label = formatGamepadName(p.id);
+            setGamepadConnectedName(label);
+            return;
+          }
+        }
+      } catch {
+        // Ignore if blocked
+      }
+    };
+    syncInitialGamepad();
+
+    const onGamepadConnected = (e: GamepadEvent) => {
+      const label = formatGamepadName(e.gamepad?.id ?? '');
+      setGamepadConnectedName(label);
+      keyCallbacksRef.current.showToastGlobal(`🎮 ${label} connected`);
+      pulseGamepadRumble(75, 0.25, 0.45);
+    };
+
+    const onGamepadDisconnected = (e: GamepadEvent) => {
+      const label = formatGamepadName(e.gamepad?.id ?? '');
+      let stillConnected: string | null = null;
+      if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+        try {
+          const pads = navigator.getGamepads();
+          for (let i = 0; i < pads.length; i++) {
+            const p = pads[i];
+            if (p && p.connected && p.index !== e.gamepad?.index) {
+              stillConnected = formatGamepadName(p.id);
+              break;
+            }
+          }
+        } catch {
+          // Ignore
+        }
+      }
+      setGamepadConnectedName(stillConnected);
+      keyCallbacksRef.current.showToastGlobal(`${label} disconnected`);
+    };
+
+    window.addEventListener('gamepadconnected', onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
+    return () => {
+      window.removeEventListener('gamepadconnected', onGamepadConnected);
+      window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
+    };
+  }, []);
 
   // Keyboard listeners
   useEffect(() => {
@@ -2704,7 +2854,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           keyCallbacksRef.current.handleHoldItem(picked.id);
         }
       } else if (e.code === 'Escape') {
-        if (worldBuilderPhaseRef.current !== 'closed' || playerBuilderRef.current?.isActive() || worldBuilderRef.current?.isActive()) {
+        if (gamepadSettingsOpenRef.current) {
+          setGamepadSettingsOpen(false);
+        } else if (worldBuilderPhaseRef.current !== 'closed' || playerBuilderRef.current?.isActive() || worldBuilderRef.current?.isActive()) {
           closeAllWorldBuilders();
         } else if (rpgCardModalRef.current) {
           setRpgCardModal(null);
@@ -4319,7 +4471,18 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             ...(customMeta?.customAnimations ?? []),
           ];
           customInst.setCustomAnimations(mergedCustomPresets, mergedCustomDefaults);
+          customInst.setSpeechOwnerKey(ent.id);
         }
+
+        entityVoiceCtxMapRef.current.set(ent.id, {
+          name: ent.name,
+          presetId:
+            customMeta?.characterRecipe?.presetId ??
+            (ent.isBoss ? 'boss' : ent.creatureType ? String(ent.creatureType) : undefined),
+          entityKind: ent.kind,
+          characterVoice: customMeta?.characterRecipe?.voiceProfile,
+          dialogueVoice: ent.voiceConfig,
+        });
 
         runtimeEntities.push({
           id: ent.id,
@@ -5988,6 +6151,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       let mechLevelStartsFired = false;
       let hitInvuln = 0;
       let attackAnimTimer = 0;
+      let heroAttackRecoveryTimer = 0;
+      let lastHeroCombatActivityAt = 0;
+      let lastHeroKnockdownAt = -10;
+      let heroBlockStartedAt = -10;
       let hitStopTimer = 0;
       let heroKnockVX = 0;
       let heroKnockVZ = 0;
@@ -6386,18 +6553,44 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             : speakerRt?.name || 'Character';
 
         const clipId = resolveVoiceClipForLine(beat.voiceConfig, 0);
+        const cutawayVoiceKey = speakerRt ? speakerRt.id : 'skit_cutaway';
         ctx.hasVoiceClip = Boolean(clipId);
         if (clipId) {
           AudioEngine.playVoiceClip(clipId, {
-            ownerKey: 'skit_cutaway',
+            ownerKey: cutawayVoiceKey,
             volume: beat.voiceConfig?.volume ?? 1.0,
             playbackRate: beat.voiceConfig?.playbackRate ?? 1.0,
+            mood: beat.voiceConfig?.voiceMood,
+            expressiveness: beat.voiceConfig?.expressiveness,
             onEnded: () => {
               if (activeCutaway === ctx && ctx.beatIndex === idx) {
                 ctx.voiceDone = true;
               }
             },
           });
+        } else if (
+          speakerRt &&
+          beat.speakerKind === 'entity' &&
+          beat.voiceConfig?.gibberishEnabled !== false &&
+          beat.text.trim()
+        ) {
+          const baseCtx = entityVoiceCtxMapRef.current.get(speakerRt.id);
+          AudioEngine.playGibberishSpeech(
+            beat.text,
+            {
+              name: baseCtx?.name ?? speakerLabel,
+              presetId: baseCtx?.presetId,
+              entityKind: baseCtx?.entityKind ?? (speakerRt.kind as EntityKind),
+              characterVoice: baseCtx?.characterVoice,
+              dialogueVoice: beat.voiceConfig ?? speakerRt.voiceConfig,
+            },
+            {
+              ownerKey: speakerRt.id,
+              volume: (beat.voiceConfig?.volume ?? 0.9) * 0.9,
+              typewriterEnabled: speakerRt.chatStyle.typewriterEffect,
+              typewriterSpeedCps: speakerRt.chatStyle.typewriterSpeed,
+            }
+          );
         }
 
         if (beat.speakerKind !== 'narrator' && beat.text.trim()) {
@@ -6848,6 +7041,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         return out;
       };
 
+      let gamepadStickWasActive = false;
+
       function tick() {
         if (disposed) return;
         const _profFrameStart = performance.now();
@@ -6865,6 +7060,316 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
         const inp = inputRef.current;
         const pausedNow = flagsRef.current.pausedByScreen;
         const camModeNow = resolvedCamModeRef.current;
+
+        // Poll HTML5 Gamepad API every frame (skip when GamepadSettingsModal is open & capturing buttons)
+        const gpCfg = gamepadSettingsRef.current;
+        const gp = !gamepadSettingsOpenRef.current
+          ? gamepadPollerRef.current?.poll(gpCfg)
+          : undefined;
+        if (gp?.connected) {
+          if (gp.name && gamepadConnectedNameRef.current !== gp.name) {
+            setGamepadConnectedName(gp.name);
+          }
+
+          // Pause action: closes open modal or toggles Pause
+          if (gp.justPressedAction('pause', gpCfg)) {
+            if (
+              worldBuilderPhaseRef.current !== 'closed' ||
+              playerBuilderRef.current?.isActive() ||
+              worldBuilderRef.current?.isActive()
+            ) {
+              closeAllWorldBuilders();
+            } else if (rpgCardModalRef.current) {
+              setRpgCardModal(null);
+            } else if (activeChestLootRef.current) {
+              setActiveChestLoot(null);
+            } else if (fastTravelStateRef.current) {
+              setFastTravelState(null);
+            } else if (worldMapOpenRef.current) {
+              setWorldMapOpen(false);
+            } else if (!showTitleRef.current && !flagsRef.current.finished && !flagsRef.current.dead) {
+              setInventoryOpen((open) => {
+                if (open) return false;
+                setPaused((p) => !p);
+                return false;
+              });
+            }
+          }
+
+          // Inventory action: toggles Inventory Bag
+          if (gp.justPressedAction('inventory', gpCfg)) {
+            if (
+              !showTitleRef.current &&
+              !flagsRef.current.paused &&
+              !flagsRef.current.finished &&
+              !flagsRef.current.dead
+            ) {
+              setInventoryOpen((open) => {
+                if (!open) setInventoryMode('bag');
+                return !open;
+              });
+            }
+          }
+
+          // World Map action: toggles World Map
+          if (gp.justPressedAction('worldMap', gpCfg)) {
+            if (
+              !showTitleRef.current &&
+              !flagsRef.current.paused &&
+              !flagsRef.current.finished &&
+              !flagsRef.current.dead
+            ) {
+              setFastTravelState(null);
+              setWorldMapOpen((open) => !open);
+            }
+          }
+
+          // Modal / Title shortcuts when pausedByScreen is active
+          if (pausedNow) {
+            if (
+              gp.justPressedAction('jump', gpCfg) ||
+              gp.justPressed(GamepadButtonIndex.South)
+            ) {
+              if (showTitleRef.current) {
+                setShowTitle(false);
+              } else if (activeChestLootRef.current) {
+                keyCallbacksRef.current.handleTakeAllChestEntries();
+              } else if (
+                chatSettingsRef.current.displayMode === 'bottomPanel' &&
+                activeSpeechesRef.current.length > 0
+              ) {
+                const curBottom = [...activeSpeechesRef.current]
+                  .reverse()
+                  .find((s) => !s.isProximity);
+                if (curBottom) {
+                  keyCallbacksRef.current.advanceOrDismissSpeech(curBottom.key);
+                }
+              }
+            }
+            if (
+              gp.justPressedAction('interact', gpCfg) ||
+              gp.justPressed(GamepadButtonIndex.East)
+            ) {
+              if (activeChestLootRef.current) {
+                setActiveChestLoot(null);
+              } else if (fastTravelStateRef.current) {
+                setFastTravelState(null);
+              } else if (worldMapOpenRef.current) {
+                setWorldMapOpen(false);
+              } else {
+                setInventoryOpen(false);
+              }
+            }
+          } else {
+            // Active gameplay controller mapping
+            const stickMag = Math.hypot(gp.lx, gp.ly);
+            if (stickMag > 0.01) {
+              gamepadStickWasActive = true;
+              inp.joyX = gp.lx;
+              inp.joyY = gp.ly;
+              setStickOffset({ x: gp.lx * 26, y: gp.ly * 26 });
+              if (worldInteract?.carriedRock) {
+                const aimDist = 4.2 + stickMag * 4.5;
+                const sYaw = Math.sin(inp.cameraYaw);
+                const cYaw = Math.cos(inp.cameraYaw);
+                const aimWorldX = heroX + (gp.lx * cYaw + gp.ly * sYaw) * aimDist;
+                const aimWorldZ = heroZ + (-gp.lx * sYaw + gp.ly * cYaw) * aimDist;
+                worldInteract.setPointerAimWorldPoint(aimWorldX, aimWorldZ);
+              }
+            } else if (gamepadStickWasActive) {
+              gamepadStickWasActive = false;
+              inp.joyX = 0;
+              inp.joyY = 0;
+              setStickOffset({ x: 0, y: 0 });
+            }
+
+            // Driving mode analog trigger gas & brake/reverse
+            if (isDriving && (gp.rtValue > 0.05 || gp.ltValue > 0.05)) {
+              gamepadStickWasActive = true;
+              inp.joyY = -(gp.rtValue - gp.ltValue);
+            }
+
+            // Right Stick: Camera orbit & Grappling Hook crosshair sweep (with configurable sensitivity & inversion)
+            if (Math.hypot(gp.rx, gp.ry) > 0.01) {
+              const signX = gpCfg.invertLookX ? -1 : 1;
+              const signY = gpCfg.invertLookY ? -1 : 1;
+              const adjRx = gp.rx * gpCfg.lookSensitivityX * signX;
+              const adjRy = gp.ry * gpCfg.lookSensitivityY * signY;
+              const yawDelta = adjRx * 2.65 * dt;
+              const pitchDelta = adjRy * 2.2 * dt;
+              if (grappleAimActive) {
+                grappleAimYaw -= adjRx * 2.2 * dt;
+                grappleAimPitch = THREE.MathUtils.clamp(
+                  grappleAimPitch - adjRy * 1.85 * dt,
+                  -0.82,
+                  1.18
+                );
+                if (camModeNow === 'firstPerson') {
+                  inp.cameraYaw -= adjRx * 2.2 * dt;
+                  inp.lookPitchOffset = THREE.MathUtils.clamp(
+                    inp.lookPitchOffset - adjRy * 1.85 * dt,
+                    -1.1,
+                    1.15
+                  );
+                }
+              } else if (camModeNow === 'firstPerson') {
+                inp.cameraYaw -= yawDelta;
+                inp.lookPitchOffset = THREE.MathUtils.clamp(
+                  inp.lookPitchOffset - pitchDelta,
+                  -1.15,
+                  1.15
+                );
+              } else if (camModeNow === 'front') {
+                inp.lookYawOffset -= yawDelta;
+                inp.lookPitchOffset = THREE.MathUtils.clamp(
+                  inp.lookPitchOffset + pitchDelta * 1.35,
+                  -1.2,
+                  4.8
+                );
+              } else if (camModeNow === 'heroFront') {
+                inp.lookYawOffset += yawDelta;
+                inp.lookPitchOffset = THREE.MathUtils.clamp(
+                  inp.lookPitchOffset + pitchDelta * 1.35,
+                  -1.2,
+                  4.8
+                );
+              } else if (camModeNow !== 'sideScroll') {
+                inp.cameraYaw -= yawDelta;
+                inp.lookPitchOffset = THREE.MathUtils.clamp(
+                  inp.lookPitchOffset + pitchDelta * 1.25,
+                  -1.0,
+                  4.0
+                );
+              }
+            }
+
+            // Jump action: Advance bottom dialogue, or Jump / Climb / Glider, or Driving Handbrake
+            if (gp.justPressedAction('jump', gpCfg)) {
+              const curBottom =
+                chatSettingsRef.current.displayMode === 'bottomPanel'
+                  ? [...activeSpeechesRef.current].reverse().find((s) => !s.isProximity)
+                  : undefined;
+              if (curBottom) {
+                keyCallbacksRef.current.advanceOrDismissSpeech(curBottom.key);
+              } else if (vultureLookoutActiveRef.current) {
+                inp.vultureExitQueued = true;
+              } else if (cutawayHeroLockRef.current) {
+                skipCutawaySignalRef.current = true;
+              } else if (isDriving) {
+                inp.keys.add('Space');
+              } else {
+                inp.jumpQueued = true;
+                inp.jumpPointerDown = true;
+                inp.jumpPressQueuedCount += 1;
+              }
+            }
+            if (gp.justReleasedAction('jump', gpCfg)) {
+              inp.jumpPointerDown = false;
+              if (isDriving) {
+                inp.keys.delete('Space');
+              }
+            }
+
+            // Attack action: Attack / Tool Swing / Bow Draw & Release
+            if (!isDriving) {
+              const atkJustPressed = gp.justPressedAction('attack', gpCfg);
+              const atkDown = gp.isActionDown('attack', gpCfg);
+              const atkJustReleased = gp.justReleasedAction('attack', gpCfg);
+              if (atkJustPressed) {
+                if (activeLevel.gameplayMode === 'rpg') {
+                  setRpgStats((prev) => ({ ...prev, activeCombatStyle: 'sword' }));
+                }
+                inp.attackQueued = true;
+                inp.attackHeld = true;
+              } else if (atkDown) {
+                inp.attackHeld = true;
+              } else if (atkJustReleased) {
+                inp.attackHeld = false;
+              }
+            }
+
+            // Interact action: Interact / Use / Talk / Combat Block
+            if (!isDriving) {
+              const useJustPressed = gp.justPressedAction('interact', gpCfg);
+              const useDown = gp.isActionDown('interact', gpCfg);
+              const useJustReleased = gp.justReleasedAction('interact', gpCfg);
+              if (useJustPressed) {
+                inp.interactQueued = true;
+                inp.interactPointerDown = true;
+              } else if (useDown) {
+                inp.interactPointerDown = true;
+              } else if (useJustReleased) {
+                inp.interactPointerDown = false;
+              }
+            } else if (gp.justPressedAction('interact', gpCfg)) {
+              inp.carResetQueued = true;
+            }
+
+            // Magic action: Magic / Misfit Power (or Driving Boost)
+            if (isDriving) {
+              if (gp.isActionDown('magic', gpCfg)) {
+                inp.keys.add('ShiftLeft');
+              } else if (gp.justReleasedAction('magic', gpCfg)) {
+                inp.keys.delete('ShiftLeft');
+              }
+            } else if (gp.justPressedAction('magic', gpCfg)) {
+              if (activeLevel.gameplayMode === 'rpg') {
+                setRpgStats((prev) => ({ ...prev, activeCombatStyle: 'magic' }));
+              }
+              inp.magicQueued = true;
+              inp.misfitPowerQueued = true;
+            }
+
+            // Previous / Next Tool actions: Cycle equipped hotbar tool/weapon (+ unarmed slot)
+            if (
+              !isDriving &&
+              (gp.justPressedAction('prevTool', gpCfg) ||
+                gp.justPressedAction('nextTool', gpCfg))
+            ) {
+              const dir = gp.justPressedAction('nextTool', gpCfg) ? 1 : -1;
+              const holdables = inventoryStacksRef.current
+                .filter((s) => s.qty > 0)
+                .map((s) => itemByIdRef.current.get(s.itemId))
+                .filter((d): d is InventoryItemDef =>
+                  Boolean(d && (d.category === 'tool' || d.category === 'weapon'))
+                );
+              const cycleIds: (string | null)[] = [...holdables.map((d) => d.id), null];
+              if (cycleIds.length > 1) {
+                const curId = equipmentRef.current.heldItemId;
+                const curIdx = cycleIds.indexOf(curId);
+                const nextIdx =
+                  curIdx >= 0
+                    ? (curIdx + dir + cycleIds.length) % cycleIds.length
+                    : 0;
+                const nextId = cycleIds[nextIdx];
+                keyCallbacksRef.current.handleHoldItem(nextId);
+                if (nextId === null) {
+                  AudioEngine.playSound('step');
+                  keyCallbacksRef.current.showToastGlobal('Hands empty (Unarmed)');
+                }
+              }
+            }
+
+            // Dash action: Dash / Dodge
+            if (!isDriving && gp.justPressedAction('dash', gpCfg)) {
+              inp.dashQueued = true;
+            }
+
+            // Camera POV action: Cycle Camera POV
+            if (
+              !isDriving &&
+              env !== 'sideScroller' &&
+              gp.justPressedAction('cameraPov', gpCfg)
+            ) {
+              keyCallbacksRef.current.toggleCharacterPov();
+            }
+          }
+        } else if (gamepadStickWasActive) {
+          gamepadStickWasActive = false;
+          inp.joyX = 0;
+          inp.joyY = 0;
+          setStickOffset({ x: 0, y: 0 });
+        }
 
         if (pausedNow) {
           inp.jumpPointerDown = false;
@@ -6901,6 +7406,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           }
           hitInvuln = Math.max(0, hitInvuln - dt);
           attackAnimTimer = Math.max(0, attackAnimTimer - simDt);
+          heroAttackRecoveryTimer = Math.max(0, heroAttackRecoveryTimer - simDt);
           pullAnimTimer = Math.max(0, pullAnimTimer - simDt);
           hugAnimTimer = Math.max(0, hugAnimTimer - simDt);
           bowFireCooldown = Math.max(0, bowFireCooldown - simDt);
@@ -8067,6 +8573,17 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             heroYaw += yawDiffAim * Math.min(1, dt * 16);
           }
 
+          let isHeroInCombat = false;
+          for (let bi = 0; bi < runtimeEntities.length; bi++) {
+            const brt = runtimeEntities[bi];
+            if (!brt.alive || brt.kind !== 'baddie' || brt.aiState === 'dying') continue;
+            const bDist = Math.hypot(brt.x - heroX, brt.z - heroZ);
+            if (brt.aiState !== 'patrol' || bDist <= 9.5) {
+              isHeroInCombat = true;
+              break;
+            }
+          }
+
           const canRaiseShieldNow =
             !isDriving &&
             !isGliding &&
@@ -8080,7 +8597,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             heroKnockdownPhase === 'none' &&
             attackAnimTimer <= 0 &&
             !isBowDrawing &&
-            hasUsableShield;
+            isHeroInCombat;
           if (
             canRaiseShieldNow &&
             !hasNearbyInteractablePrev &&
@@ -8089,12 +8606,19 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             heldDefNow?.toolKind !== 'grapplingHook'
           ) {
             if (inp.interactQueued) {
-              shieldGuardTimer = 0.85;
+              if (shieldGuardTimer <= 0) heroBlockStartedAt = gameElapsed;
+              shieldGuardTimer = 0.72;
+              lastHeroCombatActivityAt = gameElapsed;
             } else if (useHeld) {
-              shieldGuardTimer = Math.max(shieldGuardTimer, 0.2);
+              if (shieldGuardTimer <= 0) heroBlockStartedAt = gameElapsed;
+              shieldGuardTimer = Math.max(shieldGuardTimer, 0.25);
+              lastHeroCombatActivityAt = gameElapsed;
             }
           }
           isShieldBlockingNow = shieldGuardTimer > 0 && canRaiseShieldNow;
+          if (!isShieldBlockingNow && shieldGuardTimer <= 0) {
+            heroBlockStartedAt = -10;
+          }
           const energySpeedMult = energy <= 0 ? 0.78 : 1;
           const wantsRun =
             (joyMag > 0.85 ||
@@ -11091,16 +11615,15 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   targetArmLZ = THREE.MathUtils.lerp(0.14, 0, ease);
                 }
               } else if (isShieldBlockingNow) {
-                targetArmLX = -0.62;
+                targetArmLX = -0.78;
                 targetArmLY = -0.68;
-                targetArmLZ = -0.24;
-                targetForearmLX = -1.05;
+                targetArmLZ = -0.28;
+                targetForearmLX = -1.12;
                 targetForearmLY = 0;
-                targetBodyYaw = 0.22;
-                if (!moving && heldDefNow) {
-                  targetArmRX = -0.42;
-                  targetForearmRX = -0.35;
-                }
+                targetBodyYaw = 0.24;
+                targetArmRX = -0.82;
+                targetArmRZ = 0.26;
+                targetForearmRX = -0.95;
               } else if (heroVictoryTimer > 0 && !moving) {
                 const pump = Math.sin(gameElapsed * 9.5);
                 targetBodyY = Math.abs(Math.sin(gameElapsed * 5.2)) * 0.08;
@@ -11840,13 +12363,14 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               }
             } else if (heldDefNow?.toolKind === 'fishingPole') {
               triggerFishingAction();
-            } else if (attackAnimTimer <= 0.06) {
+            } else if (attackAnimTimer <= 0.06 && heroAttackRecoveryTimer <= 0) {
               if (staminaExhausted || stamina < 15) {
                 if (gameElapsed - lastStaminaToast > 1.8) {
                   lastStaminaToast = gameElapsed;
                   showToast('Out of stamina! Wait to recover.');
                 }
               } else {
+                const weaponProf = resolveHeroWeaponCombatProfile(heldDefNow);
                 const tKind = heldDefNow?.toolKind ?? null;
                 let nextKind: HeroAttackKind = 'sword';
                 if (tKind === 'axe') nextKind = 'axe';
@@ -11872,14 +12396,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   staminaExhausted = true;
                 }
                 activeAttackKind = nextKind;
-                activeAttackDuration = isChore
-                  ? 0.56
-                  : isAxe
-                  ? CHOP_DURATION
-                  : nextKind === 'punch' || nextKind === 'kick'
-                  ? 0.38
-                  : ATTACK_DURATION;
+                activeAttackDuration = isChore ? 0.56 : weaponProf.swingDuration;
                 attackAnimTimer = activeAttackDuration;
+                heroAttackRecoveryTimer = isChore ? 0.14 : weaponProf.recoveryDuration;
+                lastHeroCombatActivityAt = gameElapsed;
                 attackHitEnemies.clear();
                 attackHitFlora.clear();
                 chopDidStrike = false;
@@ -12287,6 +12807,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             }
 
             if (p >= 0.26 && p <= 0.70) {
+              const weaponProf = resolveHeroWeaponCombatProfile(heldDefNow);
               const rangeExtra = heldDefNow?.weaponRange ? Math.max(0, heldDefNow.weaponRange - 2.4) : 0;
               for (const rt of runtimeEntities) {
                 if (!rt.alive || rt.kind !== 'baddie' || rt.aiState === 'dying') continue;
@@ -12294,7 +12815,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 const dx = rt.x - heroX;
                 const dz = rt.z - heroZ;
                 const d = Math.hypot(dx, dz);
-                const reach = (rt.isBoss ? 3.15 : 2.8) + rangeExtra;
+                const reach = (rt.isBoss ? weaponProf.reach + 0.42 : weaponProf.reach) + rangeExtra;
                 if (d > reach) continue;
                 const invD = 1 / Math.max(0.001, d);
                 const nx = dx * invD;
@@ -12327,8 +12848,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 };
                 const rpgAtkExtra =
                   activeLevel.gameplayMode === 'rpg' ? rpgStatsRef.current.atkBonus : 0;
+                const weaponBonusDmg = Math.max(0, weaponProf.baseDamage - 1);
                 const meleeOut = computeHeroOutgoingDamage(
-                  heroAttackDamage + rpgAtkExtra,
+                  heroAttackDamage + weaponBonusDmg + rpgAtkExtra,
                   heroProfile,
                   targetDesc
                 );
@@ -12408,16 +12930,31 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 const sparkX = heroX + dx * 0.68;
                 const sparkZ = heroZ + dz * 0.68;
 
-                // Colorful blade contact slash arc + evaporating enemy HP number overhead!
-                spawnRpgSwordSlashArc(
-                  scene,
-                  rpgVisualFx,
-                  heroX,
-                  heroY,
-                  heroZ,
-                  Math.atan2(dx, dz),
-                  '#F59E0B'
+                // Unobtrusive yellow victim body ghost silhouette flash + evaporating enemy HP number overhead!
+                spawnVictimHitGhost(rpgVisualFx, rt.mesh, '#FACC15');
+
+                const enemyInactiveSec = gameElapsed - (rt.lastCombatActivityAt ?? -10);
+                let didKnockdownEnemy = false;
+                if (
+                  rt.health > 0 &&
+                  (enemyInactiveSec >= 1.1 || weaponProf.knockdownBonus) &&
+                  (rt.knockdownTimer ?? 0) <= 0 &&
+                  gameElapsed - (rt.lastKnockdownAt ?? -10) >= 2.6
+                ) {
+                  didKnockdownEnemy = true;
+                  rt.knockdownTimer = rt.isBoss ? 0.72 : 1.05;
+                  rt.lastKnockdownAt = gameElapsed;
+                  rt.aiState = 'stagger';
+                  rt.stateTimer = rt.knockdownTimer;
+                  rt.recoilPitch = -1.18;
+                  rt.attackCooldown = Math.max(rt.attackCooldown, rt.knockdownTimer + 0.45);
+                }
+                pulseGamepadRumble(
+                  didKnockdownEnemy ? 140 : 75,
+                  didKnockdownEnemy ? 0.5 : 0.3,
+                  didKnockdownEnemy ? 0.85 : 0.55
                 );
+
                 spawnEvaporatingDamageNumber(
                   scene,
                   evaporatingDamages,
@@ -12426,7 +12963,11 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   rt.z,
                   `-${meleeOut.damage}`,
                   '#FBBF24',
-                  activeLevel.gameplayMode === 'rpg' ? 'SWORD SLASH!' : undefined
+                  didKnockdownEnemy
+                    ? 'KNOCKDOWN!'
+                    : activeLevel.gameplayMode === 'rpg'
+                    ? 'SWORD SLASH!'
+                    : undefined
                 );
 
                 if (rt.health <= 0) {
@@ -12436,7 +12977,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   shakeTimer = Math.max(shakeTimer, 0.14);
                   spawnCombatSparks(sparkX, impactY, sparkZ, '#FFF3B0', 9, 7.2);
                   // Stagger enemy and interrupt windup (boss keeps poise only during active strike)
-                  if (!(rt.isBoss && rt.aiState === 'strike')) {
+                  if (!(rt.isBoss && rt.aiState === 'strike') && !didKnockdownEnemy) {
                     rt.aiState = 'stagger';
                     rt.stateTimer = rt.isBoss ? 0.32 : 0.48;
                     rt.attackCooldown = Math.max(rt.attackCooldown, 0.58);
@@ -14768,6 +15309,14 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 triggerHeroDeath();
               }
             } else if (rt.kind === 'npc' || rt.kind === 'sign') {
+              const existingNpcSpeechEntry = activeSpeechesRef.current.find((s) => s.key === rt.id);
+              const isNpcActivelySpeaking =
+                rt.kind === 'npc' &&
+                (SpeechVisemeBus.isSpeaking(rt.id) ||
+                  Boolean(
+                    existingNpcSpeechEntry &&
+                      (!existingNpcSpeechEntry.isProximity || dist <= 5.5)
+                  ));
               // Buddies auto-recruit + companion following + tavern dance celebration
               let buddyMoving = false;
               if (rt.kind === 'npc' && rt.isBuddy) {
@@ -14869,7 +15418,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   const dxB = targetX - rt.x;
                   const dzB = targetZ - rt.z;
                   const dB = Math.hypot(dxB, dzB);
-                  if (dB > (tavernCelebrated ? 0.25 : 0.72)) {
+                  if (isNpcActivelySpeaking && !tavernCelebrated && dist <= 7.5) {
+                    rt.mesh.rotation.y = Math.atan2(heroX - rt.x, heroZ - rt.z);
+                  } else if (dB > (tavernCelebrated ? 0.25 : 0.72)) {
                     const stepSpd = tavernCelebrated ? 4.8 : Math.max(rt.speed, isRunning ? 8.8 : 6.2);
                     const step = Math.min(dB, stepSpd * dt);
                     const nxB = rt.x + (dxB / dB) * step;
@@ -15164,7 +15715,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                     dt
                   );
                   rt.mesh.position.set(rt.x, sampleLevelHeight(activeLevel, rt.x, rt.z) + cheerHop, rt.z);
-                } else if (rt.critterAttitude === 'nervous') {
+                } else if (rt.critterAttitude === 'nervous' && !isNpcActivelySpeaking) {
                   if (dist < 6.4 && dist > 0.25) {
                     const awayX = (rt.x - heroX) / dist;
                     const awayZ = (rt.z - heroZ) / dist;
@@ -15213,12 +15764,21 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 rt.mesh.rotation.x = THREE.MathUtils.damp(rt.mesh.rotation.x, 0, 12, dt);
                 rt.mesh.rotation.z = THREE.MathUtils.damp(rt.mesh.rotation.z, 0, 12, dt);
               }
+              if (!skitAnimating && isNpcActivelySpeaking) {
+                const speakTargetYaw = Math.atan2(heroX - rt.x, heroZ - rt.z);
+                const speakYawDiff = Math.atan2(
+                  Math.sin(speakTargetYaw - rt.mesh.rotation.y),
+                  Math.cos(speakTargetYaw - rt.mesh.rotation.y)
+                );
+                rt.mesh.rotation.y += speakYawDiff * Math.min(1, dt * 10);
+              }
               let npcWanderMoving = false;
               let strollResult: StrollStepResult | null = null;
               if (
                 rt.kind === 'npc' &&
                 rt.strollSkillEnabled &&
                 !skitAnimating &&
+                !isNpcActivelySpeaking &&
                 !(rt.isBuddy && rt.recruited) &&
                 (!rt.critterAttitude || rt.critterAttitude === 'none' || rt.warmedUp)
               ) {
@@ -15257,6 +15817,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 }
               } else if (
                 !skitAnimating &&
+                !isNpcActivelySpeaking &&
                 rt.quadrupedRig &&
                 !rt.isBuddy &&
                 (!rt.critterAttitude || rt.critterAttitude === 'none')
@@ -15963,7 +16524,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                     }
                   } else {
                     showToast(
-                      'Your Riverhaven Orchard pass is active! Climb the apple trees or tend the garden beds anytime.'
+                      'Your Hanklin Orchard pass is active! Climb the apple trees or tend the garden beds anytime.'
                     );
                   }
                 }
@@ -16066,7 +16627,12 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               collisionCtx.actorY = rt.mesh.position.y;
               rt.attackCooldown = Math.max(0, rt.attackCooldown - simDt);
               rt.hitFlashTimer = Math.max(0, rt.hitFlashTimer - dt);
-              rt.recoilPitch = THREE.MathUtils.damp(rt.recoilPitch, 0, 9.5, dt);
+              if ((rt.knockdownTimer ?? 0) > 0) {
+                rt.knockdownTimer = Math.max(0, (rt.knockdownTimer ?? 0) - simDt);
+                rt.recoilPitch = -1.15;
+              } else {
+                rt.recoilPitch = THREE.MathUtils.damp(rt.recoilPitch, 0, 9.5, dt);
+              }
               rt.recoilRoll = THREE.MathUtils.damp(rt.recoilRoll, 0, 9.5, dt);
 
               const aiCfg =
@@ -16323,6 +16889,12 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
               let curAttack = rt.activeAttack ?? aiCfg.primaryAction ?? 'clawSlash';
               let actionDef = BADDIE_ACTION_BY_ID[curAttack] ?? BADDIE_ACTION_BY_ID.clawSlash;
+              const enemyWeaponProf = resolveEnemyWeaponCombatProfile(
+                rt,
+                actionDef.category,
+                actionDef.directDamage,
+                actionDef.recoverDuration
+              );
               const berserkActive =
                 rt.enraged ||
                 (rt.monsterAbility === 'berserk' && rt.health <= Math.max(1, rt.maxHealth * 0.5));
@@ -16330,8 +16902,14 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               const strikeTotal = actionDef.strikeDuration;
 
               const attackReach =
-                actionDef.category === 'smash' || actionDef.category === 'melee'
-                  ? actionDef.defaultRange
+                actionDef.category === 'melee'
+                  ? rt.isBoss
+                    ? 1.95
+                    : 1.58
+                  : actionDef.category === 'smash'
+                  ? rt.isBoss
+                    ? 2.25
+                    : 1.85
                   : Math.max(actionDef.defaultRange, rt.monsterAttackRange ?? actionDef.defaultRange);
               const bSpeed = Math.max(1.8, rt.speed * 0.95 * (berserkActive ? 1.26 : 1));
               let movingBaddie = false;
@@ -16410,6 +16988,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   heroEffects.emitKnockdownImpact(rt.x, sampleLevelHeight(activeLevel, rt.x, rt.z), rt.z);
                 }
               } else if (rt.aiState === 'windup') {
+                rt.lastCombatActivityAt = gameElapsed;
                 rt.stateTimer -= simDt;
                 const windupProg = THREE.MathUtils.clamp(
                   1 - rt.stateTimer / Math.max(0.05, windupTotal),
@@ -16446,7 +17025,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                       : actionDef.category === 'breath' || actionDef.category === 'spell' || actionDef.category === 'smash'
                       ? 0.16
                       : 0.95;
-                  const lungeSpeed = (rt.isBoss ? 8.8 : 8.0) * lungeMult;
+                  const lungeSpeed = (rt.isBoss ? 4.2 : 3.4) * lungeMult;
                   rt.vx += rt.attackDirX * lungeSpeed;
                   rt.vz += rt.attackDirZ * lungeSpeed;
                   if (actionDef.id === 'waterJet') {
@@ -16465,6 +17044,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   rt.customInst?.setAction('attack', 0.06);
                 }
               } else if (rt.aiState === 'strike') {
+                rt.lastCombatActivityAt = gameElapsed;
                 rt.stateTimer -= simDt;
                 const strikeProg = THREE.MathUtils.clamp(
                   1 - rt.stateTimer / Math.max(0.05, strikeTotal),
@@ -16477,8 +17057,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 // Active enemy strike frames against the LOCKED heading / target zone (fully dodgeable!)
                 if (
                   !rt.strikeDidHit &&
-                  strikeProg >= 0.16 &&
-                  strikeProg <= 0.88 &&
+                  strikeProg >= 0.30 &&
+                  strikeProg <= 0.78 &&
                   hitInvuln <= 0
                 ) {
                   const curDx = heroX - rt.x;
@@ -16503,17 +17083,26 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                     didStrikeConnect =
                       curDist <= actionDef.aoeRadius || distToLock <= actionDef.aoeRadius * 0.88;
                   } else {
-                    const hitReach = Math.max(attackReach, actionDef.defaultRange);
+                    const hitReach =
+                      actionDef.category === 'melee'
+                        ? rt.isBoss
+                          ? 2.15
+                          : 1.75
+                        : actionDef.category === 'smash'
+                        ? rt.isBoss
+                          ? 2.45
+                          : 2.0
+                        : Math.max(attackReach, actionDef.defaultRange);
                     didStrikeConnect =
                       curDist <= hitReach &&
-                      (dot >= actionDef.coneHalfAngleCos || curDist < 1.15);
+                      (dot >= actionDef.coneHalfAngleCos || curDist < 1.05);
                   }
 
                   if (didStrikeConnect && Math.abs(heroY - ryCheck) < verticalLimit) {
                     rt.strikeDidHit = true;
                     const rawHitDmg = Math.max(
                       1,
-                      Math.round((rt.monsterAttackPower ?? actionDef.directDamage) * (berserkActive ? 1.35 : 1))
+                      Math.round((rt.monsterAttackPower ?? enemyWeaponProf.damage) * (berserkActive ? 1.35 : 1))
                     );
                     const baddieDesc: EnemyTargetDescriptors = {
                       isBoss: rt.isBoss,
@@ -16535,30 +17124,35 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                       baddieDesc
                     );
                     let incomingDmg = incomingCalc.damage;
-                    const shieldedBlock = Boolean(isShieldBlockingNow && activeOffhandDefNow);
+                    const shieldedBlock = Boolean(isShieldBlockingNow && heroBlockStartedAt <= gameElapsed);
                     if (shieldedBlock) {
-                      const blockRed = THREE.MathUtils.clamp(
-                        activeOffhandDefNow?.blockReduction ?? 0.65,
-                        0.25,
-                        0.92
-                      );
-                      const preBlockDmg = incomingDmg;
-                      incomingDmg = Math.max(0, Math.round(preBlockDmg * (1 - blockRed)));
-                      const blockedAmount = Math.max(1, preBlockDmg - incomingDmg);
+                      incomingDmg = 0;
                       spawnCombatSparks(
-                        heroX + Math.sin(heroYaw) * 0.52,
+                        heroX + Math.sin(heroYaw) * 0.55,
                         heroY + 1.15,
-                        heroZ + Math.cos(heroYaw) * 0.52,
+                        heroZ + Math.cos(heroYaw) * 0.55,
                         '#60A5FA',
-                        12,
-                        6.4
+                        14,
+                        6.8
                       );
-                      wearShieldDurability(2);
-                      showToast(
-                        incomingDmg === 0
-                          ? `Shield blocked ${rt.name}'s attack!`
-                          : `Shield blocked! (-${blockedAmount} dmg)`
+                      spawnEvaporatingDamageNumber(
+                        scene,
+                        evaporatingDamages,
+                        heroX,
+                        heroY + 1.95,
+                        heroZ,
+                        'BLOCKED!',
+                        '#60A5FA'
                       );
+                      if (activeOffhandDefNow) {
+                        wearShieldDurability(1);
+                      } else {
+                        wearHeldDurability(1);
+                      }
+                      rt.vx = -rt.attackDirX * 3.4;
+                      rt.vz = -rt.attackDirZ * 3.4;
+                      rt.recoilPitch = -0.48;
+                      showToast(`Blocked ${rt.name}'s strike!`);
                     } else if (effectiveHeroDefense > 0) {
                       armorBlockCounter += effectiveHeroDefense;
                       if (armorBlockCounter >= 3) {
@@ -16609,7 +17203,11 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                       heroVelY = actionDef.heroEffect === 'knockdown' ? 3.8 : 2.9;
                     }
                     heroRecoilTimer = shieldedBlock ? 0.14 : incomingDmg > 0 ? 0.28 : 0.12;
+                    if (shieldedBlock) {
+                      pulseGamepadRumble(85, 0.45, 0.65);
+                    }
                     if (incomingDmg > 0 && !shieldedBlock) {
+                      spawnVictimHitGhost(rpgVisualFx, heroRoot, '#FACC15');
                       spawnCombatSparks(
                         heroX,
                         heroY + 1.0,
@@ -16619,6 +17217,29 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                         6.5
                       );
                       worldInteract?.spawnDebrisBurst(heroX, heroY + 0.45, heroZ, 'dust', 6, 4.4);
+                      const heroInactiveSec = gameElapsed - lastHeroCombatActivityAt;
+                      if (
+                        heroInactiveSec >= 1.15 &&
+                        heroKnockdownPhase === 'none' &&
+                        gameElapsed - lastHeroKnockdownAt >= 2.6
+                      ) {
+                        lastHeroKnockdownAt = gameElapsed;
+                        heroKnockdownPhase = 'fall';
+                        heroKnockdownTimer = 0.28;
+                        isSitting = false;
+                        isWarmingHearth = false;
+                        isClimbing = false;
+                        attackAnimTimer = 0;
+                        shieldGuardTimer = 0;
+                        if (!isSwimming) {
+                          heroVelY = Math.max(heroVelY, 2.8);
+                        }
+                        heroEffects.emitKnockdownImpact(heroX, heroY, heroZ);
+                        showToast('Knocked down while off-guard!');
+                        pulseGamepadRumble(190, 0.65, 0.95);
+                      } else {
+                        pulseGamepadRumble(110, 0.4, 0.75);
+                      }
                     }
                     const isOgreThrow =
                       !shieldedBlock &&
@@ -16692,8 +17313,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 }
                 if (rt.stateTimer <= 0) {
                   rt.aiState = 'recover';
-                  rt.stateTimer = actionDef.recoverDuration;
-                  const baseCd = rt.monsterAttackCooldown ?? (rt.isBoss ? 1.25 : 1.35);
+                  rt.stateTimer = enemyWeaponProf.recoverDuration;
+                  const baseCd = rt.monsterAttackCooldown ?? enemyWeaponProf.cooldownDuration;
                   const varietySpan = 0.85 + Math.random() * (0.35 * (0.5 + aiCfg.varietyFactor));
                   const cdMult =
                     varietySpan *
@@ -16829,10 +17450,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   rt.behaviorAttackQueue = null;
                 }
 
-                const wantReach =
-                  actionDef.category === 'smash' || actionDef.category === 'melee'
-                    ? actionDef.defaultRange
-                    : Math.max(actionDef.defaultRange, rt.monsterAttackRange ?? actionDef.defaultRange);
+                const wantReach = attackReach;
 
                 if (
                   dist <= wantReach &&
@@ -16889,7 +17507,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   const idealStopDist =
                     canFly && (actionDef.category === 'breath' || actionDef.category === 'spell')
                       ? 4.6
-                      : 1.45;
+                      : 1.15;
                   if (dist > idealStopDist) {
                     const flyChaseMult = canFly && rt.flightY > 0.35 ? 1.18 : 1.0;
                     let steerX = dx;
@@ -17087,6 +17705,11 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 if (rt.aiState === 'dying') {
                   targetPitch = -1.25;
                   targetRoll = 0.65;
+                } else if ((rt.knockdownTimer ?? 0) > 0) {
+                  targetPitch = -1.18;
+                  targetRoll = 0.24;
+                  targetArmRX = -1.35;
+                  targetArmLX = -1.35;
                 } else if (rt.aiState === 'stagger') {
                   targetArmRX = -0.55;
                   targetArmRZ = 0.45;
@@ -17181,7 +17804,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                     : 'windup_headSway3';
                 const bSlot: CustomClipSlot = bLogicTarget
                   ? bLogicTarget.slot
-                  : rt.aiState === 'dying'
+                  : rt.aiState === 'dying' || (rt.knockdownTimer ?? 0) > 0
                   ? 'dying'
                   : rt.aiState === 'stagger'
                   ? 'stagger'
@@ -17470,10 +18093,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               if (flashMats.length > 0) {
                 if (rt.hitFlashTimer > 0) {
                   const f = Math.min(1, rt.hitFlashTimer / 0.14);
-                  _flashColor.set('#FFF0C2');
+                  _flashColor.set('#FACC15');
                   for (const m of flashMats) {
                     m.emissive.copy(_flashColor);
-                    m.emissiveIntensity = f * 1.25;
+                    m.emissiveIntensity = f * 0.65;
                   }
                 } else if (rt.aiState === 'windup') {
                   const pulse = 0.45 + 0.55 * Math.sin(gameElapsed * 26);
@@ -21009,6 +21632,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     !panelPausesMovement &&
     !inventoryOpen &&
     !worldMapOpen &&
+    !gamepadSettingsOpen &&
     !activeChestLoot &&
     fastTravelState === null;
 
@@ -21176,6 +21800,36 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   {activePlayLevel?.name ?? currentLevel.name}
                 </span>
               </div>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setGamepadSettingsOpen((o) => !o);
+                }}
+                className="relative overflow-hidden px-2.5 h-9 text-xs font-extrabold inline-flex items-center gap-1.5 transition-transform hover:brightness-110 active:scale-95 whitespace-nowrap"
+                style={gamepadSettingsOpen ? topBarBagActive.style : topBarIdle.style}
+                title={
+                  gamepadConnectedName
+                    ? `${gamepadConnectedName} Active — Click to customize Controller Settings & Button Assignments`
+                    : 'Game Controller Settings & Button Assignments'
+                }
+              >
+                {!gamepadSettingsOpen && topBarIdle.burnOverlayStyle && (
+                  <span
+                    className="pointer-events-none absolute inset-0"
+                    style={topBarIdle.burnOverlayStyle}
+                  />
+                )}
+                <Gamepad2
+                  size={14}
+                  className={`relative z-10 ${
+                    gamepadConnectedName ? 'text-emerald-400' : 'opacity-80'
+                  }`}
+                />
+                <span className="relative z-10 hidden sm:inline">
+                  {gamepadConnectedName ?? 'Controller'}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={(e) => {
@@ -22558,6 +23212,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   lineCounter={counter}
                   actionHint={hint}
                   onClick={() => advanceOrDismissSpeech(sp.key)}
+                  onRevealAll={() => AudioEngine.stopVoice(sp.key)}
                   onDismiss={
                     sp.expiresAt === null && !sp.isProximity
                       ? () => dismissCharacterSpeech(sp.key)
@@ -22609,6 +23264,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               replayNonce={activeBottomSpeech.nonce}
               onAdvance={() => advanceOrDismissSpeech(activeBottomSpeech.key)}
               onClose={() => dismissCharacterSpeech(activeBottomSpeech.key)}
+              onRevealAll={() => AudioEngine.stopVoice(activeBottomSpeech.key)}
             />
           </div>
         </div>
@@ -22741,7 +23397,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
       {/* Pause Modal */}
       <PlayPauseModal
-        isOpen={Boolean(paused && !finished && !dead && !roguelikeRun.draftOptions)}
+        isOpen={Boolean(
+          paused && !gamepadSettingsOpen && !finished && !dead && !roguelikeRun.draftOptions
+        )}
         isRoguelike={isRoguelike}
         onResume={() => setPaused(false)}
         onOpenWorldMap={() => {
@@ -22749,12 +23407,24 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           setFastTravelState(null);
           setWorldMapOpen(true);
         }}
+        onOpenControllerSettings={() => {
+          setGamepadSettingsOpen(true);
+        }}
         onRestart={handleRestart}
         onBackToEditor={() => {
           AudioEngine.stopMusic();
           store.setPlayFromPoint(null);
           store.setIsPlaying(false);
         }}
+      />
+
+      {/* Game Controller Settings & Button Assignments Modal */}
+      <GamepadSettingsModal
+        isOpen={gamepadSettingsOpen}
+        connectedName={gamepadConnectedName}
+        settings={gamepadSettings}
+        onUpdateSettings={handleUpdateGamepadSettings}
+        onClose={() => setGamepadSettingsOpen(false)}
       />
 
       {/* Roguelike Floor Cleared — 3-Choice Relic Draft Modal */}

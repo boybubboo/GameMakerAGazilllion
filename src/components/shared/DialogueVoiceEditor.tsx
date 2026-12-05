@@ -11,12 +11,22 @@ import {
 } from 'lucide-react';
 import { resolveEffectiveDialogueMode } from '../../data/chatBubblePresets';
 import type {
+  CharacterVoiceProfile,
   ChatDisplaySettings,
   DialogueOutputMode,
   DialogueVoiceConfig,
+  EntityKind,
+  GibberishVoiceArchetype,
+  GibberishVoiceMood,
   VoiceClipMeta,
 } from '../../types/maker';
 import { AudioEngine } from '../../utils/audio';
+import {
+  inferLineMood,
+  inferVoiceArchetype,
+  VOICE_ARCHETYPE_SPECS,
+  VOICE_MOOD_LABELS,
+} from '../../utils/gibberishSpeech';
 import {
   deleteVoiceRecord,
   formatVoiceDuration,
@@ -33,6 +43,11 @@ export interface DialogueVoiceEditorProps {
   singleLineOnly?: boolean;
   compact?: boolean;
   labelPrefix?: string;
+  speakerName?: string;
+  entityKind?: EntityKind | 'hero';
+  isBoss?: boolean;
+  presetId?: string;
+  characterVoice?: CharacterVoiceProfile;
 }
 
 function generateVoiceId(): string {
@@ -52,11 +67,17 @@ export const DialogueVoiceEditor: React.FC<DialogueVoiceEditorProps> = ({
   singleLineOnly = false,
   compact = false,
   labelPrefix = 'Line',
+  speakerName,
+  entityKind,
+  isBoss,
+  presetId,
+  characterVoice,
 }) => {
   const [metas, setMetas] = useState<Record<string, VoiceClipMeta>>({});
   const [recordingIdx, setRecordingIdx] = useState<number | null>(null);
   const [recordingSec, setRecordingSec] = useState(0);
   const [playingIdx, setPlayingIdx] = useState<number | null>(null);
+  const [previewingGibberish, setPreviewingGibberish] = useState(false);
   const [extraAudioSlots, setExtraAudioSlots] = useState(0);
   const [statusError, setStatusError] = useState<string | null>(null);
 
@@ -148,6 +169,7 @@ export const DialogueVoiceEditor: React.FC<DialogueVoiceEditorProps> = ({
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
       }
+      AudioEngine.stopVoice('dialogueEditor_preview');
     };
   }, []);
 
@@ -164,8 +186,16 @@ export const DialogueVoiceEditor: React.FC<DialogueVoiceEditorProps> = ({
     const hasClips =
       Boolean(next.clipId) ||
       Boolean(next.lineClipIds && Object.values(next.lineClipIds).some(Boolean));
+    const hasGibberishOverrides =
+      next.gibberishEnabled === false ||
+      (next.voiceArchetype && next.voiceArchetype !== 'auto') ||
+      (next.voiceMood && next.voiceMood !== 'auto') ||
+      (next.pitchShift !== undefined && Math.abs(next.pitchShift - 1) > 0.005) ||
+      (next.speakingSpeed !== undefined && Math.abs(next.speakingSpeed - 1) > 0.005) ||
+      (next.expressiveness !== undefined && Math.abs(next.expressiveness - 1) > 0.005);
     if (
       !hasClips &&
+      !hasGibberishOverrides &&
       (!next.mode || next.mode === 'inherit') &&
       (next.volume ?? 1) === 1 &&
       (next.playbackRate ?? 1) === 1 &&
@@ -376,6 +406,228 @@ export const DialogueVoiceEditor: React.FC<DialogueVoiceEditorProps> = ({
           })}
         </div>
       </div>
+
+      {/* Procedural Gibberish Voice & 3D Mouth Lip-Sync */}
+      {effectiveMode !== 'text' && entityKind !== 'hero' && (() => {
+        const gibberishOn = voiceConfig?.gibberishEnabled !== false;
+        const previewLine =
+          parsedLines.find((l) => l.trim().length > 0) ||
+          (entityKind === 'baddie'
+            ? 'Halt! You shall not pass!'
+            : 'Hello there, traveller! Welcome!');
+        const autoArchetype = inferVoiceArchetype({
+          name: speakerName,
+          presetId,
+          entityKind,
+          isBoss,
+          characterVoice,
+        });
+        const activeArchetype = inferVoiceArchetype({
+          name: speakerName,
+          presetId,
+          entityKind,
+          isBoss,
+          characterVoice,
+          dialogueVoice: voiceConfig,
+        });
+        const autoMood = inferLineMood(
+          previewLine,
+          entityKind,
+          undefined,
+          characterVoice?.mood,
+          isBoss
+        );
+        const activeMood = inferLineMood(
+          previewLine,
+          entityKind,
+          voiceConfig?.voiceMood,
+          characterVoice?.mood,
+          isBoss
+        );
+
+        const handlePreviewGibberish = () => {
+          if (previewingGibberish) {
+            AudioEngine.stopVoice('dialogueEditor_preview');
+            setPreviewingGibberish(false);
+            return;
+          }
+          AudioEngine.unlock();
+          setPreviewingGibberish(true);
+          AudioEngine.playGibberishSpeech(
+            previewLine,
+            {
+              name: speakerName,
+              presetId,
+              entityKind,
+              isBoss,
+              characterVoice,
+              dialogueVoice: voiceConfig,
+            },
+            {
+              ownerKey: 'dialogueEditor_preview',
+              volume: (voiceConfig?.volume ?? 0.95) * 0.95,
+              onEnded: () => setPreviewingGibberish(false),
+            }
+          );
+        };
+
+        return (
+          <div className="p-2.5 rounded-xl bg-white dark:bg-[#171A23] border border-slate-200/70 dark:border-white/[0.06] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-[11px] font-bold text-slate-800 dark:text-slate-100 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={gibberishOn}
+                  onChange={(e) =>
+                    updateConfig((prev) => ({
+                      ...prev,
+                      gibberishEnabled: e.target.checked,
+                    }))
+                  }
+                  className="accent-[#7C5CFF] w-3.5 h-3.5"
+                />
+                <span>Gibberish Voice &amp; Lip-Sync</span>
+              </label>
+
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-slate-500 dark:text-[#949BB0] truncate">
+                  {VOICE_ARCHETYPE_SPECS[activeArchetype].label} · {VOICE_MOOD_LABELS[activeMood]}
+                </span>
+                {gibberishOn && (
+                  <button
+                    type="button"
+                    onClick={handlePreviewGibberish}
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-1 transition-colors whitespace-nowrap ${
+                      previewingGibberish
+                        ? 'bg-[#20B46A] text-white'
+                        : 'bg-[#7C5CFF]/15 text-[#7C5CFF] hover:bg-[#7C5CFF]/25'
+                    }`}
+                  >
+                    {previewingGibberish ? (
+                      <Square size={9} fill="currentColor" />
+                    ) : (
+                      <Volume2 size={11} />
+                    )}
+                    <span>{previewingGibberish ? 'Stop' : 'Preview Voice'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {gibberishOn && (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-[#949BB0]">
+                      Voice Archetype
+                    </span>
+                    <select
+                      value={voiceConfig?.voiceArchetype ?? 'auto'}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          voiceArchetype: e.target.value as GibberishVoiceArchetype,
+                        }))
+                      }
+                      className="w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1F2430] border border-slate-200/70 dark:border-white/[0.06] text-[11px] font-semibold"
+                    >
+                      <option value="auto">Auto ({VOICE_ARCHETYPE_SPECS[autoArchetype].label})</option>
+                      <option value="feminine">Feminine (High)</option>
+                      <option value="masculine">Masculine (Warm)</option>
+                      <option value="child">Child / Sprite</option>
+                      <option value="elder">Elder / Wise</option>
+                      <option value="villain">Villain (Gravelly)</option>
+                      <option value="monster">Monster / Boss</option>
+                      <option value="whimsical">Whimsical</option>
+                    </select>
+                  </label>
+
+                  <label className="space-y-1">
+                    <span className="text-[10px] font-semibold text-slate-500 dark:text-[#949BB0]">
+                      Emotional Tone
+                    </span>
+                    <select
+                      value={voiceConfig?.voiceMood ?? 'auto'}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({
+                          ...prev,
+                          voiceMood: e.target.value as GibberishVoiceMood,
+                        }))
+                      }
+                      className="w-full px-2 py-1 rounded-lg bg-slate-100 dark:bg-[#1F2430] border border-slate-200/70 dark:border-white/[0.06] text-[11px] font-semibold"
+                    >
+                      <option value="auto">Auto ({VOICE_MOOD_LABELS[autoMood]})</option>
+                      <option value="whimsical">Whimsical</option>
+                      <option value="friendly">Friendly</option>
+                      <option value="curious">Curious</option>
+                      <option value="excited">Excited</option>
+                      <option value="somber">Somber</option>
+                      <option value="aggressive">Aggressive</option>
+                      <option value="menacing">Menacing</option>
+                    </select>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 pt-0.5">
+                  <label className="space-y-1">
+                    <div className="flex justify-between text-[10px] font-semibold text-slate-500 dark:text-[#949BB0]">
+                      <span>Pitch</span>
+                      <span className="tabular-nums">{(voiceConfig?.pitchShift ?? 1).toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.7}
+                      max={1.45}
+                      step={0.05}
+                      value={voiceConfig?.pitchShift ?? 1}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({ ...prev, pitchShift: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#7C5CFF]"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <div className="flex justify-between text-[10px] font-semibold text-slate-500 dark:text-[#949BB0]">
+                      <span>Cadence</span>
+                      <span className="tabular-nums">{(voiceConfig?.speakingSpeed ?? 1).toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.35}
+                      max={1.25}
+                      step={0.05}
+                      value={voiceConfig?.speakingSpeed ?? 1}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({ ...prev, speakingSpeed: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#7C5CFF]"
+                    />
+                  </label>
+
+                  <label className="space-y-1">
+                    <div className="flex justify-between text-[10px] font-semibold text-slate-500 dark:text-[#949BB0]">
+                      <span>Mouth</span>
+                      <span className="tabular-nums">{(voiceConfig?.expressiveness ?? 1).toFixed(2)}×</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.3}
+                      max={1.5}
+                      step={0.05}
+                      value={voiceConfig?.expressiveness ?? 1}
+                      onChange={(e) =>
+                        updateConfig((prev) => ({ ...prev, expressiveness: Number(e.target.value) }))
+                      }
+                      className="w-full accent-[#7C5CFF]"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Voice-Over Clips (shown whenever mode allows audio or clips are attached) */}
       {(effectiveMode !== 'text' || hasAnyClip) && (

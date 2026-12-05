@@ -1568,6 +1568,35 @@ export type ChatPanelThemeId =
 
 export type DialogueOutputMode = 'text' | 'audio' | 'both';
 
+export type GibberishVoiceArchetype =
+  | 'auto'
+  | 'feminine'
+  | 'masculine'
+  | 'child'
+  | 'elder'
+  | 'villain'
+  | 'monster'
+  | 'whimsical';
+
+export type GibberishVoiceMood =
+  | 'auto'
+  | 'whimsical'
+  | 'friendly'
+  | 'curious'
+  | 'excited'
+  | 'somber'
+  | 'aggressive'
+  | 'menacing';
+
+export interface CharacterVoiceProfile {
+  gibberishEnabled?: boolean;
+  archetype?: GibberishVoiceArchetype;
+  mood?: GibberishVoiceMood;
+  pitchShift?: number; // 0.7..1.45 (1.0 default)
+  speakingSpeed?: number; // 0.7..1.45 (1.0 default)
+  expressiveness?: number; // 0.2..1.5 (1.0 default)
+}
+
 export interface DialogueVoiceConfig {
   mode?: 'inherit' | DialogueOutputMode;
   clipId?: string;
@@ -1575,6 +1604,13 @@ export interface DialogueVoiceConfig {
   volume?: number; // 0.1..1.5
   playbackRate?: number; // 0.7..1.4
   autoAdvance?: boolean;
+  /** Procedural Animal Crossing / Banjo-style gibberish speech settings */
+  gibberishEnabled?: boolean;
+  voiceArchetype?: GibberishVoiceArchetype;
+  voiceMood?: GibberishVoiceMood;
+  pitchShift?: number; // 0.7..1.45
+  speakingSpeed?: number; // 0.7..1.45
+  expressiveness?: number; // 0.2..1.5
 }
 
 export interface ChatDisplaySettings {

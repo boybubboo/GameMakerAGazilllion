@@ -2210,7 +2210,7 @@ export function createFloatingIslandTerrain(): TerrainData {
     borderRandomness: 0.55,
   });
   const worldRoads: RoadSpline[] = [
-    toRoadSpline('Hero Trail to Riverhaven', heroToTownRoadPts, 4.8),
+    toRoadSpline('Hero Trail to Hanklin Village', heroToTownRoadPts, 4.8),
     toRoadSpline('Azure Pine Lake Road', lakeRoadPts, 4.7),
     toRoadSpline('Whispering Lilypond Road', pondRoadPts, 4.6),
     toRoadSpline('Wildflower Downs Lane', downsRoadPts, 4.7),

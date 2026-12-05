@@ -23,6 +23,16 @@ import {
   normalizeHandPoseState,
   type SculptedHandRigTargets,
 } from './characterMaker/handBuilder';
+import {
+  applySpeechVisemeToMouth,
+  collectMouthAnimTargets,
+  type MouthAnimTargets,
+} from './characterMaker/mouthAnimator';
+import {
+  createNeutralSpeechVisemeFrame,
+  SpeechVisemeBus,
+  type SpeechVisemeFrame,
+} from '../utils/gibberishSpeech';
 
 export const DEFAULT_SLOT_MOTION_TUNING: SlotMotionTuning = {
   speedMultiplier: 1.0,
@@ -1530,6 +1540,11 @@ export class ProceduralRigController {
   private activePresetHandPoses: KeyframeHandPoses | null = null;
   private explicitRightHandObjectRadius = 0;
   private explicitLeftHandObjectRadius = 0;
+  private mouthTargets: MouthAnimTargets | null = null;
+  private speechOwnerKey: string | null = null;
+  private readonly speechVisemeFrame: SpeechVisemeFrame = createNeutralSpeechVisemeFrame();
+  private speechHeadBobSmooth = 0;
+  private speechHeadTiltSmooth = 0;
 
   constructor(
     charRoot: THREE.Object3D,
@@ -1618,6 +1633,7 @@ export class ProceduralRigController {
     });
 
     this.sculptedHands = collectSculptedHandTargets(modelClone);
+    this.mouthTargets = collectMouthAnimTargets(modelClone);
     this.handBases = {
       left: this.captureHandBasis('left'),
       right: this.captureHandBasis('right'),
@@ -2495,6 +2511,106 @@ export class ProceduralRigController {
     this.headLookTargetYaw = THREE.MathUtils.clamp(yawRad, -1.08, 1.08);
     this.headLookTargetPitch = THREE.MathUtils.clamp(pitchRad, -0.5, 0.56);
     this.headLookTargetWeight = THREE.MathUtils.clamp(weight, 0, 1);
+  }
+
+  public setSpeechOwnerKey(ownerKey: string | null) {
+    this.speechOwnerKey = ownerKey;
+  }
+
+  public getSpeechOwnerKey(): string | null {
+    return this.speechOwnerKey;
+  }
+
+  public updateSpeechAnimation(dt: number, applyHeadBob = true) {
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
+    const nowSec = typeof performance !== 'undefined' ? performance.now() / 1000 : Date.now() / 1000;
+    if (this.speechOwnerKey) {
+      SpeechVisemeBus.sample(this.speechOwnerKey, nowSec, this.speechVisemeFrame);
+    } else {
+      this.speechVisemeFrame.isSpeaking = false;
+      this.speechVisemeFrame.openAh = 0;
+      this.speechVisemeFrame.roundOo = 0;
+      this.speechVisemeFrame.wideEe = 0;
+      this.speechVisemeFrame.close = 0;
+      this.speechVisemeFrame.smile = 0;
+      this.speechVisemeFrame.snarl = 0;
+      this.speechVisemeFrame.energy = 0;
+      this.speechVisemeFrame.headBob = 0;
+      this.speechVisemeFrame.headTilt = 0;
+    }
+
+    if (this.mouthTargets) {
+      applySpeechVisemeToMouth(this.mouthTargets, this.speechVisemeFrame, safeDt);
+    }
+
+    const tgtBob = this.speechVisemeFrame.isSpeaking ? this.speechVisemeFrame.headBob : 0;
+    const tgtTilt = this.speechVisemeFrame.isSpeaking ? this.speechVisemeFrame.headTilt : 0;
+    this.speechHeadBobSmooth = THREE.MathUtils.damp(this.speechHeadBobSmooth, tgtBob, 16, safeDt);
+    this.speechHeadTiltSmooth = THREE.MathUtils.damp(this.speechHeadTiltSmooth, tgtTilt, 11, safeDt);
+    if (!this.speechVisemeFrame.isSpeaking) {
+      if (Math.abs(this.speechHeadBobSmooth) < 1e-4) this.speechHeadBobSmooth = 0;
+      if (Math.abs(this.speechHeadTiltSmooth) < 1e-4) this.speechHeadTiltSmooth = 0;
+    }
+
+    if (!applyHeadBob) return;
+    if (Math.abs(this.speechHeadBobSmooth) < 0.002 && Math.abs(this.speechHeadTiltSmooth) < 0.002) {
+      return;
+    }
+
+    const headScale = THREE.MathUtils.clamp(this.settings.headMotion ?? 1, 0.2, 1.5);
+    const pitchRad = this.speechHeadBobSmooth * 0.085 * headScale;
+    const rollRad = this.speechHeadTiltSmooth * 0.072 * headScale;
+    const yawRad = this.speechHeadTiltSmooth * 0.045 * headScale;
+
+    const neckName = this.settings.boneMap.neck;
+    const headName = this.settings.boneMap.head;
+    const neckCap = neckName ? this.allBones.get(neckName) : undefined;
+    const headCap = headName ? this.allBones.get(headName) : undefined;
+    if (!neckCap && !headCap) return;
+
+    this.charRoot.updateWorldMatrix(true, false);
+    this.charRoot.getWorldQuaternion(_qRootWorld);
+    _qRootInv.copy(_qRootWorld).invert();
+
+    const applyAdditiveSpeechHead = (cap: CapturedBone, role: 'neck' | 'head', frac: number) => {
+      if (cap.node.parent) {
+        cap.node.parent.updateWorldMatrix(true, false);
+        cap.node.parent.getWorldQuaternion(_qParentLive);
+        _qParentLive.premultiply(_qRootInv);
+      } else {
+        _qParentLive.identity();
+      }
+      _qParentLiveInv.copy(_qParentLive).invert();
+
+      const roleInvert = this.settings.invertedRoles?.[role] ? -1 : 1;
+      _qDeltaChar.identity();
+      if (Math.abs(pitchRad * frac) > 0.0002) {
+        _qStep.setFromAxisAngle(CHAR_X, pitchRad * frac * roleInvert);
+        _qDeltaChar.premultiply(_qStep);
+      }
+      if (Math.abs(yawRad * frac) > 0.0002) {
+        _qStep.setFromAxisAngle(CHAR_Y, yawRad * frac);
+        _qDeltaChar.premultiply(_qStep);
+      }
+      if (Math.abs(rollRad * frac) > 0.0002) {
+        _qStep.setFromAxisAngle(CHAR_Z, rollRad * frac);
+        _qDeltaChar.premultiply(_qStep);
+      }
+      _qDeltaLocal
+        .copy(_qParentLiveInv)
+        .multiply(_qDeltaChar)
+        .multiply(_qParentLive);
+      cap.node.quaternion.premultiply(_qDeltaLocal);
+    };
+
+    if (neckCap && headCap && neckCap !== headCap) {
+      applyAdditiveSpeechHead(neckCap, 'neck', 0.28);
+      applyAdditiveSpeechHead(headCap, 'head', 0.72);
+    } else if (headCap) {
+      applyAdditiveSpeechHead(headCap, 'head', 1.0);
+    } else if (neckCap) {
+      applyAdditiveSpeechHead(neckCap, 'neck', 1.0);
+    }
   }
 
   public setHeldHand(hand: HeldHandKind) {
@@ -3700,7 +3816,7 @@ export class ProceduralRigController {
    * Applies additive upper-arm clearance on top of embedded AnimationMixer clips,
    * using idleArmSpreadAngle when Idle and armSpreadAngle when Walking/Moving.
    */
-  public applyPostClipAdjustments(slot: CustomClipSlot = 'walk') {
+  public applyPostClipAdjustments(slot: CustomClipSlot = 'walk', dt = 0.016) {
     const spreadDeg =
       slot === 'idle'
         ? (this.settings.idleArmSpreadAngle ?? 0)
@@ -3724,7 +3840,8 @@ export class ProceduralRigController {
         const cap = boneName ? this.allBones.get(boneName) : undefined;
         if (cap) restoreIfUnchanged(cap);
       }
-      this.updateSculptedHandGrips(0.016, slot);
+      this.updateSculptedHandGrips(dt, slot);
+      this.updateSpeechAnimation(dt, false);
       return;
     }
 
@@ -3772,7 +3889,8 @@ export class ProceduralRigController {
       cap.postClipQuat.copy(cap.node.quaternion);
       cap.hasPostClipQuat = true;
     }
-    this.updateSculptedHandGrips(0.016, slot);
+    this.updateSculptedHandGrips(dt, slot);
+    this.updateSpeechAnimation(dt, false);
   }
 
   private evaluateLogicChainStepRaw(
@@ -3891,7 +4009,10 @@ export class ProceduralRigController {
   public update(dt: number, slot: CustomClipSlot, speed = 1) {
     const rawClampedDt = Math.min(0.08, Math.max(0, dt));
     this.updateEyelidBlinks(rawClampedDt);
-    if (this.allBones.size === 0) return;
+    if (this.allBones.size === 0) {
+      this.updateSpeechAnimation(rawClampedDt, false);
+      return;
+    }
 
     const clampedDt = rawClampedDt;
     const slotTuning = resolveSlotMotionTuning(this.settings, slot);
@@ -3918,6 +4039,11 @@ export class ProceduralRigController {
         ? this.testOverride.steps[this.testOverride.activeIndex]?.slot ?? slot
         : slot;
     this.updateSculptedHandGrips(rawClampedDt, effectiveGripSlot);
+    const allowHeadBob =
+      !this.testOverride ||
+      this.testOverride.kind === 'logicChainPreview' ||
+      this.testOverride.kind === 'presetPreview';
+    this.updateSpeechAnimation(rawClampedDt, allowHeadBob);
   }
 
   private evaluateUpdatePose(clampedDt: number, slot: CustomClipSlot, speed: number) {

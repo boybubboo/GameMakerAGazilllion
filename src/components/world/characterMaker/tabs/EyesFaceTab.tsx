@@ -2,6 +2,8 @@ import type { CharacterMakerDoc } from '../../../../types/maker';
 import React from 'react';
 import {
   Eye,
+  Square,
+  Volume2,
   X,
 } from 'lucide-react';
 import {
@@ -26,8 +28,18 @@ import type {
   CharacterMouthTeethMode,
   CharacterMouthTongueConfig,
   CharacterMouthTongueStyle,
+  CharacterVoiceProfile,
+  GibberishVoiceArchetype,
+  GibberishVoiceMood,
 } from '../../../../types/maker';
 import type { ResolvedCharacterExtras } from '../../../../three/characterMakerBuilder';
+import { AudioEngine } from '../../../../utils/audio';
+import {
+  inferLineMood,
+  inferVoiceArchetype,
+  VOICE_ARCHETYPE_SPECS,
+  VOICE_MOOD_LABELS,
+} from '../../../../utils/gibberishSpeech';
 import { PUPIL_OPTIONS, BROW_EXPR_OPTIONS, MOUTH_OPTIONS, NOSE_OPTIONS, NOSTRIL_STYLE_OPTIONS, TEETH_OPTIONS } from '../constants';
 import { isOpenMouthStyle } from '../helpers';
 import {
@@ -75,6 +87,63 @@ export const EyesFaceTab: React.FC<EyesFaceTabProps> = ({
                 const mouthCfg = ext.mouthSideConfig;
                 const activeMouthSide = mouthEditSide === 'right' ? mouthCfg.right : mouthCfg.left;
                 const [mouthRecessSubTab, setMouthRecessSubTab] = React.useState<'cavity' | 'tongue' | 'teeth'>('cavity');
+                const [isTestingSpeech, setIsTestingSpeech] = React.useState(false);
+                const [testPhrase, setTestPhrase] = React.useState(
+                  'Hello there! Ready for a grand adventure?'
+                );
+                React.useEffect(() => {
+                  return () => {
+                    AudioEngine.stopVoice('characterMaker_preview');
+                  };
+                }, []);
+                const voiceProfile: CharacterVoiceProfile = doc.voiceProfile ?? {};
+                const patchVoiceProfile = (patch: Partial<CharacterVoiceProfile>) => {
+                  updateDoc(
+                    (d) => ({
+                      ...d,
+                      voiceProfile: {
+                        ...(d.voiceProfile ?? {}),
+                        ...patch,
+                      },
+                    }),
+                    true
+                  );
+                };
+                const resolvedArchetype = inferVoiceArchetype({
+                  presetId: doc.presetId,
+                  characterVoice: voiceProfile,
+                });
+                const resolvedMood = inferLineMood(
+                  testPhrase,
+                  undefined,
+                  undefined,
+                  voiceProfile.mood
+                );
+                const handleTriggerSpeechTest = (phraseOverride?: string) => {
+                  const lineToSpeak = (phraseOverride ?? testPhrase).trim() || 'Hello there!';
+                  if (!phraseOverride && isTestingSpeech) {
+                    AudioEngine.stopVoice('characterMaker_preview');
+                    setIsTestingSpeech(false);
+                    return;
+                  }
+                  if (phraseOverride) {
+                    setTestPhrase(phraseOverride);
+                  }
+                  AudioEngine.unlock();
+                  setIsTestingSpeech(true);
+                  AudioEngine.playGibberishSpeech(
+                    lineToSpeak,
+                    {
+                      presetId: doc.presetId,
+                      characterVoice: voiceProfile,
+                    },
+                    {
+                      ownerKey: 'characterMaker_preview',
+                      volume: 0.95,
+                      onEnded: () => setIsTestingSpeech(false),
+                    }
+                  );
+                };
                 const recessCfg = ext.mouthRecess;
                 const tongueCfg: CharacterMouthTongueConfig = {
                   ...createDefaultMouthTongueConfig(),
@@ -1694,6 +1763,149 @@ export const EyesFaceTab: React.FC<EyesFaceTabProps> = ({
                       )}
                     </div>
                   )}
+
+                  {/* Voice & Speech Lip-Sync Test */}
+                  <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-[#1B1F2E] space-y-2.5 border border-[#7C5CFF]/20">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <div className="text-xs font-extrabold">Voice &amp; Speech Test</div>
+                        <div className="text-[10px] text-slate-500 dark:text-[#9CA5BC]">
+                          {VOICE_ARCHETYPE_SPECS[resolvedArchetype].label} · {VOICE_MOOD_LABELS[resolvedMood]}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerSpeechTest()}
+                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1.5 transition-colors ${
+                          isTestingSpeech
+                            ? 'bg-[#20B46A] text-white'
+                            : 'bg-[#7C5CFF] hover:bg-[#6B4CE6] text-white'
+                        }`}
+                      >
+                        {isTestingSpeech ? (
+                          <Square size={11} fill="currentColor" />
+                        ) : (
+                          <Volume2 size={12} />
+                        )}
+                        <span>{isTestingSpeech ? 'Stop' : 'Test Speak'}</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <input
+                        type="text"
+                        value={testPhrase}
+                        onChange={(e) => setTestPhrase(e.target.value)}
+                        placeholder="Type a line to test voice & mouth lip-sync…"
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#141722] border border-slate-200/70 dark:border-white/[0.07] text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-[#7C5CFF]"
+                      />
+                      <div className="grid grid-cols-3 gap-1">
+                        {[
+                          {
+                            label: 'Whimsical',
+                            line: 'Ooh! Look at the shiny magic sparkles, friend!',
+                          },
+                          {
+                            label: 'Curious ?',
+                            line: 'Wait... did you hear that strange sound over there?',
+                          },
+                          {
+                            label: 'Villain !',
+                            line: 'Fools! You dare trespass in my dark fortress?!',
+                          },
+                        ].map((sample) => (
+                          <button
+                            key={sample.label}
+                            type="button"
+                            onClick={() => handleTriggerSpeechTest(sample.line)}
+                            className="py-1 px-1.5 rounded-lg text-[10px] font-bold bg-white dark:bg-[#141722] border border-slate-200/70 dark:border-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#7C5CFF]"
+                          >
+                            {sample.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <label className="space-y-1">
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-[#9CA5BC]">
+                          Voice Archetype
+                        </span>
+                        <select
+                          value={voiceProfile.archetype ?? 'auto'}
+                          onChange={(e) =>
+                            patchVoiceProfile({
+                              archetype: e.target.value as GibberishVoiceArchetype,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-xl bg-white dark:bg-[#141722] border border-slate-200/70 dark:border-white/[0.07] text-[11px] font-bold"
+                        >
+                          <option value="auto">Auto ({VOICE_ARCHETYPE_SPECS[resolvedArchetype].label})</option>
+                          <option value="feminine">Feminine (High)</option>
+                          <option value="masculine">Masculine (Warm)</option>
+                          <option value="child">Child / Sprite</option>
+                          <option value="elder">Elder / Wise</option>
+                          <option value="villain">Villain (Gravelly)</option>
+                          <option value="monster">Monster / Boss</option>
+                          <option value="whimsical">Whimsical</option>
+                        </select>
+                      </label>
+
+                      <label className="space-y-1">
+                        <span className="text-[10px] font-bold text-slate-600 dark:text-[#9CA5BC]">
+                          Emotional Tone
+                        </span>
+                        <select
+                          value={voiceProfile.mood ?? 'auto'}
+                          onChange={(e) =>
+                            patchVoiceProfile({
+                              mood: e.target.value as GibberishVoiceMood,
+                            })
+                          }
+                          className="w-full px-2 py-1.5 rounded-xl bg-white dark:bg-[#141722] border border-slate-200/70 dark:border-white/[0.07] text-[11px] font-bold"
+                        >
+                          <option value="auto">Auto ({VOICE_MOOD_LABELS[resolvedMood]})</option>
+                          <option value="whimsical">Whimsical</option>
+                          <option value="friendly">Friendly</option>
+                          <option value="curious">Curious</option>
+                          <option value="excited">Excited</option>
+                          <option value="somber">Somber</option>
+                          <option value="aggressive">Aggressive</option>
+                          <option value="menacing">Menacing</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      {renderSliderRow(
+                        'Voice Pitch Shift',
+                        voiceProfile.pitchShift ?? 1.0,
+                        0.7,
+                        1.45,
+                        0.02,
+                        (val) => patchVoiceProfile({ pitchShift: val }),
+                        '×'
+                      )}
+                      {renderSliderRow(
+                        'Speaking Cadence (Very Slow ↔ Brisk)',
+                        voiceProfile.speakingSpeed ?? 1.0,
+                        0.35,
+                        1.25,
+                        0.05,
+                        (val) => patchVoiceProfile({ speakingSpeed: val }),
+                        '×'
+                      )}
+                      {renderSliderRow(
+                        'Mouth & Head Motion',
+                        voiceProfile.expressiveness ?? 1.0,
+                        0.3,
+                        1.5,
+                        0.05,
+                        (val) => patchVoiceProfile({ expressiveness: val }),
+                        '×'
+                      )}
+                    </div>
+                  </div>
 
                   {/* Mouth, Flat Pink Tongue & Teeth */}
                   <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-[#1B1F2E] space-y-3">

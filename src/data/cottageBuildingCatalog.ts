@@ -1745,7 +1745,7 @@ export const WOODLAND_VILLAGER_PROFILES: {
     hairColor: '#D1D5DB',
     hatColor: '#312E81',
     greetings: [
-      'Cut-stone walls and wrought-iron bars keep Riverhaven sovereigns safe inside the Bank.',
+      'Cut-stone walls and wrought-iron bars keep Hanklin Village sovereigns safe inside the Bank.',
       'Check the notice board by the west arch for town charters and bounties.',
     ],
   },

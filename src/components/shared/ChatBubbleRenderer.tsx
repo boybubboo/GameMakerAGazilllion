@@ -142,6 +142,7 @@ export interface ChatBubbleViewProps {
   actionHint?: string;
   onClick?: () => void;
   onDismiss?: () => void;
+  onRevealAll?: () => void;
 }
 
 export const ChatBubbleView: React.FC<ChatBubbleViewProps> = ({
@@ -155,6 +156,7 @@ export const ChatBubbleView: React.FC<ChatBubbleViewProps> = ({
   actionHint,
   onClick,
   onDismiss,
+  onRevealAll,
 }) => {
   const customFontsVersion = useCustomFontsVersion();
   const style = useMemo(() => resolveChatBubbleStyle(rawStyle, kind), [rawStyle, kind]);
@@ -255,6 +257,7 @@ export const ChatBubbleView: React.FC<ChatBubbleViewProps> = ({
     e.stopPropagation();
     if (isTyping) {
       revealAll();
+      onRevealAll?.();
       return;
     }
     onClick?.();
@@ -534,6 +537,7 @@ export interface BottomChatPanelViewProps {
   previewMode?: boolean;
   onAdvance?: () => void;
   onClose?: () => void;
+  onRevealAll?: () => void;
 }
 
 export const BottomChatPanelView: React.FC<BottomChatPanelViewProps> = ({
@@ -550,6 +554,7 @@ export const BottomChatPanelView: React.FC<BottomChatPanelViewProps> = ({
   previewMode = false,
   onAdvance,
   onClose,
+  onRevealAll,
 }) => {
   const settings = useMemo(() => resolveChatDisplaySettings(rawSettings), [rawSettings]);
   const charStyle = useMemo(
@@ -678,6 +683,7 @@ export const BottomChatPanelView: React.FC<BottomChatPanelViewProps> = ({
   const handlePanelClick = () => {
     if (isTyping) {
       revealAll();
+      onRevealAll?.();
       return;
     }
     if (hasMoreLines) {

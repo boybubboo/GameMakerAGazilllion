@@ -485,19 +485,14 @@ export class MonsterAttackVfxController {
    * so players clearly see the committed attack zone and can dodge out of it.
    */
   public emitLockedTelegraph(
-    x: number,
-    y: number,
-    z: number,
-    radius: number,
-    colorHex: string,
-    progress: number
+    _x: number,
+    _y: number,
+    _z: number,
+    _radius: number,
+    _colorHex: string,
+    _progress: number
   ) {
-    // Emit a subtle rhythmic ring pulse ~every 0.18s without exhausting the pool
-    if (Math.random() > 0.24 && progress > 0.08) return;
-    _origin.set(x, y + 0.08, z);
-    const targetScale = Math.max(1.2, radius * 1.45);
-    const startScale = targetScale * (0.45 + 0.35 * Math.min(1, progress));
-    this.spawnRing(_origin, colorHex, 0.32, startScale, targetScale);
+    // Removed expanding ground telegraph circles so combat stays clean and unobtrusive
   }
 
   /**
@@ -558,8 +553,6 @@ export class MonsterAttackVfxController {
         if (rig.chestAnchor) rig.chestAnchor.getWorldPosition(_origin);
         else rig.root.getWorldPosition(_origin);
         _origin.y = rig.root.position.y + 0.08;
-        this.spawnRing(_origin, meta.color, 0.48, 0.35 * sc, 4.2 * sc);
-        this.spawnRing(_origin, meta.secondaryColor, 0.36, 0.25 * sc, 2.8 * sc);
         for (let i = 0; i < 6; i++) {
           const ang = (i / 6) * Math.PI * 2 + Math.random() * 0.4;
           const spd = (2.8 + Math.random() * 2.5) * sc;

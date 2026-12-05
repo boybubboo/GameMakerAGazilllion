@@ -742,6 +742,9 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
         if (state.rigController) {
           if (cur.animMode === 'rest' || pauseAnimForPaint) {
             state.rigController.resetToRestPose();
+            if (!pauseAnimForPaint) {
+              state.rigController.updateSpeechAnimation(dt, true);
+            }
           } else {
             state.rigController.update(dt, cur.animMode, 1.0);
           }
@@ -972,7 +975,7 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
     const st = studioRef.current;
     if (!st) return;
 
-    const docStructureKey = JSON.stringify({ ...doc, handGrip: undefined });
+    const docStructureKey = JSON.stringify({ ...doc, handGrip: undefined, voiceProfile: undefined });
     if (
       st.built &&
       st.rigController &&
@@ -1031,6 +1034,7 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
         savedAsset?.defaultSlotPresets
       );
       rigCtrl.setBaseHandGrip(doc.handGrip ?? 0.18);
+      rigCtrl.setSpeechOwnerKey('characterMaker_preview');
 
       st.built = built;
       st.skeletonHelper = helper;

@@ -271,6 +271,158 @@ export interface RuntimeEntity {
   cachedFallbackSeatFwd?: number;
   farAnimAccumDt?: number;
   farAnimSkip?: boolean;
+  lastCombatActivityAt?: number;
+  knockdownTimer?: number;
+  lastKnockdownAt?: number;
+}
+
+export interface WeaponCombatProfile {
+  weaponLabel: string;
+  swingDuration: number;
+  recoveryDuration: number;
+  baseDamage: number;
+  reach: number;
+  knockdownBonus: boolean;
+}
+
+export function resolveHeroWeaponCombatProfile(
+  heldDef: {
+    name?: string;
+    toolKind?: string | null;
+    weaponStyle?: string | null;
+    attackPower?: number;
+    weaponRange?: number;
+    handedness?: string;
+  } | null
+): WeaponCombatProfile {
+  if (!heldDef) {
+    return {
+      weaponLabel: 'Unarmed Strike',
+      swingDuration: 0.34,
+      recoveryDuration: 0.24,
+      baseDamage: 1,
+      reach: 1.75,
+      knockdownBonus: false,
+    };
+  }
+  const nm = (heldDef.name ?? '').toLowerCase();
+  const tk = heldDef.toolKind ?? '';
+  const ws = (heldDef.weaponStyle ?? '').toLowerCase();
+  const rawPow = typeof heldDef.attackPower === 'number' && heldDef.attackPower > 0 ? heldDef.attackPower : 0;
+
+  if (
+    tk === 'axe' ||
+    ws === 'heavy' ||
+    heldDef.handedness === 'twoHand' ||
+    /\b(axe|hammer|mace|club|greatsword|halberd|maul|cleaver|warhammer)\b/.test(nm)
+  ) {
+    return {
+      weaponLabel: heldDef.name || 'Heavy Weapon',
+      swingDuration: 0.5,
+      recoveryDuration: 0.66,
+      baseDamage: Math.max(4, rawPow + 2),
+      reach: 2.05,
+      knockdownBonus: true,
+    };
+  }
+
+  if (
+    ws === 'light' ||
+    /\b(dagger|knife|rapier|dirk|stiletto|shortblade|claws)\b/.test(nm)
+  ) {
+    return {
+      weaponLabel: heldDef.name || 'Light Blade',
+      swingDuration: 0.34,
+      recoveryDuration: 0.26,
+      baseDamage: Math.max(2, rawPow),
+      reach: 1.78,
+      knockdownBonus: false,
+    };
+  }
+
+  if (
+    tk === 'shovel' ||
+    tk === 'rake' ||
+    tk === 'hoe' ||
+    tk === 'broom' ||
+    tk === 'wateringCan'
+  ) {
+    return {
+      weaponLabel: heldDef.name || 'Tool',
+      swingDuration: 0.52,
+      recoveryDuration: 0.54,
+      baseDamage: Math.max(1, rawPow || 1),
+      reach: 1.9,
+      knockdownBonus: tk === 'shovel',
+    };
+  }
+
+  // Standard Sword / Cutlass / Spear / Staff
+  return {
+    weaponLabel: heldDef.name || 'Sword',
+    swingDuration: 0.42,
+    recoveryDuration: 0.42,
+    baseDamage: Math.max(3, rawPow + 1),
+    reach: 1.95,
+    knockdownBonus: false,
+  };
+}
+
+export function resolveEnemyWeaponCombatProfile(
+  rt: Pick<RuntimeEntity, 'name' | 'isBoss' | 'baddieRig' | 'monsterAttackPower' | 'monsterAttackCooldown'>,
+  actionCategory: string,
+  actionDirectDamage: number,
+  actionRecoverDuration: number
+): {
+  damage: number;
+  recoverDuration: number;
+  cooldownDuration: number;
+  heavyBlow: boolean;
+} {
+  const nm = (rt.name ?? '').toLowerCase();
+  const wKind = ((rt.baddieRig as { weaponKind?: string } | null)?.weaponKind ?? '').toLowerCase();
+
+  const isHeavyWeapon =
+    rt.isBoss ||
+    actionCategory === 'smash' ||
+    actionCategory === 'charge' ||
+    wKind === 'club' ||
+    wKind === 'axe' ||
+    wKind === 'mace' ||
+    wKind === 'hammer' ||
+    /\b(ogre|troll|brute|golem|giant|dragon|knight|warlord|executioner|hammer|axe|club|mace)\b/.test(nm);
+
+  const isFastLightWeapon =
+    !isHeavyWeapon &&
+    (wKind === 'dagger' ||
+      wKind === 'claw' ||
+      /\b(goblin|bat|imp|spider|wolf|rat|thief|rogue|scout|sprite)\b/.test(nm));
+
+  if (isHeavyWeapon) {
+    return {
+      damage: Math.max(3, rt.monsterAttackPower ?? Math.max(3, actionDirectDamage)),
+      recoverDuration: Math.max(1.05, actionRecoverDuration * 1.25),
+      cooldownDuration: Math.max(1.55, (rt.monsterAttackCooldown ?? 1.55) * 1.15),
+      heavyBlow: true,
+    };
+  }
+
+  if (isFastLightWeapon) {
+    return {
+      damage: Math.max(1, Math.min(2, rt.monsterAttackPower ?? 1)),
+      recoverDuration: Math.max(0.48, actionRecoverDuration * 0.85),
+      cooldownDuration: Math.max(0.88, (rt.monsterAttackCooldown ?? 0.95) * 0.85),
+      heavyBlow: false,
+    };
+  }
+
+  // Standard medium weapon (sword, spear, staff, elemental)
+  return {
+    damage: Math.max(2, rt.monsterAttackPower ?? actionDirectDamage),
+    recoverDuration: Math.max(0.75, actionRecoverDuration),
+    cooldownDuration: Math.max(1.25, rt.monsterAttackCooldown ?? 1.3),
+    heavyBlow: false,
+  };
 }
 
 const VILLAGER_PROP_SLOTS = new Set<string>([

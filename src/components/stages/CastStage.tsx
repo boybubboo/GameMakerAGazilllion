@@ -1426,6 +1426,9 @@ const EntityInspector: React.FC<{
               dialogueText={entity.dialogue}
               voiceConfig={entity.voiceConfig}
               projectChatSettings={chatSettings}
+              speakerName={entity.name}
+              entityKind={entity.kind}
+              isBoss={entity.isBoss}
               compact
               onChange={(nextVoice) =>
                 store.updateEntity(

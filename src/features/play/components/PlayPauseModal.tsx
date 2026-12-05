@@ -1,10 +1,12 @@
 import React from 'react';
+import { Gamepad2 } from 'lucide-react';
 
 export interface PlayPauseModalProps {
   isOpen: boolean;
   isRoguelike: boolean;
   onResume: () => void;
   onOpenWorldMap: () => void;
+  onOpenControllerSettings?: () => void;
   onRestart: () => void;
   onBackToEditor: () => void;
 }
@@ -14,6 +16,7 @@ export const PlayPauseModal: React.FC<PlayPauseModalProps> = ({
   isRoguelike,
   onResume,
   onOpenWorldMap,
+  onOpenControllerSettings,
   onRestart,
   onBackToEditor,
 }) => {
@@ -37,6 +40,16 @@ export const PlayPauseModal: React.FC<PlayPauseModalProps> = ({
         >
           World Map (M)
         </button>
+        {onOpenControllerSettings && (
+          <button
+            type="button"
+            onClick={onOpenControllerSettings}
+            className="w-full py-2.5 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-sm font-bold inline-flex items-center justify-center gap-2"
+          >
+            <Gamepad2 size={16} />
+            <span>Controller Settings</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onRestart}

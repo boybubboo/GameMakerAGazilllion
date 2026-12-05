@@ -1,17 +1,36 @@
 import type {
   AudioClipMeta,
   AudioFadeCurve,
+  GibberishVoiceMood,
   LevelSfxSlot,
   MusicMood,
   SoundEffect,
 } from '../types/maker';
 import { getAudioBlobRecord, getAudioMeta } from './audioVault';
 import { getVoiceBlobRecord } from './voiceVault';
+import {
+  planGibberishUtterance,
+  SpeechVisemeBus,
+  startGibberishAudioSession,
+  type GibberishUtterancePlan,
+  type VoiceInferenceContext,
+} from './gibberishSpeech';
 
 export interface PlayVoiceOptions {
   ownerKey?: string;
   volume?: number;
   playbackRate?: number;
+  interrupt?: boolean;
+  mood?: GibberishVoiceMood;
+  expressiveness?: number;
+  onEnded?: () => void;
+}
+
+export interface PlayGibberishOptions {
+  ownerKey: string;
+  volume?: number;
+  typewriterEnabled?: boolean;
+  typewriterSpeedCps?: number;
   interrupt?: boolean;
   onEnded?: () => void;
 }
@@ -200,11 +219,79 @@ class MakerAudioEngine {
   }
 
   public stopVoice(ownerKey?: string): void {
+    if (ownerKey) {
+      SpeechVisemeBus.stopUtterance(ownerKey);
+    } else {
+      SpeechVisemeBus.stopUtterance();
+    }
     const active = this.activeVoice;
     if (!active) return;
     if (ownerKey && active.ownerKey !== ownerKey) return;
     this.activeVoice = null;
     active.stop();
+  }
+
+  /**
+   * Speaks a line of dialogue using procedural formant gibberish synced to the SpeechVisemeBus.
+   * Even when muted, still drives the silent viseme timeline so talking mouths remain animated.
+   */
+  public playGibberishSpeech(
+    text: string,
+    voiceCtx: VoiceInferenceContext,
+    opts: PlayGibberishOptions
+  ): GibberishUtterancePlan | null {
+    const plan = planGibberishUtterance(text, voiceCtx, {
+      typewriterEnabled: opts.typewriterEnabled,
+      typewriterSpeedCps: opts.typewriterSpeedCps,
+    });
+    if (plan.syllables.length === 0) return null;
+
+    const myToken = ++this.voiceTokenCounter;
+    if (opts.interrupt !== false) {
+      this.stopVoice();
+    } else if (opts.ownerKey) {
+      this.stopVoice(opts.ownerKey);
+    }
+
+    const ctx = this.muted ? null : this.ensureContext();
+    if (!ctx) {
+      // Silent viseme-only fallback (muted or headless)
+      SpeechVisemeBus.startUtterance(opts.ownerKey, plan);
+      const timer = window.setTimeout(() => {
+        if (this.activeVoice?.token === myToken) {
+          this.activeVoice = null;
+        }
+        SpeechVisemeBus.stopUtterance(opts.ownerKey);
+        opts.onEnded?.();
+      }, Math.max(120, Math.round((plan.totalDurationSec + 0.05) * 1000)));
+      this.activeVoice = {
+        ownerKey: opts.ownerKey,
+        token: myToken,
+        stop: () => {
+          window.clearTimeout(timer);
+          SpeechVisemeBus.stopUtterance(opts.ownerKey);
+        },
+      };
+      return plan;
+    }
+
+    const session = startGibberishAudioSession(ctx, plan, {
+      ownerKey: opts.ownerKey,
+      volume: opts.volume ?? 0.92,
+      onEnded: () => {
+        if (this.activeVoice?.token === myToken) {
+          this.activeVoice = null;
+        }
+        opts.onEnded?.();
+      },
+    });
+
+    this.activeVoice = {
+      ownerKey: opts.ownerKey,
+      token: myToken,
+      stop: () => session.stop(),
+    };
+    return plan;
   }
 
   public async playVoiceClip(clipId: string, opts: PlayVoiceOptions = {}): Promise<boolean> {
@@ -246,8 +333,24 @@ class MakerAudioEngine {
       source.playbackRate.value = playbackRate;
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(volume, ctx.currentTime);
-      source.connect(gain);
-      gain.connect(ctx.destination);
+      let analyser: AnalyserNode | null = null;
+      if (opts.ownerKey) {
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.45;
+        source.connect(gain);
+        gain.connect(analyser);
+        analyser.connect(ctx.destination);
+        SpeechVisemeBus.startRecordedEnvelope(
+          opts.ownerKey,
+          analyser,
+          opts.mood && opts.mood !== 'auto' ? opts.mood : 'friendly',
+          opts.expressiveness ?? 1.0
+        );
+      } else {
+        source.connect(gain);
+        gain.connect(ctx.destination);
+      }
 
       let stoppedManually = false;
       const playback: ActiveVoicePlayback = {
@@ -255,6 +358,7 @@ class MakerAudioEngine {
         token: myToken,
         stop: () => {
           stoppedManually = true;
+          if (opts.ownerKey) SpeechVisemeBus.stopUtterance(opts.ownerKey);
           try {
             source.onended = null;
             source.stop();
@@ -263,6 +367,7 @@ class MakerAudioEngine {
           }
           source.disconnect();
           gain.disconnect();
+          analyser?.disconnect();
         },
       };
 
@@ -271,8 +376,10 @@ class MakerAudioEngine {
         if (this.activeVoice?.token === myToken) {
           this.activeVoice = null;
         }
+        if (opts.ownerKey) SpeechVisemeBus.stopUtterance(opts.ownerKey);
         source.disconnect();
         gain.disconnect();
+        analyser?.disconnect();
         if (!stoppedManually) {
           opts.onEnded?.();
         }

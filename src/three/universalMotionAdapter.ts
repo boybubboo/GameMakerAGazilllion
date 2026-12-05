@@ -557,6 +557,9 @@ function createVirtualInstanceWrapper(opts: {
     setRuntimeLogicPreset: (cfg) => {
       controller.setRuntimeLogicPreset(cfg);
     },
+    setSpeechOwnerKey: (ownerKey) => {
+      controller.setSpeechOwnerKey(ownerKey);
+    },
     isDrinkPropVisible: () => controller.isDrinkPropVisible(),
   };
   return instance;

@@ -688,10 +688,10 @@ export function buildVillagePieceMesh(
         ctx.lineWidth = 8;
         ctx.strokeRect(8, 8, w - 16, h - 16);
         ctx.fillStyle = '#F6EBD8';
-        ctx.font = 'bold 48px Georgia, serif';
+        ctx.font = 'bold 40px Georgia, serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText('RIVERHAVEN', w / 2, h * 0.43);
+        ctx.fillText('HANKLIN VILLAGE', w / 2, h * 0.43);
         ctx.fillStyle = '#E8C574';
         ctx.font = '600 22px Georgia, serif';
         ctx.fillText('MARKET & VILLAGE CROSSING', w / 2, h * 0.75);

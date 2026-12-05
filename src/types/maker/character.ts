@@ -821,6 +821,8 @@ export interface CharacterMakerDoc {
   vertexPaintStrokes?: VertexPaintStroke[];
   /** Beard, Mustache, Sideburns & Painted-On Stubble configuration */
   facialHair?: CharacterFacialHairConfig;
+  /** Default procedural gibberish voice profile for Character Maker & NPC speech */
+  voiceProfile?: import('./world').CharacterVoiceProfile;
 }
 
 export type CharacterMouthRecessShape = 'smilingSemiCircle';

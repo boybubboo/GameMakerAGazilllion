@@ -226,6 +226,7 @@ test('attachEquipmentToCustomModel aligns HeroEquip_RightHandAnchor at RightHand
     setWaveOverlay: () => {},
     setDrinkEpisodeDuration: () => {},
     setRuntimeLogicPreset: () => {},
+    setSpeechOwnerKey: () => {},
     isDrinkPropVisible: () => false,
   };
 

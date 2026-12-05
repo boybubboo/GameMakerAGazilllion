@@ -496,7 +496,7 @@ function buildFloatingIslandProject(name: string): GameProject {
   skyIsland.entities = [
     createEntity('npc', 'Skipper the Islander', skipperPt.x, skipperPt.y, {
       dialogue:
-        'Welcome to Floating Island Sanctuary! Follow the lane into Riverhaven Village, cross the Stone Arch Bridge toward Azure Pine Lake and Whispering Lilypond, or wander west into Mirehollow Swamp!',
+        'Welcome to Floating Island Sanctuary! Follow the lane into Hanklin Village, cross the Stone Arch Bridge toward Azure Pine Lake and Whispering Lilypond, or wander west into Mirehollow Swamp!',
       cards: [
         makeCard(
           'playerTalks',
@@ -508,7 +508,7 @@ function buildFloatingIslandProject(name: string): GameProject {
     createEntity('prop', 'Lantern Signpost', entrySignPt.x, entrySignPt.y, {
       propPreset: 'signpost',
       dialogue:
-        'East: Riverhaven, Covered Bridge & Stone Arch Bridge · NE: Azure Pine Lake & Alpine Peaks · SE: Whispering Lilypond · SW: Wildflower Downs & Mirehollow Swamp',
+        'East: Hanklin Village, Covered Bridge & Stone Arch Bridge · NE: Azure Pine Lake & Alpine Peaks · SE: Whispering Lilypond · SW: Wildflower Downs & Mirehollow Swamp',
     }),
     createEntity('prop', 'Cavern Trail Signpost', caveSign.x, caveSign.y, {
       propPreset: 'signpost',
@@ -519,13 +519,13 @@ function buildFloatingIslandProject(name: string): GameProject {
       propPreset: 'signpost',
       rotation: 20,
       dialogue:
-        'Riverhaven Village Ahead · Walk the town square, cross the Covered Bridge or East Stone Arch Bridge, or take the south lane toward Wildflower Downs.',
+        'Hanklin Village Ahead · Walk the town square, cross the Covered Bridge or East Stone Arch Bridge, or take the south lane toward Wildflower Downs.',
     }),
     createEntity('prop', 'Bridgehead Crossroads Signpost', eastBridgeSignPt.x, eastBridgeSignPt.y, {
       propPreset: 'signpost',
       rotation: -38,
       dialogue:
-        'North: Azure Pine Lake & Titanspine Mountain Road · Southeast: Whispering Lilypond & Pondside Cottage · West: Riverhaven Square',
+        'North: Azure Pine Lake & Titanspine Mountain Road · Southeast: Whispering Lilypond & Pondside Cottage · West: Hanklin Village Square',
     }),
     createEntity('prop', 'Lakeside Trail Signpost', lakeForkSignPt.x, lakeForkSignPt.y, {
       propPreset: 'signpost',
@@ -567,7 +567,7 @@ function buildFloatingIslandProject(name: string): GameProject {
       propPreset: 'signpost',
       rotation: 180,
       dialogue:
-        'Titanspine Peak Summit (84m) · Gaze out over Azure Pine Lake, Riverhaven Valley, Wildflower Downs & Mirehollow Swamp!',
+        'Titanspine Peak Summit (84m) · Gaze out over Azure Pine Lake, Hanklin Valley, Wildflower Downs & Mirehollow Swamp!',
     }),
     createEntity('prop', 'East River Stone Arch Bridge', eastStoneBridge.x, eastStoneBridge.y, {
       notes: 'RPG Prop: stoneArchBridge',

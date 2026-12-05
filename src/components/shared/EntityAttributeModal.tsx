@@ -932,6 +932,11 @@ export const EntityAttributeModal: React.FC<{ store: MakerStore }> = ({ store })
                   dialogueText={entity.dialogue}
                   voiceConfig={entity.voiceConfig}
                   projectChatSettings={currentProject.chatSettings}
+                  speakerName={entity.name}
+                  entityKind={entity.kind}
+                  isBoss={entity.isBoss}
+                  presetId={boundAsset?.characterRecipe?.presetId}
+                  characterVoice={boundAsset?.characterRecipe?.voiceProfile}
                   onChange={(nextVoice) =>
                     store.updateEntity(entity.id, 'update dialogue voice', (ent) => ({
                       ...ent,

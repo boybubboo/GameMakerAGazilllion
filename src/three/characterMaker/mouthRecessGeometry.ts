@@ -8,6 +8,28 @@ import {
 
 export const MOUTH_CAVITY_SEAM_ZONE = 95;
 
+export const MOUTH_MORPH_TARGET_NAMES = [
+  'mouthClose',
+  'mouthOpenAh',
+  'mouthRoundOo',
+  'mouthWideEe',
+  'mouthSmile',
+  'mouthSnarl',
+] as const;
+
+export type MouthMorphTargetName = (typeof MOUTH_MORPH_TARGET_NAMES)[number];
+
+export interface MouthMorphMetrics {
+  halfWidth: number;
+  dropHeight: number;
+  openTravel: number;
+  closeTravel: number;
+  safeDepth: number;
+  vCorner: number;
+  effSmile?: number;
+  roundness?: number;
+}
+
 export interface MouthRecessBuildParams {
   mcResult: SdfMarchingCubesResult;
   evaluator: SdfFieldEvaluator;
@@ -1291,6 +1313,168 @@ export function applyMouthRecessToGeometry(params: MouthRecessBuildParams): Mout
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(buf.skinIndices, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(buf.skinWeights, 4));
   geo.setIndex(keptTris);
+
+  // 9b. Generate 6 smooth, localized relative GPU morph targets for real-time speech lip-sync
+  const finalVertCount = buf.positions.length / 3;
+  const dClose = new Float32Array(finalVertCount * 3);
+  const dOpenAh = new Float32Array(finalVertCount * 3);
+  const dRoundOo = new Float32Array(finalVertCount * 3);
+  const dWideEe = new Float32Array(finalVertCount * 3);
+  const dSmile = new Float32Array(finalVertCount * 3);
+  const dSnarl = new Float32Array(finalVertCount * 3);
+
+  const openTravel = THREE.MathUtils.clamp(Math.max(dropH * 1.15, 0.024), 0.018, 0.056);
+  const closeTravel = dropH * 0.96;
+  const lipSpanU = Math.max(0.014, halfW);
+  const lipSpanV = Math.max(0.012, dropH);
+  const uLimit = lipSpanU * 1.95 + 0.024;
+  const vTopLimit = loop.vCorner + lipSpanV * 0.95 + 0.024;
+  const vBotLimit = loop.vCorner - lipSpanV * 2.15 - 0.032;
+  const nMinLimit = -(centerSafeDepth + 0.028);
+  const nMaxLimit = 0.06;
+
+  const writeDelta = (arr: Float32Array, idx3: number, du: number, dv: number, dn: number) => {
+    arr[idx3] = U.x * du + V.x * dv + N.x * dn;
+    arr[idx3 + 1] = U.y * du + V.y * dv + N.y * dn;
+    arr[idx3 + 2] = U.z * du + V.z * dv + N.z * dn;
+  };
+
+  for (let vi = 0; vi < finalVertCount; vi++) {
+    const domBone = buf.skinIndices[vi * 4];
+    if (excludedLimbBones.has(domBone)) continue;
+
+    const { u, v, nDist } = localUV(vi);
+    const absU = Math.abs(u);
+    if (absU > uLimit || v > vTopLimit || v < vBotLimit || nDist < nMinLimit || nDist > nMaxLimit) {
+      continue;
+    }
+
+    const tU = THREE.MathUtils.clamp(u / lipSpanU, -1, 1);
+    const absT = Math.abs(tU);
+    const vTop = loop.vCorner - loop.effSmile * (1 - tU * tU);
+    const vBot =
+      loop.vCorner -
+      dropH * Math.pow(Math.max(0, 1 - Math.pow(absT, loop.roundness)), 1 / loop.roundness);
+    const vMid = 0.5 * (vTop + vBot);
+    const localGap = Math.max(0.001, vTop - vBot);
+
+    const curvedN = nDist + (u * u * 1.3 + v * v * 0.65);
+    const frontMask = THREE.MathUtils.smoothstep(nDist, nMinLimit, -centerSafeDepth * 0.85);
+    const lipDepthWeight =
+      frontMask * THREE.MathUtils.lerp(0.18, 1.0, THREE.MathUtils.smoothstep(curvedN, -centerSafeDepth, -sharpDrop * 0.25));
+    if (lipDepthWeight <= 1e-5) continue;
+
+    const uMaskBroad = 1 - THREE.MathUtils.smoothstep(absU, lipSpanU * 0.72, uLimit);
+    const uMaskLip = 1 - THREE.MathUtils.smoothstep(absU, lipSpanU * 0.82, lipSpanU * 1.48 + 0.012);
+    const archNorm = Math.min(1, absU / (lipSpanU * 1.08));
+    const archCenter = Math.max(0, 1 - archNorm * archNorm);
+
+    const splitHalf = Math.max(0.0035, localGap * 0.42);
+    const lowerSide = 1 - THREE.MathUtils.smoothstep(v, vMid - splitHalf, vMid + splitHalf);
+    const upperSide = 1 - lowerSide;
+
+    const upperVertFade = 1 - THREE.MathUtils.smoothstep(v, vTop + 0.004, vTopLimit);
+    const lowerVertFade = 1 - THREE.MathUtils.smoothstep(-v, -(vBot - 0.006), -vBotLimit);
+    const lipBandVert = upperSide * upperVertFade + lowerSide * lowerVertFade;
+
+    const cornerU =
+      THREE.MathUtils.smoothstep(absU, lipSpanU * 0.22, lipSpanU * 0.88) *
+      (1 - THREE.MathUtils.smoothstep(absU, lipSpanU * 1.05, uLimit));
+    const cornerV =
+      1 - THREE.MathUtils.smoothstep(Math.abs(v - loop.vCorner), dropH * 0.55 + 0.008, dropH * 1.35 + 0.024);
+    const cornerMask = cornerU * cornerV * lipDepthWeight;
+    const signU = u >= 0 ? 1 : -1;
+
+    const idx3 = vi * 3;
+
+    // 1. mouthClose: draw lower lip cleanly up to upper lip & slightly dip upper lip
+    const closeLowerDv =
+      lowerSide * lowerVertFade * uMaskLip * lipDepthWeight * (localGap * 0.84 + 0.0012 * archCenter);
+    const closeUpperDv = -upperSide * upperVertFade * uMaskLip * lipDepthWeight * (localGap * 0.22);
+    const closeDn = lipBandVert * archCenter * uMaskLip * lipDepthWeight * 0.0014;
+    writeDelta(dClose, idx3, 0, closeLowerDv + closeUpperDv, closeDn);
+
+    // 2. mouthOpenAh: hinge lower lip/chin downward & lift upper lip along natural jaw & lip arch
+    const lowerJawW = lowerSide * lowerVertFade * uMaskBroad * lipDepthWeight;
+    const openLowerDv = -lowerJawW * openTravel * (0.45 + 0.55 * archCenter);
+    const openLowerDn = -lowerJawW * openTravel * 0.16 * (0.4 + 0.6 * archCenter);
+    const openUpperDv =
+      upperSide * upperVertFade * uMaskLip * lipDepthWeight * (openTravel * (0.06 + 0.18 * archCenter));
+    const openDu = -signU * cornerMask * lipSpanU * 0.08;
+    writeDelta(dOpenAh, idx3, openDu, openLowerDv + openUpperDv, openLowerDn);
+
+    // 3. mouthRoundOo: purse corners inward, puff outer lips forward, round vertical opening
+    const ooWeight = lipBandVert * uMaskBroad * lipDepthWeight;
+    const ooDu = -u * 0.34 * ooWeight;
+    const ooPuckerAmt = Math.min(0.012, Math.max(0.006, lipSpanU * 0.19));
+    const ooFrontSurface = THREE.MathUtils.smoothstep(curvedN, -sharpDrop * 2.5, -sharpDrop * 0.2);
+    const ooDn = ooPuckerAmt * (0.35 + 0.65 * archCenter) * lipBandVert * uMaskLip * ooFrontSurface;
+    const ooDv =
+      (upperSide * upperVertFade * 0.16 - lowerSide * lowerVertFade * 0.38) *
+      openTravel *
+      archCenter *
+      uMaskLip *
+      lipDepthWeight;
+    writeDelta(dRoundOo, idx3, ooDu, ooDv, ooDn);
+
+    // 4. mouthWideEe: stretch corners wide horizontally & lift upper lip slightly
+    const eeDu = signU * cornerMask * lipSpanU * 0.24;
+    const eeDn = -cornerMask * lipSpanU * 0.06;
+    const eeDv =
+      (upperSide * upperVertFade * 0.18 + lowerSide * lowerVertFade * 0.12) *
+      lipSpanV *
+      archCenter *
+      uMaskLip *
+      lipDepthWeight;
+    writeDelta(dWideEe, idx3, eeDu, eeDv, eeDn);
+
+    // 5. mouthSmile: lift mouth corners up and back along cheek curve
+    const smileLift = Math.min(0.018, Math.max(0.0085, lipSpanU * 0.26));
+    const smileDv = cornerMask * smileLift;
+    const smileDu = signU * cornerMask * lipSpanU * 0.14;
+    const smileDn = -cornerMask * lipSpanU * 0.08;
+    writeDelta(dSmile, idx3, smileDu, smileDv, smileDn);
+
+    // 6. mouthSnarl: pull corners down, flare upper lip around canines, tense lower lip down
+    const canineU =
+      THREE.MathUtils.smoothstep(absU, lipSpanU * 0.1, lipSpanU * 0.42) *
+      (1 - THREE.MathUtils.smoothstep(absU, lipSpanU * 0.65, lipSpanU * 1.15));
+    const snarlFlareW = upperSide * upperVertFade * canineU * lipDepthWeight;
+    const snarlDrop = Math.min(0.016, Math.max(0.008, lipSpanU * 0.22));
+    const snarlDv =
+      -cornerMask * snarlDrop +
+      snarlFlareW * (openTravel * 0.36) -
+      lowerSide * lowerVertFade * archCenter * uMaskLip * lipDepthWeight * (openTravel * 0.22);
+    const snarlDn = snarlFlareW * 0.0065;
+    const snarlDu = signU * cornerMask * lipSpanU * 0.08;
+    writeDelta(dSnarl, idx3, snarlDu, snarlDv, snarlDn);
+  }
+
+  const morphBuffers: Array<[MouthMorphTargetName, Float32Array]> = [
+    ['mouthClose', dClose],
+    ['mouthOpenAh', dOpenAh],
+    ['mouthRoundOo', dRoundOo],
+    ['mouthWideEe', dWideEe],
+    ['mouthSmile', dSmile],
+    ['mouthSnarl', dSnarl],
+  ];
+  geo.morphAttributes.position = morphBuffers.map(([name, arr]) => {
+    const attr = new THREE.Float32BufferAttribute(arr, 3);
+    attr.name = name;
+    return attr;
+  });
+  geo.morphTargetsRelative = true;
+  geo.userData.mouthMetrics = {
+    halfWidth: halfW,
+    dropHeight: dropH,
+    openTravel,
+    closeTravel,
+    safeDepth: centerSafeDepth,
+    vCorner: loop.vCorner,
+    effSmile: loop.effSmile,
+    roundness: loop.roundness,
+  } satisfies MouthMorphMetrics;
+
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
 

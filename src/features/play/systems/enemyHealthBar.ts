@@ -366,59 +366,150 @@ export interface RpgVisualFxItem {
   maxLife: number;
   expandSpeed: number;
   spinSpeed: number;
+  ghostMat?: THREE.MeshBasicMaterial;
+  attachedShells?: {
+    parent: THREE.Object3D;
+    shell: THREE.Object3D;
+    isSkinned: boolean;
+    baseScaleX: number;
+    baseScaleY: number;
+    baseScaleZ: number;
+  }[];
+}
+
+/**
+ * Spawns an unobtrusive, animated translucent yellow ghost shape of the victim's 3D body
+ * that follows their live pose/recoil and softly glows & fades out when struck.
+ */
+export function spawnVictimHitGhost(
+  list: RpgVisualFxItem[],
+  victimRoot: THREE.Object3D | null | undefined,
+  colorHex = '#FACC15'
+): void {
+  if (!victimRoot) return;
+
+  // Remove any existing active ghost shells on this victim first so hits re-trigger cleanly
+  for (let i = list.length - 1; i >= 0; i--) {
+    const existing = list[i];
+    if (existing.attachedShells && existing.attachedShells.length > 0) {
+      const belongsToVictim = existing.attachedShells.some((s) => {
+        let cur: THREE.Object3D | null = s.parent;
+        while (cur) {
+          if (cur === victimRoot) return true;
+          cur = cur.parent;
+        }
+        return false;
+      });
+      if (belongsToVictim) {
+        for (const s of existing.attachedShells) {
+          s.parent.remove(s.shell);
+        }
+        existing.ghostMat?.dispose();
+        list.splice(i, 1);
+      }
+    }
+  }
+
+  const ghostMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  const attachedShells: NonNullable<RpgVisualFxItem['attachedShells']> = [];
+  const sourceMeshes: THREE.Mesh[] = [];
+
+  victimRoot.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    if (!node.visible || !node.geometry) return;
+    if (node.name === '__hitGhostShell') return;
+    const nm = (node.name || '').toLowerCase();
+    if (
+      nm.includes('shadow') ||
+      nm.includes('slash') ||
+      nm.includes('hp') ||
+      nm.includes('health') ||
+      nm.includes('ring') ||
+      nm.includes('telegraph') ||
+      nm.includes('ui')
+    ) {
+      return;
+    }
+    if (node.geometry instanceof THREE.RingGeometry) return;
+    sourceMeshes.push(node);
+  });
+
+  for (const src of sourceMeshes) {
+    if (attachedShells.length >= 28) break;
+    if (src instanceof THREE.SkinnedMesh && src.skeleton) {
+      const parent = src.parent ?? victimRoot;
+      const shell = new THREE.SkinnedMesh(src.geometry, ghostMat);
+      shell.name = '__hitGhostShell';
+      shell.frustumCulled = false;
+      shell.renderOrder = (src.renderOrder || 0) + 1;
+      shell.position.copy(src.position);
+      shell.quaternion.copy(src.quaternion);
+      shell.scale.copy(src.scale).multiplyScalar(1.035);
+      try {
+        shell.bind(src.skeleton, src.bindMatrix);
+      } catch {
+        // Fallback if skeleton bind fails
+      }
+      parent.add(shell);
+      attachedShells.push({
+        parent,
+        shell,
+        isSkinned: true,
+        baseScaleX: src.scale.x,
+        baseScaleY: src.scale.y,
+        baseScaleZ: src.scale.z,
+      });
+    } else {
+      const shell = new THREE.Mesh(src.geometry, ghostMat);
+      shell.name = '__hitGhostShell';
+      shell.frustumCulled = false;
+      shell.renderOrder = (src.renderOrder || 0) + 1;
+      shell.scale.setScalar(1.045);
+      src.add(shell);
+      attachedShells.push({
+        parent: src,
+        shell,
+        isSkinned: false,
+        baseScaleX: 1,
+        baseScaleY: 1,
+        baseScaleZ: 1,
+      });
+    }
+  }
+
+  if (attachedShells.length === 0) {
+    ghostMat.dispose();
+    return;
+  }
+
+  list.push({
+    group: new THREE.Group(),
+    life: 0.28,
+    maxLife: 0.28,
+    expandSpeed: 0.065,
+    spinSpeed: 0,
+    ghostMat,
+    attachedShells,
+  });
 }
 
 export function spawnRpgSwordSlashArc(
-  scene: THREE.Scene,
-  list: RpgVisualFxItem[],
-  x: number,
-  y: number,
-  z: number,
-  yaw: number,
-  colorHex = '#F59E0B'
+  _scene: THREE.Scene,
+  _list: RpgVisualFxItem[],
+  _x: number,
+  _y: number,
+  _z: number,
+  _yaw: number,
+  _colorHex = '#F59E0B'
 ): void {
-  const group = new THREE.Group();
-  group.position.set(x + Math.sin(yaw) * 0.85, y + 0.95, z + Math.cos(yaw) * 0.85);
-  group.rotation.y = yaw;
-
-  const arcMat = new THREE.MeshBasicMaterial({
-    color: colorHex,
-    transparent: true,
-    opacity: 0.92,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const crescent = new THREE.Mesh(
-    new THREE.RingGeometry(0.65, 1.38, 22, 1, -Math.PI * 0.45, Math.PI * 0.9),
-    arcMat
-  );
-  crescent.rotation.x = Math.PI / 2;
-  crescent.rotation.z = -Math.PI / 2;
-
-  const coreMat = new THREE.MeshBasicMaterial({
-    color: '#FEF08A',
-    transparent: true,
-    opacity: 0.95,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const innerArc = new THREE.Mesh(
-    new THREE.RingGeometry(0.88, 1.16, 20, 1, -Math.PI * 0.4, Math.PI * 0.8),
-    coreMat
-  );
-  innerArc.rotation.x = Math.PI / 2;
-  innerArc.rotation.z = -Math.PI / 2;
-  innerArc.position.y = 0.02;
-
-  group.add(crescent, innerArc);
-  scene.add(group);
-  list.push({
-    group,
-    life: 0.26,
-    maxLife: 0.26,
-    expandSpeed: 2.8,
-    spinSpeed: 4.5,
-  });
+  // Removed yellow glowing impact circle in favor of spawnVictimHitGhost on the struck victim's body
 }
 
 export function spawnRpgMagicZapBeam(
@@ -430,7 +521,7 @@ export function spawnRpgMagicZapBeam(
   toX: number,
   toY: number,
   toZ: number,
-  colorHex = '#A855F7'
+  _colorHex = '#A855F7'
 ): void {
   const group = new THREE.Group();
   const segments = 6;
@@ -453,13 +544,6 @@ export function spawnRpgMagicZapBeam(
     opacity: 0.96,
     depthWrite: false,
   });
-  const glowMat = new THREE.MeshBasicMaterial({
-    color: colorHex,
-    transparent: true,
-    opacity: 0.85,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
 
   for (let i = 0; i < segments; i++) {
     const p0 = pts[i];
@@ -475,12 +559,6 @@ export function spawnRpgMagicZapBeam(
     group.add(segMesh);
   }
 
-  // Arcane impact ring at target
-  const impactRing = new THREE.Mesh(new THREE.RingGeometry(0.45, 1.25, 24), glowMat);
-  impactRing.rotation.x = -Math.PI / 2;
-  impactRing.position.set(toX, toY - 0.7, toZ);
-  group.add(impactRing);
-
   scene.add(group);
   list.push({
     group,
@@ -492,32 +570,13 @@ export function spawnRpgMagicZapBeam(
 }
 
 export function spawnRpgOgreThrowWave(
-  scene: THREE.Scene,
-  list: RpgVisualFxItem[],
-  x: number,
-  y: number,
-  z: number
+  _scene: THREE.Scene,
+  _list: RpgVisualFxItem[],
+  _x: number,
+  _y: number,
+  _z: number
 ): void {
-  const group = new THREE.Group();
-  group.position.set(x, y + 0.15, z);
-  const ringMat = new THREE.MeshBasicMaterial({
-    color: '#EF4444',
-    transparent: true,
-    opacity: 0.88,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.7, 1.65, 28), ringMat);
-  ring.rotation.x = -Math.PI / 2;
-  group.add(ring);
-  scene.add(group);
-  list.push({
-    group,
-    life: 0.42,
-    maxLife: 0.42,
-    expandSpeed: 4.6,
-    spinSpeed: 2.2,
-  });
+  // Removed expanding ground ring on impact in favor of victim body ghost glow
 }
 
 export function buildRpgArrowProjectileMesh(yaw: number): THREE.Mesh {
@@ -558,18 +617,40 @@ export function updateRpgVisualFx(
     const fx = list[i];
     fx.life -= dt;
     if (fx.life <= 0) {
-      scene.remove(fx.group);
-      fx.group.traverse((c) => {
-        if (c instanceof THREE.Mesh) {
-          c.geometry.dispose();
-          if (Array.isArray(c.material)) c.material.forEach((m) => m.dispose());
-          else c.material.dispose();
+      if (fx.attachedShells) {
+        for (const s of fx.attachedShells) {
+          s.parent.remove(s.shell);
         }
-      });
+        fx.ghostMat?.dispose();
+      } else {
+        scene.remove(fx.group);
+        fx.group.traverse((c) => {
+          if (c instanceof THREE.Mesh) {
+            if (!c.userData?.sharedGeometry) {
+              c.geometry.dispose();
+            }
+            if (Array.isArray(c.material)) c.material.forEach((m) => m.dispose());
+            else c.material.dispose();
+          }
+        });
+      }
       list.splice(i, 1);
       continue;
     }
-    const frac = fx.life / fx.maxLife;
+    const frac = Math.max(0, fx.life / fx.maxLife);
+    if (fx.attachedShells && fx.ghostMat) {
+      // Smooth unobtrusive yellow body ghost glow that gently expands and fades out
+      const inflate = 1.032 + (1 - frac) * fx.expandSpeed;
+      fx.ghostMat.opacity = Math.sin(frac * Math.PI * 0.5) * 0.44;
+      for (const s of fx.attachedShells) {
+        s.shell.scale.set(
+          s.baseScaleX * inflate,
+          s.baseScaleY * inflate,
+          s.baseScaleZ * inflate
+        );
+      }
+      continue;
+    }
     if (fx.expandSpeed > 0) {
       const s = 1 + (1 - frac) * fx.expandSpeed;
       fx.group.scale.setScalar(s);
