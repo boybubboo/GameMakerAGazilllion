@@ -2324,11 +2324,12 @@ function populateOrganicSdfPasturePig(root: THREE.Group, entity: LevelEntity): T
   skinnedMesh.castShadow = true;
   skinnedMesh.receiveShadow = true;
   skinnedMesh.frustumCulled = false;
-
-  const skeleton = new THREE.Skeleton([bodyBone, headBone, tailBone]);
   root.add(skinnedMesh);
+
   root.updateMatrixWorld(true);
-  skinnedMesh.bind(skeleton, new THREE.Matrix4());
+  const skeleton = new THREE.Skeleton([bodyBone, headBone, tailBone]);
+  skeleton.calculateInverses();
+  skinnedMesh.bind(skeleton);
 
   // Subtle organic size variation (some chubby adults, some smaller piglets)
   const sizeScale = seedHash % 5 === 0 ? 0.82 : 0.96 + (seedHash % 4) * 0.045;
@@ -2579,7 +2580,7 @@ function getOrBuildOrganicSdfCowGeometry(variant: SdfCowVariant): THREE.BufferGe
     }
   );
 
-  // Symmetrical nostrils, gentle drooping ears & curved horns
+  // Symmetrical nostrils, organic eye sockets, gentle drooping ears & curved horns
   for (const side of [-1, 1] as const) {
     // Carved nostril dimple
     prims.push({
@@ -2592,6 +2593,20 @@ function getOrBuildOrganicSdfCowGeometry(variant: SdfCowVariant): THREE.BufferGe
       endRadius: 0.022,
       curvature: 0,
       color: nostrilDark,
+      boneA: 1,
+    });
+    // Organic eye socket dimple
+    prims.push({
+      kind: 'ellipsoid',
+      op: 'sub',
+      a: [side * 0.155, 0.975, 0.845],
+      b: [0.034, 0.034, 0.026],
+      startRadius: 0.03,
+      midRadius: 0.03,
+      endRadius: 0.03,
+      curvature: 0,
+      blendScale: 0.18,
+      color: baseCol,
       boneA: 1,
     });
     // Drooping gentle ear
@@ -2804,11 +2819,12 @@ function populateOrganicSdfPastureCow(root: THREE.Group, entity: LevelEntity): T
   skinnedMesh.castShadow = true;
   skinnedMesh.receiveShadow = true;
   skinnedMesh.frustumCulled = false;
-
-  const skeleton = new THREE.Skeleton([bodyBone, headBone, tailBone]);
   root.add(skinnedMesh);
+
   root.updateMatrixWorld(true);
-  skinnedMesh.bind(skeleton, new THREE.Matrix4());
+  const skeleton = new THREE.Skeleton([bodyBone, headBone, tailBone]);
+  skeleton.calculateInverses();
+  skinnedMesh.bind(skeleton);
 
   const sizeScale = seedHash % 6 === 0 ? 0.88 : 0.97 + (seedHash % 4) * 0.04;
   root.scale.multiplyScalar(sizeScale);

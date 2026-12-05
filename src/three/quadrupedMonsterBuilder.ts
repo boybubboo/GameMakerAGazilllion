@@ -780,10 +780,11 @@ export function buildQuadrupedMonsterMesh(
   skinnedMesh.receiveShadow = true;
   skinnedMesh.frustumCulled = false;
 
-  const skeleton = new THREE.Skeleton(bones);
   root.add(skinnedMesh);
   root.updateMatrixWorld(true);
-  skinnedMesh.bind(skeleton, new THREE.Matrix4());
+  const skeleton = new THREE.Skeleton(bones);
+  skeleton.calculateInverses();
+  skinnedMesh.bind(skeleton);
 
   // 3D Physical contour-flowing fur and plumage coat
   buildMonsterSurfaceCoat(

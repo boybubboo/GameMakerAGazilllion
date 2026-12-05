@@ -629,12 +629,11 @@ export function buildMonsterSurfaceCoat(
     furSkinnedMesh.name = 'MonsterFurSkinnedMesh';
     furSkinnedMesh.castShadow = false;
     furSkinnedMesh.receiveShadow = true;
-    furSkinnedMesh.frustumCulled = false;
-    furSkinnedMesh.bind(skeleton, new THREE.Matrix4());
+    root.add(furSkinnedMesh);
+    furSkinnedMesh.bind(skeleton);
     furSkinnedMesh.onBeforeRender = () => {
       furUniforms.uTime.value = performance.now() * 0.001;
     };
-    root.add(furSkinnedMesh);
   }
 }
 
