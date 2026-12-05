@@ -753,6 +753,76 @@ export const CoatTab: React.FC<CoatTabProps> = ({
                             </div>
                           )}
 
+                          {/* Back Hair Length & Placement */}
+                          {hairCfg.layout !== 'mane' && (
+                            <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                                  Back Hair (Length &amp; Placement)
+                                </span>
+                                {(hairCfg.backLength !== undefined ||
+                                  Math.abs(hairCfg.backOffsetY ?? 0) > 0.001 ||
+                                  Math.abs(hairCfg.backOffsetZ ?? 0) > 0.001 ||
+                                  Math.abs((hairCfg.backWidth ?? 1) - 1) > 0.01) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      patchHairConfig(
+                                        {
+                                          backLength: undefined,
+                                          backOffsetY: 0,
+                                          backOffsetZ: 0,
+                                          backWidth: 1.0,
+                                        },
+                                        true
+                                      )
+                                    }
+                                    className="text-[10px] font-extrabold text-[#7C5CFF] hover:underline"
+                                  >
+                                    Reset Back
+                                  </button>
+                                )}
+                              </div>
+                              {renderSliderRow(
+                                'Back Hair Length (Short ↔ Long)',
+                                hairCfg.backLength ?? activeSideCfg.length,
+                                0.18,
+                                2.4,
+                                0.04,
+                                (val) => patchHairConfig({ backLength: val }),
+                                '×'
+                              )}
+                              {renderSliderRow(
+                                'Back Placement Vertical (Down ↔ Up)',
+                                hairCfg.backOffsetY ?? 0,
+                                -0.14,
+                                0.14,
+                                0.004,
+                                (val) => patchHairConfig({ backOffsetY: val }),
+                                'm'
+                              )}
+                              {renderSliderRow(
+                                'Back Placement Depth (Back ↔ Front)',
+                                hairCfg.backOffsetZ ?? 0,
+                                -0.14,
+                                0.14,
+                                0.004,
+                                (val) => patchHairConfig({ backOffsetZ: val }),
+                                'm'
+                              )}
+                              {isSideBasedLayout &&
+                                renderSliderRow(
+                                  'Back Coverage Width (Narrow ↔ Wide)',
+                                  hairCfg.backWidth ?? 1.0,
+                                  0.45,
+                                  1.65,
+                                  0.04,
+                                  (val) => patchHairConfig({ backWidth: val }),
+                                  '×'
+                                )}
+                            </div>
+                          )}
+
                           {/* Hair Details & Attachments */}
                           <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
                             <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">

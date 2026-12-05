@@ -3,6 +3,7 @@ import type {
   CharacterBeakStyle,
   CharacterBrowRidgeSculptConfig,
   CharacterBrowRidgeSideConfig,
+  CharacterEarStyle,
   CharacterEyebrowSculptConfig,
   CharacterEyebrowSideConfig,
   CharacterEyeSculptConfig,
@@ -15,8 +16,11 @@ import type {
   CharacterHeadSegmentProfile,
   CharacterLimbProfile,
   CharacterMakerDoc,
+  CharacterMouthRecessConfig,
   CharacterMouthSculptConfig,
   CharacterMouthSideConfig,
+  CharacterMouthTeethConfig,
+  CharacterMouthTongueConfig,
   CharacterMuzzleConfig,
   CharacterMuzzlePresetId,
   CharacterSpikesConfig,
@@ -167,6 +171,44 @@ export function getBeakPresetDefaults(style: CharacterBeakStyle): {
         beakColor: '#F5A623',
         beakLowerColor: '#E08E1B',
       };
+  }
+}
+
+export interface EarPresetShapeDefaults {
+  earBaseScale: number;
+  earTipScale: number;
+  earLengthScale: number;
+  earPointiness: number;
+}
+
+export function getEarPresetShapeDefaults(style: CharacterEarStyle): EarPresetShapeDefaults {
+  switch (style) {
+    case 'human':
+      return { earBaseScale: 0.92, earTipScale: 1.24, earLengthScale: 0.96, earPointiness: 0.0 };
+    case 'squirrelRound':
+      return { earBaseScale: 0.96, earTipScale: 1.28, earLengthScale: 1.0, earPointiness: 0.0 };
+    case 'elfPointed':
+      return { earBaseScale: 0.95, earTipScale: 1.15, earLengthScale: 1.12, earPointiness: 0.76 };
+    case 'catFoxTriangle':
+      return { earBaseScale: 1.04, earTipScale: 1.10, earLengthScale: 1.04, earPointiness: 0.78 };
+    case 'animalPerk':
+      return { earBaseScale: 1.02, earTipScale: 1.12, earLengthScale: 1.02, earPointiness: 0.72 };
+    case 'rabbitLong':
+      return { earBaseScale: 0.88, earTipScale: 1.22, earLengthScale: 1.05, earPointiness: 0.24 };
+    case 'rabbitFloppy':
+      return { earBaseScale: 0.85, earTipScale: 1.30, earLengthScale: 1.05, earPointiness: 0.06 };
+    case 'dogFloppy':
+    case 'floppy':
+      return { earBaseScale: 0.90, earTipScale: 1.26, earLengthScale: 1.02, earPointiness: 0.05 };
+    case 'horsePerked':
+      return { earBaseScale: 0.92, earTipScale: 1.04, earLengthScale: 1.0, earPointiness: 0.56 };
+    case 'bat':
+    case 'fin':
+      return { earBaseScale: 0.96, earTipScale: 1.22, earLengthScale: 1.08, earPointiness: 0.68 };
+    case 'antennae':
+    case 'none':
+    default:
+      return { earBaseScale: 1.0, earTipScale: 1.0, earLengthScale: 1.0, earPointiness: 0.0 };
   }
 }
 
@@ -375,298 +417,385 @@ export function createHairPresetConfig(style: CharacterHairStyle): CharacterHair
         { partGap: 0.01, detailStyle: 'none' }
       );
     case 'buzzFade':
-      return makeSym({
-        skinHug: 0.002,
-        fullness: 0.92,
-        flatness: 0.58,
-        length: 0.28,
-        spikiness: 0.05,
-        puffiness: 0.42,
-        puffScale: 0.56,
-        flare: -0.25,
-        bangsDrop: 0.22,
-      }, { partGap: 0.002 });
+      return makeSym(
+        {
+          skinHug: 0.004,
+          fullness: 1.48,
+          flatness: 0.78,
+          length: 0.34,
+          spikiness: 0.05,
+          puffiness: 0.56,
+          puffScale: 0.92,
+          flare: -0.22,
+          bangsDrop: 0.28,
+        },
+        { partGap: 0.004, backLength: 0.62, backOffsetZ: 0.014, backWidth: 0.88 }
+      );
     case 'shortCrop':
-      return makeSym({
-        skinHug: 0.009,
-        fullness: 1.06,
-        flatness: 0.88,
-        length: 0.46,
-        spikiness: 0.14,
-        puffiness: 0.1,
-        flare: -0.18,
-        bangsDrop: 0.44,
-      }, { partGap: 0.006 });
-    case 'sidePart': {
-      const left = createDefaultHairSideConfig({
-        skinHug: 0.011,
-        fullness: 1.12,
-        flatness: 0.94,
-        length: 0.54,
-        spikiness: 0.1,
-        puffiness: 0.06,
-        flare: 0.08,
-        bangsDrop: 0.52,
-      });
-      const right = createDefaultHairSideConfig({
-        skinHug: 0.004,
-        fullness: 0.86,
-        flatness: 0.72,
-        length: 0.42,
-        spikiness: 0.08,
-        puffiness: 0.04,
-        flare: -0.22,
-        bangsDrop: 0.22,
-      });
-      return {
-        layout: 'partedSides',
-        partGap: 0.012,
-        partShift: -0.042,
-        mirrorSides: false,
-        left,
-        right,
-        detailStyle: 'none',
-        detailScale: 1.0,
-        detailCurl: 0.7,
-        detailOffsetY: 0,
-      };
-    }
+      return makeSym(
+        {
+          skinHug: 0.01,
+          fullness: 1.72,
+          flatness: 1.22,
+          length: 0.54,
+          spikiness: 0.14,
+          puffiness: 0.45,
+          puffScale: 1.15,
+          flare: -0.14,
+          bangsDrop: 0.68,
+        },
+        { partGap: 0.008, backLength: 0.96, backOffsetZ: 0.016, backWidth: 0.84 }
+      );
+    case 'sidePart':
+      return makeSym(
+        {
+          skinHug: 0.011,
+          fullness: 1.88,
+          flatness: 1.35,
+          length: 0.72,
+          spikiness: 0.1,
+          puffiness: 0.72,
+          puffScale: 1.32,
+          scale: 1.01,
+          flare: 0.08,
+          bangsDrop: 1.0,
+        },
+        {
+          partGap: 0.012,
+          partShift: -0.042,
+          backLength: 1.26,
+          backOffsetZ: 0.016,
+          backWidth: 0.77,
+        }
+      );
     case 'pompadour':
       return makeSym(
         {
-          skinHug: 0.008,
-          fullness: 0.98,
-          flatness: 0.82,
-          length: 0.45,
+          skinHug: 0.009,
+          fullness: 1.68,
+          flatness: 1.18,
+          length: 0.58,
           spikiness: 0.08,
-          puffiness: 0.05,
-          flare: -0.2,
-          bangsDrop: 0.08,
+          puffiness: 0.36,
+          puffScale: 1.1,
+          flare: -0.16,
+          bangsDrop: 0.12,
         },
-        { partGap: 0.004, detailStyle: 'pompCrest', detailScale: 1.05 }
+        {
+          partGap: 0.004,
+          detailStyle: 'pompCrest',
+          detailScale: 1.08,
+          backLength: 1.04,
+          backOffsetZ: 0.016,
+          backWidth: 0.82,
+        }
       );
     case 'messySpiky':
       return makeSym(
         {
           skinHug: 0.012,
-          fullness: 1.02,
-          flatness: 1.18,
-          length: 0.58,
+          fullness: 1.66,
+          flatness: 1.36,
+          length: 0.66,
           spikiness: 0.82,
-          puffiness: 0.1,
+          puffiness: 0.35,
+          puffScale: 1.14,
           flare: 0.45,
-          bangsDrop: 0.52,
+          bangsDrop: 0.64,
         },
-        { layout: 'spikySides', partGap: 0.006 }
+        { layout: 'spikySides', partGap: 0.006, backLength: 1.08, backOffsetZ: 0.016, backWidth: 0.86 }
       );
     case 'undercut':
       return makeSym(
         {
-          skinHug: 0.008,
-          fullness: 1.0,
-          flatness: 1.22,
-          length: 0.48,
+          skinHug: 0.009,
+          fullness: 1.64,
+          flatness: 1.38,
+          length: 0.58,
           spikiness: 0.44,
-          puffiness: 0.06,
+          puffiness: 0.32,
+          puffScale: 1.1,
           flare: 0.18,
-          bangsDrop: 0.42,
+          bangsDrop: 0.54,
         },
-        { layout: 'spikySides', partGap: 0.008, partShift: -0.022 }
+        {
+          layout: 'spikySides',
+          partGap: 0.008,
+          partShift: -0.022,
+          backLength: 0.92,
+          backOffsetZ: 0.016,
+          backWidth: 0.78,
+        }
       );
     case 'surferCurtains':
       return makeSym(
         {
           skinHug: 0.012,
-          fullness: 1.08,
-          flatness: 1.02,
-          length: 0.96,
+          fullness: 1.76,
+          flatness: 1.26,
+          length: 1.02,
           spikiness: 0.12,
-          puffiness: 0.12,
-          flare: 0.24,
-          bangsDrop: 0.68,
+          puffiness: 0.48,
+          puffScale: 1.22,
+          flare: 0.22,
+          bangsDrop: 0.82,
         },
-        { partGap: 0.02 }
+        { partGap: 0.02, backLength: 1.32, backOffsetZ: 0.016, backWidth: 0.86 }
       );
     case 'longStraight':
       return makeSym(
         {
-          skinHug: 0.01,
-          fullness: 1.08,
-          flatness: 0.96,
-          length: 1.65,
+          skinHug: 0.011,
+          fullness: 1.78,
+          flatness: 1.26,
+          length: 1.62,
           spikiness: 0.06,
-          puffiness: 0.05,
-          flare: -0.05,
-          bangsDrop: 0.46,
+          puffiness: 0.36,
+          puffScale: 1.18,
+          flare: -0.04,
+          bangsDrop: 0.64,
         },
-        { partGap: 0.012 }
+        { partGap: 0.012, backLength: 1.68, backOffsetZ: 0.016, backWidth: 0.94 }
       );
     case 'longEndCurls':
       return makeSym(
         {
           skinHug: 0.012,
-          fullness: 1.1,
-          flatness: 1.0,
+          fullness: 1.82,
+          flatness: 1.28,
           length: 1.52,
           spikiness: 0.02,
-          puffiness: 0.16,
-          puffScale: 0.85,
-          flare: 0.12,
-          bangsDrop: 0.48,
+          puffiness: 0.46,
+          puffScale: 1.18,
+          flare: 0.14,
+          bangsDrop: 0.66,
         },
-        { partGap: 0.012, detailStyle: 'endCurls', detailScale: 1.08, detailCurl: 1.05 }
+        {
+          partGap: 0.012,
+          detailStyle: 'endCurls',
+          detailScale: 1.1,
+          detailCurl: 1.05,
+          backLength: 1.6,
+          backOffsetZ: 0.016,
+          backWidth: 0.92,
+        }
       );
     case 'bobCut':
       return makeSym(
         {
-          skinHug: 0.01,
-          fullness: 1.08,
-          flatness: 0.94,
-          length: 0.82,
+          skinHug: 0.011,
+          fullness: 1.76,
+          flatness: 1.24,
+          length: 0.86,
           spikiness: 0.04,
-          puffiness: 0.08,
-          flare: -0.44,
-          bangsDrop: 0.56,
+          puffiness: 0.42,
+          puffScale: 1.18,
+          flare: -0.42,
+          bangsDrop: 0.72,
         },
-        { partGap: 0.012 }
+        { partGap: 0.012, backLength: 1.06, backOffsetZ: 0.016, backWidth: 0.88 }
       );
     case 'bobFlip':
       return makeSym(
         {
           skinHug: 0.012,
-          fullness: 1.08,
-          flatness: 0.96,
-          length: 0.84,
+          fullness: 1.76,
+          flatness: 1.26,
+          length: 0.88,
           spikiness: 0.04,
-          puffiness: 0.1,
-          flare: 0.52,
-          bangsDrop: 0.5,
+          puffiness: 0.42,
+          puffScale: 1.18,
+          flare: 0.48,
+          bangsDrop: 0.66,
         },
-        { partGap: 0.014, detailStyle: 'bobFlip', detailScale: 1.05, detailCurl: 1.0 }
+        {
+          partGap: 0.014,
+          detailStyle: 'bobFlip',
+          detailScale: 1.05,
+          detailCurl: 1.0,
+          backLength: 1.08,
+          backOffsetZ: 0.016,
+          backWidth: 0.88,
+        }
       );
     case 'wavyShoulder':
       return makeSym(
         {
           skinHug: 0.012,
-          fullness: 1.12,
-          flatness: 1.04,
-          length: 1.24,
+          fullness: 1.82,
+          flatness: 1.32,
+          length: 1.28,
           spikiness: 0.04,
-          puffiness: 0.4,
-          puffScale: 0.86,
+          puffiness: 0.56,
+          puffScale: 1.2,
           flare: 0.24,
-          bangsDrop: 0.48,
+          bangsDrop: 0.64,
         },
-        { partGap: 0.014, detailStyle: 'endCurls', detailScale: 0.82, detailCurl: 0.68 }
+        {
+          partGap: 0.014,
+          detailStyle: 'endCurls',
+          detailScale: 0.84,
+          detailCurl: 0.68,
+          backLength: 1.44,
+          backOffsetZ: 0.016,
+          backWidth: 0.92,
+        }
       );
     case 'twinPigtails':
       return makeSym(
         {
-          skinHug: 0.002,
-          fullness: 0.92,
-          flatness: 0.86,
-          length: 0.6,
+          skinHug: 0.004,
+          fullness: 1.58,
+          flatness: 1.16,
+          length: 0.68,
           spikiness: 0.08,
-          puffiness: 0.1,
-          flare: -0.15,
-          bangsDrop: 0.6,
+          puffiness: 0.42,
+          puffScale: 1.12,
+          flare: -0.12,
+          bangsDrop: 0.74,
         },
-        { partGap: 0.018, detailStyle: 'pigtails', detailScale: 1.05, detailCurl: 0.78 }
+        {
+          partGap: 0.016,
+          detailStyle: 'pigtails',
+          detailScale: 1.08,
+          detailCurl: 0.78,
+          backLength: 0.98,
+          backOffsetZ: 0.015,
+          backWidth: 0.84,
+        }
       );
     case 'highBun':
       return makeSym(
         {
-          skinHug: -0.004,
-          fullness: 0.9,
-          flatness: 0.76,
-          length: 0.5,
+          skinHug: -0.002,
+          fullness: 1.54,
+          flatness: 1.08,
+          length: 0.58,
           spikiness: 0.04,
-          puffiness: 0.08,
-          flare: -0.35,
-          bangsDrop: 0.34,
+          puffiness: 0.34,
+          puffScale: 1.06,
+          flare: -0.32,
+          bangsDrop: 0.52,
         },
-        { partGap: 0.006, detailStyle: 'highBun', detailScale: 1.08 }
+        {
+          partGap: 0.006,
+          detailStyle: 'highBun',
+          detailScale: 1.1,
+          backLength: 0.92,
+          backOffsetZ: 0.015,
+          backWidth: 0.84,
+        }
       );
     case 'braidedCrown':
       return makeSym(
         {
-          skinHug: 0.002,
-          fullness: 0.96,
-          flatness: 0.86,
-          length: 0.68,
+          skinHug: 0.004,
+          fullness: 1.64,
+          flatness: 1.18,
+          length: 0.76,
           spikiness: 0.04,
-          puffiness: 0.22,
-          flare: -0.15,
-          bangsDrop: 0.4,
+          puffiness: 0.44,
+          puffScale: 1.12,
+          flare: -0.14,
+          bangsDrop: 0.56,
         },
-        { partGap: 0.012, detailStyle: 'braidPlait', detailScale: 1.0 }
+        {
+          partGap: 0.012,
+          detailStyle: 'braidPlait',
+          detailScale: 1.04,
+          backLength: 1.08,
+          backOffsetZ: 0.016,
+          backWidth: 0.88,
+        }
       );
     case 'ponytail':
       return makeSym(
         {
-          skinHug: -0.004,
-          fullness: 0.94,
-          flatness: 0.8,
-          length: 0.56,
+          skinHug: -0.002,
+          fullness: 1.58,
+          flatness: 1.12,
+          length: 0.64,
           spikiness: 0.06,
-          puffiness: 0.08,
-          flare: -0.32,
-          bangsDrop: 0.42,
+          puffiness: 0.36,
+          puffScale: 1.08,
+          flare: -0.28,
+          bangsDrop: 0.58,
         },
-        { partGap: 0.008, detailStyle: 'ponytail', detailScale: 1.05, detailCurl: 0.6 }
+        {
+          partGap: 0.008,
+          detailStyle: 'ponytail',
+          detailScale: 1.08,
+          detailCurl: 0.62,
+          backLength: 1.04,
+          backOffsetZ: 0.015,
+          backWidth: 0.84,
+        }
       );
     case 'curlyAfro':
       return makeSym(
         {
           skinHug: 0.018,
-          fullness: 1.16,
-          flatness: 1.18,
-          length: 0.92,
+          fullness: 1.72,
+          flatness: 1.32,
+          length: 0.98,
           spikiness: 0.0,
           puffiness: 1.0,
-          puffScale: 1.0,
+          puffScale: 1.18,
           flare: 0.2,
-          bangsDrop: 0.3,
+          bangsDrop: 0.36,
         },
-        { layout: 'afroSides', partGap: 0.004 }
+        {
+          layout: 'afroSides',
+          partGap: 0.004,
+          backLength: 1.18,
+          backOffsetZ: 0.016,
+          backWidth: 1.02,
+        }
       );
     case 'spikyTufts':
       return makeSym(
         {
-          skinHug: 0.004,
-          fullness: 0.95,
-          flatness: 1.25,
-          length: 0.46,
-          spikiness: 0.95,
-          puffiness: 0.0,
-          flare: 0.55,
-          bangsDrop: 0.36,
+          skinHug: 0.006,
+          fullness: 1.62,
+          flatness: 1.4,
+          length: 0.54,
+          spikiness: 0.92,
+          puffiness: 0.22,
+          puffScale: 1.08,
+          flare: 0.52,
+          bangsDrop: 0.52,
         },
-        { layout: 'spikySides', partGap: 0.004 }
+        {
+          layout: 'spikySides',
+          partGap: 0.004,
+          backLength: 0.98,
+          backOffsetZ: 0.015,
+          backWidth: 0.86,
+        }
       );
     case 'mohawk':
       return makeSym(
         {
           skinHug: -0.005,
-          fullness: 0.95,
+          fullness: 1.25,
           flatness: 1.38,
-          length: 0.55,
+          length: 0.58,
           spikiness: 0.9,
-          puffiness: 0.05,
+          puffiness: 0.08,
           flare: 0.15,
           bangsDrop: 0.25,
         },
-        { layout: 'crest', partGap: 0.0 }
+        { layout: 'crest', partGap: 0.0, backLength: 0.88, backOffsetZ: 0.01 }
       );
     case 'curlSwirl':
       return makeSym(
         {
           skinHug: 0.002,
-          fullness: 1.0,
+          fullness: 1.22,
           flatness: 1.15,
-          length: 0.45,
+          length: 0.48,
           spikiness: 0.05,
-          puffiness: 0.3,
+          puffiness: 0.35,
           flare: 0.2,
           bangsDrop: 0.4,
         },
@@ -676,16 +805,16 @@ export function createHairPresetConfig(style: CharacterHairStyle): CharacterHair
       return makeSym(
         {
           skinHug: 0.032,
-          fullness: 1.38,
-          flatness: 0.72,
-          length: 0.72,
+          fullness: 1.65,
+          flatness: 0.86,
+          length: 0.74,
           spikiness: 0.0,
-          puffiness: 0.28,
-          puffScale: 1.1,
+          puffiness: 0.38,
+          puffScale: 1.18,
           flare: 0.65,
-          bangsDrop: 0.78,
+          bangsDrop: 0.82,
         },
-        { partGap: 0.002 }
+        { partGap: 0.002, backLength: 0.92, backOffsetZ: 0.012, backWidth: 0.95 }
       );
     case 'horseMane':
       return makeSym(
@@ -1109,6 +1238,73 @@ export function createDefaultAddonConfig(): CharacterAddonConfig {
   };
 }
 
+export function createDefaultMouthTongueConfig(): CharacterMouthTongueConfig {
+  return {
+    enabled: true,
+    style: 'rounded',
+    width: 0.76,
+    length: 0.92,
+    thickness: 0.95,
+    tipCurlDeg: 8,
+    centerGroove: 0.38,
+    tipRoundness: 1.0,
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0,
+    pitchDeg: -4,
+    yawDeg: 0,
+    color: '#E86F8E',
+    backColor: '#9E2E4D',
+  };
+}
+
+export function createDefaultMouthTeethConfig(): CharacterMouthTeethConfig {
+  return {
+    enabled: true,
+    style: 'roundedTeeth',
+    archMode: 'upperOnly',
+    toothCount: 6,
+    widthScale: 0.92,
+    heightScale: 1.0,
+    thickness: 1.0,
+    pointiness: 0.14,
+    gapSpacing: 0.14,
+    curveMatch: 0.9,
+    jawGap: 0,
+    offsetX: 0,
+    offsetY: 0,
+    offsetZ: 0,
+    pitchDeg: 0,
+    color: '#F7F5EE',
+    gumTintColor: '#E5BEB8',
+  };
+}
+
+export function createDefaultMouthRecessConfig(): CharacterMouthRecessConfig {
+  return {
+    enabled: false,
+    shape: 'smilingSemiCircle',
+    width: 0.048,
+    height: 0.036,
+    depth: 0.044,
+    smileCurve: 0.006,
+    roundness: 2.0,
+    cornerSharpness: 0.88,
+    lipBevel: 0.0045,
+    lipPuff: 0.0014,
+    edgeSharpness: 0.9,
+    offsetY: 0,
+    offsetX: 0,
+    offsetZ: 0,
+    tiltDeg: 0,
+    lipColor: '#C26A6A',
+    lipTint: 0.32,
+    cavityColor: '#19070D',
+    tongue: createDefaultMouthTongueConfig(),
+    teeth: createDefaultMouthTeethConfig(),
+  };
+}
+
 export function resolveCharacterExtras(doc: CharacterMakerDoc): ResolvedCharacterExtras {
   let muzzle: CharacterMuzzleConfig;
   if (doc.muzzle && doc.muzzle.segments?.length === 5) {
@@ -1139,14 +1335,20 @@ export function resolveCharacterExtras(doc: CharacterMakerDoc): ResolvedCharacte
   const beakStyle: CharacterBeakStyle =
     doc.beakStyle ?? (doc.mouthStyle === 'beak' ? 'songbird' : 'none');
   const beakDefaults = getBeakPresetDefaults(beakStyle === 'none' ? 'songbird' : beakStyle);
+  const earShapeDefaults = getEarPresetShapeDefaults(doc.earStyle);
 
   return {
     muzzle,
     shoulderHeightOffset: doc.shoulderHeightOffset ?? 0,
     headHeightOffset: doc.headHeightOffset ?? 0,
+    earBaseScale: doc.earBaseScale ?? earShapeDefaults.earBaseScale,
+    earTipScale: doc.earTipScale ?? earShapeDefaults.earTipScale,
+    earLengthScale: doc.earLengthScale ?? earShapeDefaults.earLengthScale,
+    earPointiness: doc.earPointiness ?? earShapeDefaults.earPointiness,
     earOffsetX: doc.earOffsetX ?? 0,
     earOffsetY: doc.earOffsetY ?? 0,
     earOffsetZ: doc.earOffsetZ ?? 0,
+    handGrip: Math.max(0, Math.min(1, doc.handGrip ?? 0.18)),
     beakStyle,
     beakLength: doc.beakLength ?? beakDefaults.beakLength,
     beakWidth: doc.beakWidth ?? beakDefaults.beakWidth,
@@ -1184,6 +1386,18 @@ export function resolveCharacterExtras(doc: CharacterMakerDoc): ResolvedCharacte
     mouthOffsetZ: doc.mouthOffsetZ ?? 0.0,
     mouthTiltDeg: doc.mouthTiltDeg ?? 0.0,
     mouthRecessEnabled: doc.mouthRecessEnabled ?? false,
+    mouthRecess: {
+      ...createDefaultMouthRecessConfig(),
+      ...(doc.mouthRecess ?? {}),
+      tongue: {
+        ...createDefaultMouthTongueConfig(),
+        ...(doc.mouthRecess?.tongue ?? {}),
+      },
+      teeth: {
+        ...createDefaultMouthTeethConfig(),
+        ...(doc.mouthRecess?.teeth ?? {}),
+      },
+    },
     mouthTongueEnabled: doc.mouthTongueEnabled ?? true,
     mouthTongueColor: doc.mouthTongueColor ?? '#F472B6',
     mouthTeethStyle: doc.mouthTeethStyle ?? 'none',
@@ -1459,6 +1673,7 @@ export function createDefaultCharacterDoc(): CharacterMakerDoc {
     handStyle: 'fingers5',
     handScale: 1.0,
     fingerSpread: 0.45,
+    handGrip: 0.18,
     footStyle: 'biped',
     footScale: 1.0,
 

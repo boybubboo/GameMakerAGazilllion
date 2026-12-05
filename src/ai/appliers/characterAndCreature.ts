@@ -286,7 +286,7 @@ export function sanitizeCharacterMakerResult(
     ...baseAddons,
     eyewear: oneOf<CharacterEyewearStyle>(
       rawAddons.eyewear,
-      ['none', 'roundGlasses', 'goggles', 'cyberVisor', 'monocle'],
+      ['none', 'classicGlasses', 'roundGlasses', 'goggles', 'cyberVisor', 'monocle'],
       baseAddons.eyewear
     ),
     eyewearColor: hexColor(rawAddons.eyewearColor, baseAddons.eyewearColor),
@@ -565,6 +565,26 @@ export function sanitizeCharacterMakerResult(
       base.earStyle
     ),
     earSize: num(raw.earSize, base.earSize, 0.4, 1.8),
+    ...(raw.earBaseScale !== undefined
+      ? { earBaseScale: num(raw.earBaseScale, 1.0, 0.4, 1.9) }
+      : base.earBaseScale !== undefined
+        ? { earBaseScale: base.earBaseScale }
+        : {}),
+    ...(raw.earTipScale !== undefined
+      ? { earTipScale: num(raw.earTipScale, 1.0, 0.4, 2.1) }
+      : base.earTipScale !== undefined
+        ? { earTipScale: base.earTipScale }
+        : {}),
+    ...(raw.earLengthScale !== undefined
+      ? { earLengthScale: num(raw.earLengthScale, 1.0, 0.45, 1.85) }
+      : base.earLengthScale !== undefined
+        ? { earLengthScale: base.earLengthScale }
+        : {}),
+    ...(raw.earPointiness !== undefined
+      ? { earPointiness: num(raw.earPointiness, 0.0, 0, 1) }
+      : base.earPointiness !== undefined
+        ? { earPointiness: base.earPointiness }
+        : {}),
     earOffsetX: num(raw.earOffsetX, base.earOffsetX ?? 0, -0.09, 0.09),
     earOffsetY: num(raw.earOffsetY, base.earOffsetY ?? 0, -0.14, 0.14),
     earOffsetZ: num(raw.earOffsetZ, base.earOffsetZ ?? 0, -0.09, 0.09),
@@ -576,6 +596,7 @@ export function sanitizeCharacterMakerResult(
       typeof raw.innerEarEnabled === 'boolean'
         ? raw.innerEarEnabled
         : (base.innerEarEnabled ?? true),
+    innerEarScale: num(raw.innerEarScale, base.innerEarScale ?? 0.74, 0.25, 1.15),
     innerEarDepth: num(raw.innerEarDepth, base.innerEarDepth ?? 0.42, 0, 1),
     innerEarColor:
       typeof raw.innerEarColor === 'string'

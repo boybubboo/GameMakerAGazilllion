@@ -221,28 +221,39 @@ export function isFloatingIslandTemplateLevel(
 }
 
 const NON_HUMANOID_CREATURE_NAME_RE =
-  /\b(crab|slime|golem|spider|wolf|dragon|bat|ghost|skeleton|chicken|hen|rooster|chick|cow|pig|piglet|horse|bird|owl|fox|duck|bear|turtle|rabbit|frog)\b/i;
+  /\b(crab|slime|golem|spider|wolf|dragon|drake|bat|ghost|skeleton|chicken|hen|rooster|chick|cow|pig|piglet|horse|bird|owl|pigeon|crow|raven|seagull|swan|eagle|hawk|sparrow|fox|duck|duckling|bear|cub|turtle|tortoise|rabbit|frog|toad|squirrel|badger|mole|rat|porcupine|vulture|skunk|sheep|lamb|goat|deer|stag|boar|cat|kitten|dog|puppy|lizard|snake|fish|shark|whale|octopus|butterfly|moth|ogre|troll|orc|goblin|demon|imp|wraith|shade|hydra|wyvern|serpent|scorpion|beetle|wasp|bee|kraken|yeti|drone|robot|bot|mech|turret|android|cyborg|droid|monster|creature)\b/i;
+
+function shadeHexColor(hex: string, lightDelta: number): string {
+  const c = new THREE.Color(hex);
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  c.setHSL(
+    hsl.h,
+    THREE.MathUtils.clamp(hsl.s + (lightDelta < 0 ? 0.05 : -0.02), 0, 1),
+    THREE.MathUtils.clamp(hsl.l + lightDelta, 0.04, 0.96)
+  );
+  return `#${c.getHexString()}`;
+}
 
 export function shouldUseFloatingIslandHumanoidForEntity(
   entity: LevelEntity,
-  level?: GameLevel | null,
-  project?: GameProject | null
+  _level?: GameLevel | null,
+  _project?: GameProject | null
 ): boolean {
-  if (!isFloatingIslandTemplateLevel(level, project)) return false;
   if (entity.customAssetId || entity.monsterConfig || entity.creatureType) return false;
-  if (entity.isBoss || entity.isBuddy) return false;
-  if (entity.kind === 'npc') return true;
-  if (entity.kind === 'baddie') {
-    return !NON_HUMANOID_CREATURE_NAME_RE.test(entity.name);
+  if (entity.isBoss || entity.notes?.includes('RPG Boss:')) return false;
+  if (NON_HUMANOID_CREATURE_NAME_RE.test(entity.name)) return false;
+  if (entity.isBuddy) {
+    return Boolean(entity.notes?.includes('RPG Companion:'));
   }
-  return false;
+  return entity.kind === 'npc' || entity.kind === 'baddie';
 }
 
 /**
- * Curated profiles for Floating Island named NPCs, humanoid enemies, Riverhaven villagers,
- * and indoor tavern/forge workers. Every character derives its base skeletal proportions
- * from the user's saved Standard Humanoid while contrasting genders, builds, hairstyles,
- * facial hair (clean-shaven / mustache-only / bearded), outfits, and weapons.
+ * Curated profiles for Floating Island and starter template named NPCs, companions,
+ * humanoid enemies, Riverhaven/Oakhollow villagers, and indoor tavern/forge workers.
+ * Every character derives its base skeletal proportions from the user's Standard Humanoid
+ * while contrasting genders, builds, skin tones, hairstyles, facial hair, outfits, and weapons.
  */
 export const FLOATING_ISLAND_HUMANOID_PROFILES: Record<string, HumanoidCastProfile> = {
   // ---- Main Floating Island Named NPCs ----
@@ -755,17 +766,340 @@ export const FLOATING_ISLAND_HUMANOID_PROFILES: Record<string, HumanoidCastProfi
   patron_5: {
     key: 'patron_5',
     gender: 'female',
-    hairStyle: 'highBun',
-    hairColor: '#292524',
-    skinColor: '#ECC1A2',
+    hairStyle: 'wavyShoulder',
+    hairColor: '#9A3412',
+    skinColor: '#E9B994',
     shirtColor: '#991B1B',
-    pantsColor: '#312E81',
-    eyeColor: '#DC2626',
-    lipColor: '#C25568',
+    pantsColor: '#292524',
+    eyeColor: '#B45309',
+    lipColor: '#BF4E62',
+    heightScale: 0.94,
+    skirtStyle: 'none',
+  },
+  // ---- Cross-Template Named Characters (Castle, RPG, Quest, Dungeon, Dojo, Platformer, Bog Witch) ----
+  'morgana the bog witch': {
+    key: 'npc_morgana',
+    gender: 'female',
+    hairStyle: 'longStraight',
+    hairColor: '#1E1B2E',
+    skinColor: '#EBD0BD',
+    shirtColor: '#4C1D95',
+    bellyColor: '#3B0764',
+    pantsColor: '#1E1B2E',
+    bootColor: '#18181B',
+    eyeColor: '#A855F7',
+    lipColor: '#881337',
     heightScale: 0.96,
+    skirtStyle: 'midiPleated',
+    skirtColor: '#3B0764',
+    skirtTrimColor: '#C084FC',
+    bodyGear: 'cape',
+    bodyGearColor: '#311042',
+    bodyGearAccentColor: '#A855F7',
+  },
+  'mira the merchant': {
+    key: 'tpl_mira_merchant',
+    gender: 'female',
+    hairStyle: 'braidedCrown',
+    hairColor: '#7C3E24',
+    skinColor: '#D99B72',
+    shirtColor: '#7E22CE',
+    bellyColor: '#6B21A8',
+    pantsColor: '#312E81',
+    bootColor: '#3E2723',
+    eyeColor: '#0D9488',
+    lipColor: '#B85068',
+    heightScale: 0.95,
     skirtStyle: 'peasantSkirt',
-    skirtColor: '#7F1D1D',
+    skirtColor: '#581C87',
     skirtTrimColor: '#FDE68A',
+    apronColor: '#F5EFE2',
+  },
+  'mayor elm': {
+    key: 'tpl_mayor_elm',
+    gender: 'female',
+    hairStyle: 'bobCut',
+    hairColor: '#6B4C3B',
+    skinColor: '#F2C7A8',
+    shirtColor: '#15803D',
+    bellyColor: '#166534',
+    pantsColor: '#334155',
+    bootColor: '#292524',
+    eyeColor: '#2563EB',
+    lipColor: '#BE5D6E',
+    heightScale: 0.96,
+    skirtStyle: 'midiPleated',
+    skirtColor: '#166534',
+    skirtTrimColor: '#FEF3C7',
+    eyewear: 'roundGlasses',
+  },
+  scholar: {
+    key: 'tpl_scholar',
+    gender: 'male',
+    hairStyle: 'sidePart',
+    hairColor: '#9CA3AF',
+    skinColor: '#ECC1A0',
+    shirtColor: '#4338CA',
+    bellyColor: '#3730A3',
+    pantsColor: '#1E293B',
+    bootColor: '#292524',
+    eyeColor: '#475569',
+    heightScale: 1.01,
+    facialHair: { mustache: 'walrus', beard: 'none', sideburns: 'shortNeat', stubble: 'none' },
+    eyewear: 'roundGlasses',
+    bodyGear: 'cape',
+    bodyGearColor: '#312E81',
+    bodyGearAccentColor: '#FBBF24',
+  },
+  master: {
+    key: 'tpl_dojo_master',
+    gender: 'male',
+    hairStyle: 'highBun',
+    hairColor: '#D1D5DB',
+    skinColor: '#EBC09D',
+    shirtColor: '#991B1B',
+    bellyColor: '#7F1D1D',
+    pantsColor: '#1F2937',
+    bootColor: '#1C1917',
+    eyeColor: '#334155',
+    heightScale: 1.02,
+    facialHair: { mustache: 'classicStraight', beard: 'vanDyke', sideburns: 'none', stubble: 'none' },
+    bodyGear: 'scarf',
+    bodyGearColor: '#F59E0B',
+  },
+  skipper: {
+    key: 'tpl_skipper',
+    gender: 'male',
+    hairStyle: 'surferCurtains',
+    hairColor: '#5C3A21',
+    skinColor: '#EBB990',
+    shirtColor: '#0F766E',
+    bellyColor: '#115E59',
+    pantsColor: '#D6C7A9',
+    bootColor: '#4A3222',
+    eyeColor: '#0EA5E9',
+    heightScale: 1.0,
+    facialHair: { mustache: 'none', beard: 'none', sideburns: 'none', stubble: 'none' },
+    bodyGear: 'scarf',
+    bodyGearColor: '#F59E0B',
+    bodyGearAccentColor: '#FEF3C7',
+  },
+  'bram the innkeeper': {
+    key: 'tpl_bram_innkeeper',
+    gender: 'male',
+    hairStyle: 'sidePart',
+    hairColor: '#4B2C18',
+    skinColor: '#F0C09B',
+    shirtColor: '#B45309',
+    bellyColor: '#92400E',
+    pantsColor: '#3E2E24',
+    bootColor: '#29201B',
+    eyeColor: '#15803D',
+    heightScale: 1.04,
+    shoulderMult: 1.08,
+    waistMult: 1.06,
+    facialHair: { mustache: 'handlebar', beard: 'none', sideburns: 'shortNeat', stubble: 'none' },
+    apronColor: '#F5EFE2',
+  },
+  guard: {
+    key: 'tpl_guard',
+    gender: 'male',
+    hairStyle: 'shortCrop',
+    hairColor: '#292524',
+    skinColor: '#E2AE88',
+    shirtColor: '#475569',
+    bellyColor: '#334155',
+    pantsColor: '#1E293B',
+    bootColor: '#18181B',
+    eyeColor: '#DC2626',
+    heightScale: 1.04,
+    shoulderMult: 1.08,
+    facialHair: { mustache: 'chevron', beard: 'none', sideburns: 'shortNeat', stubble: 'fiveOClock', stubbleOpacity: 0.35 },
+    bodyGear: 'pauldrons',
+    bodyGearColor: '#64748B',
+    bodyGearAccentColor: '#EF4444',
+    weapon: 'sword',
+  },
+  bandit: {
+    key: 'tpl_bandit',
+    gender: 'male',
+    hairStyle: 'messySpiky',
+    hairColor: '#1F2937',
+    skinColor: '#D69E76',
+    shirtColor: '#7F1D1D',
+    bellyColor: '#450A0A',
+    pantsColor: '#292524',
+    bootColor: '#1C1917',
+    eyeColor: '#EA580C',
+    heightScale: 1.03,
+    facialHair: { mustache: 'none', beard: 'none', sideburns: 'pointed', stubble: 'fiveOClock', stubbleOpacity: 0.4 },
+    bodyGear: 'scarf',
+    bodyGearColor: '#991B1B',
+    weapon: 'dagger',
+  },
+  'bandit raider': {
+    key: 'rpg_bandit_raider',
+    gender: 'male',
+    hairStyle: 'messySpiky',
+    hairColor: '#3B2314',
+    skinColor: '#E0AA83',
+    shirtColor: '#991B1B',
+    bellyColor: '#7F1D1D',
+    pantsColor: '#292524',
+    bootColor: '#1C1917',
+    eyeColor: '#DC2626',
+    heightScale: 1.04,
+    shoulderMult: 1.08,
+    facialHair: { mustache: 'chevron', beard: 'none', sideburns: 'pointed', stubble: 'none' },
+    bodyGear: 'pauldrons',
+    bodyGearColor: '#44403C',
+    bodyGearAccentColor: '#EF4444',
+    weapon: 'axe',
+  },
+  'dark forest cultist': {
+    key: 'rpg_cultist',
+    gender: 'female',
+    hairStyle: 'longStraight',
+    hairColor: '#1E1B2E',
+    skinColor: '#EBC2A8',
+    shirtColor: '#5B21B6',
+    bellyColor: '#4C1D95',
+    pantsColor: '#1E1B2E',
+    bootColor: '#181420',
+    eyeColor: '#A855F7',
+    lipColor: '#881337',
+    heightScale: 0.95,
+    skirtStyle: 'rogueTunic',
+    skirtColor: '#4C1D95',
+    skirtTrimColor: '#C084FC',
+    bodyGear: 'cape',
+    bodyGearColor: '#3B0764',
+    weapon: 'dagger',
+  },
+  'cave tunnel sentry': {
+    key: 'rpg_cave_sentry',
+    gender: 'male',
+    hairStyle: 'undercut',
+    hairColor: '#1E1B18',
+    skinColor: '#C68B62',
+    shirtColor: '#3730A3',
+    bellyColor: '#312E81',
+    pantsColor: '#1E293B',
+    bootColor: '#111827',
+    eyeColor: '#38BDF8',
+    heightScale: 1.05,
+    shoulderMult: 1.08,
+    facialHair: { mustache: 'none', beard: 'none', sideburns: 'none', stubble: 'none' },
+    bodyGear: 'pauldrons',
+    bodyGearColor: '#475569',
+    bodyGearAccentColor: '#818CF8',
+    weapon: 'sword',
+  },
+  'sir alden (companion knight)': {
+    key: 'rpg_comp_alden',
+    gender: 'male',
+    hairStyle: 'pompadour',
+    hairColor: '#4A2E1B',
+    skinColor: '#F2C6A0',
+    shirtColor: '#2563EB',
+    bellyColor: '#1D4ED8',
+    pantsColor: '#334155',
+    bootColor: '#1E293B',
+    eyeColor: '#2563EB',
+    heightScale: 1.03,
+    shoulderMult: 1.06,
+    facialHair: { mustache: 'none', beard: 'none', sideburns: 'shortNeat', stubble: 'none' },
+    bodyGear: 'pauldrons',
+    bodyGearColor: '#94A3B8',
+    bodyGearAccentColor: '#FBBF24',
+    weapon: 'sword',
+  },
+  'lyra (companion mage)': {
+    key: 'rpg_comp_lyra',
+    gender: 'female',
+    hairStyle: 'wavyShoulder',
+    hairColor: '#7C3E24',
+    skinColor: '#F5CCB0',
+    shirtColor: '#7E22CE',
+    bellyColor: '#6B21A8',
+    pantsColor: '#312E81',
+    bootColor: '#29201B',
+    eyeColor: '#A855F7',
+    lipColor: '#C45B72',
+    heightScale: 0.95,
+    skirtStyle: 'aLineDress',
+    skirtColor: '#6B21A8',
+    skirtTrimColor: '#FDE68A',
+    bodyGear: 'scarf',
+    bodyGearColor: '#C084FC',
+  },
+  'rowan (companion ranger)': {
+    key: 'rpg_comp_rowan',
+    gender: 'female',
+    hairStyle: 'ponytail',
+    hairColor: '#B45309',
+    skinColor: '#D89B74',
+    shirtColor: '#059669',
+    bellyColor: '#047857',
+    pantsColor: '#3F2E21',
+    bootColor: '#29201B',
+    eyeColor: '#10B981',
+    lipColor: '#B85D6E',
+    heightScale: 0.95,
+    skirtStyle: 'rogueTunic',
+    skirtColor: '#065F46',
+    skirtTrimColor: '#FEF3C7',
+    bodyGear: 'quiver',
+    bodyGearColor: '#78350F',
+    bodyGearAccentColor: '#34D399',
+  },
+  'miller gareth (village peddler)': {
+    key: 'rpg_miller_gareth',
+    gender: 'male',
+    hairStyle: 'shortCrop',
+    hairColor: '#6B4226',
+    skinColor: '#EEBE9B',
+    shirtColor: '#B45309',
+    bellyColor: '#92400E',
+    pantsColor: '#44352B',
+    bootColor: '#3B2F2F',
+    eyeColor: '#0D9488',
+    heightScale: 1.02,
+    facialHair: { mustache: 'chevron', beard: 'none', sideburns: 'shortNeat', stubble: 'none' },
+    apronColor: '#F3ECE0',
+  },
+  'elspeth (village weaver)': {
+    key: 'rpg_elspeth_weaver',
+    gender: 'female',
+    hairStyle: 'longEndCurls',
+    hairColor: '#422C1D',
+    skinColor: '#C98A5B',
+    shirtColor: '#15803D',
+    bellyColor: '#166534',
+    pantsColor: '#3E4C3A',
+    bootColor: '#29201B',
+    eyeColor: '#16A34A',
+    lipColor: '#A94F64',
+    heightScale: 0.94,
+    skirtStyle: 'peasantSkirt',
+    skirtColor: '#166534',
+    skirtTrimColor: '#FEF3C7',
+  },
+  'old toma (bridge watchman)': {
+    key: 'rpg_old_toma',
+    gender: 'male',
+    hairStyle: 'sidePart',
+    hairColor: '#D1D5DB',
+    skinColor: '#E5B28C',
+    shirtColor: '#475569',
+    bellyColor: '#334155',
+    pantsColor: '#1F2937',
+    bootColor: '#1C1917',
+    eyeColor: '#0284C7',
+    heightScale: 1.0,
+    facialHair: { mustache: 'walrus', beard: 'shortBoxed', sideburns: 'connectedFull', stubble: 'none' },
+    bodyGear: 'scarf',
+    bodyGearColor: '#B45309',
   },
 };
 
@@ -777,6 +1111,7 @@ const FALLBACK_FEMALE_POOL: Omit<HumanoidCastProfile, 'key'>[] = [
     skinColor: '#F4C9AA',
     shirtColor: '#9D174D',
     pantsColor: '#312E81',
+    bootColor: '#29201B',
     eyeColor: '#2563EB',
     lipColor: '#C55B73',
     heightScale: 0.95,
@@ -788,9 +1123,10 @@ const FALLBACK_FEMALE_POOL: Omit<HumanoidCastProfile, 'key'>[] = [
     gender: 'female',
     hairStyle: 'bobFlip',
     hairColor: '#B45309',
-    skinColor: '#F7D0B5',
+    skinColor: '#D99B72',
     shirtColor: '#0F766E',
     pantsColor: '#1E293B',
+    bootColor: '#292524',
     eyeColor: '#0D9488',
     lipColor: '#CA6676',
     heightScale: 0.94,
@@ -801,12 +1137,13 @@ const FALLBACK_FEMALE_POOL: Omit<HumanoidCastProfile, 'key'>[] = [
   {
     gender: 'female',
     hairStyle: 'highBun',
-    hairColor: '#292524',
-    skinColor: '#EBB995',
+    hairColor: '#111827',
+    skinColor: '#B9784E',
     shirtColor: '#6B21A8',
     pantsColor: '#312E81',
+    bootColor: '#1C1917',
     eyeColor: '#7C3AED',
-    lipColor: '#B84A63',
+    lipColor: '#A8445E',
     heightScale: 0.96,
     skirtStyle: 'peasantSkirt',
     skirtColor: '#581C87',
@@ -815,10 +1152,11 @@ const FALLBACK_FEMALE_POOL: Omit<HumanoidCastProfile, 'key'>[] = [
   {
     gender: 'female',
     hairStyle: 'wavyShoulder',
-    hairColor: '#854D0E',
-    skinColor: '#F2C5A2',
+    hairColor: '#D4A349',
+    skinColor: '#F7D2BA',
     shirtColor: '#B45309',
     pantsColor: '#3E2E24',
+    bootColor: '#3B2F2F',
     eyeColor: '#15803D',
     lipColor: '#C86472',
     heightScale: 0.95,
@@ -826,55 +1164,83 @@ const FALLBACK_FEMALE_POOL: Omit<HumanoidCastProfile, 'key'>[] = [
     skirtColor: '#92400E',
     skirtTrimColor: '#FEF3C7',
   },
+  {
+    gender: 'female',
+    hairStyle: 'curlyAfro',
+    hairColor: '#18181B',
+    skinColor: '#8D5524',
+    shirtColor: '#0369A1',
+    pantsColor: '#1E293B',
+    bootColor: '#29201B',
+    eyeColor: '#0EA5E9',
+    lipColor: '#9E3E56',
+    heightScale: 0.95,
+    skirtStyle: 'midiPleated',
+    skirtColor: '#075985',
+    skirtTrimColor: '#FEF08A',
+  },
 ];
 
 const FALLBACK_MALE_POOL: Omit<HumanoidCastProfile, 'key'>[] = [
   {
     gender: 'male',
-    hairStyle: 'shortCrop',
-    hairColor: '#3B2314',
-    skinColor: '#EBB892',
+    hairStyle: 'sidePart',
+    hairColor: '#0F172A',
+    skinColor: '#F2C6A0',
     shirtColor: '#1E40AF',
     pantsColor: '#334155',
+    bootColor: '#292524',
     eyeColor: '#2563EB',
     heightScale: 1.0,
-    // Clean-shaven
     facialHair: { mustache: 'none', beard: 'none', sideburns: 'none', stubble: 'none' },
   },
   {
     gender: 'male',
-    hairStyle: 'undercut',
-    hairColor: '#1F2937',
-    skinColor: '#F0C3A0',
+    hairStyle: 'shortCrop',
+    hairColor: '#3B2314',
+    skinColor: '#D89B74',
     shirtColor: '#166534',
     pantsColor: '#374151',
+    bootColor: '#29201B',
     eyeColor: '#047857',
     heightScale: 1.02,
-    // Mustache only
     facialHair: { mustache: 'pencil', beard: 'none', sideburns: 'shortNeat', stubble: 'none' },
   },
   {
     gender: 'male',
     hairStyle: 'surferCurtains',
     hairColor: '#92400E',
-    skinColor: '#F2C7A6',
+    skinColor: '#F5CCB0',
     shirtColor: '#9A3412',
     pantsColor: '#3E3227',
+    bootColor: '#3B2F2F',
     eyeColor: '#0284C7',
     heightScale: 0.99,
-    // Mustache only
     facialHair: { mustache: 'classicStraight', beard: 'none', sideburns: 'none', stubble: 'none' },
   },
   {
     gender: 'male',
     hairStyle: 'pompadour',
     hairColor: '#57534E',
-    skinColor: '#E6B28C',
+    skinColor: '#BA7A50',
     shirtColor: '#991B1B',
     pantsColor: '#1F2937',
+    bootColor: '#1C1917',
     eyeColor: '#475569',
     heightScale: 1.03,
     facialHair: { mustache: 'handlebar', beard: 'vanDyke', sideburns: 'pointed', stubble: 'none' },
+  },
+  {
+    gender: 'male',
+    hairStyle: 'undercut',
+    hairColor: '#18181B',
+    skinColor: '#8D5524',
+    shirtColor: '#0F766E',
+    pantsColor: '#1E293B',
+    bootColor: '#111827',
+    eyeColor: '#38BDF8',
+    heightScale: 1.01,
+    facialHair: { mustache: 'none', beard: 'none', sideburns: 'none', stubble: 'fiveOClock', stubbleOpacity: 0.32 },
   },
 ];
 
@@ -920,83 +1286,119 @@ export function adaptHumanoidDocForProfile(
   profile: HumanoidCastProfile
 ): CharacterMakerDoc {
   const doc = cloneCharacterDoc(baseDoc);
+  const heroDefaults = createCharacterPresetDoc('standardHumanoid');
   const skin = profile.skinColor || doc.head.color || '#F2C6A0';
+  const neckSkin = shadeHexColor(skin, -0.045);
+  const noseSkin = shadeHexColor(skin, -0.06);
+  const lidSkin = shadeHexColor(skin, -0.14);
   const shirt = profile.shirtColor || doc.torso.color || '#2563EB';
-  const bellyCloth = profile.bellyColor || shirt;
+  const bellyCloth = profile.bellyColor || shadeHexColor(shirt, -0.05);
   const pants = profile.pantsColor || doc.hips.color || '#334155';
-  const boots = profile.bootColor || doc.lowerLeg.color || '#3B2F2F';
-  const hairColor = profile.hairColor || doc.hairColor || '#4A3123';
+  const lowerLegCloth = shadeHexColor(pants, 0.06);
+  const boots = profile.bootColor || doc.extremityTipColor || '#292524';
+  const hairColor = profile.hairColor || doc.hairColor || '#010913';
+  const profileSeed = hashString32(profile.key);
 
   doc.presetId = 'standardHumanoid';
+  doc.materialFinish = doc.materialFinish ?? 'toonSatin';
+  doc.blendSmoothness = Math.min(0.036, doc.blendSmoothness ?? 0.026);
+
+  // Ensure sculpted Hero jaw & 3D smiling mouth recess exist cleanly even on legacy saved docs
+  if (!doc.headJaw) {
+    doc.headJaw = { ...heroDefaults.headJaw!, color: skin };
+  } else {
+    doc.headJaw.color = skin;
+  }
+  if (!doc.mouthRecess?.enabled && heroDefaults.mouthRecess) {
+    doc.mouthRecess = cloneCharacterDoc(heroDefaults).mouthRecess;
+  }
+
   doc.head.color = skin;
-  doc.neck.color = skin;
+  doc.neck.color = neckSkin;
   doc.earColor = skin;
-  doc.noseColor = skin;
-  doc.eyelidColor = skin;
+  doc.earOffsetY = doc.earOffsetY ?? -0.028;
+  doc.noseColor = noseSkin;
+  doc.eyelidColor = lidSkin;
+  if (doc.eyeSideConfig) {
+    doc.eyeSideConfig.left.eyelidColor = lidSkin;
+    doc.eyeSideConfig.right.eyelidColor = lidSkin;
+    doc.eyeSideConfig.left.irisColor = profile.eyeColor ?? doc.irisColor ?? '#3B82F6';
+    doc.eyeSideConfig.right.irisColor = profile.eyeColor ?? doc.irisColor ?? '#3B82F6';
+  }
 
   doc.torso.color = shirt;
   doc.belly.color = bellyCloth;
   doc.hips.color = profile.skirtStyle && profile.skirtStyle !== 'none' ? shirt : pants;
   doc.upperLeg.color = pants;
-  doc.lowerLeg.color = boots;
+  doc.lowerLeg.color = lowerLegCloth;
   doc.extremityTipColor = boots;
 
-  // Exposed delicate forearms for female figures wearing shorter/fitted bodice sleeves
-  if (profile.gender === 'female') {
-    doc.upperArm.color = shirt;
-    doc.lowerArm.color = skin;
-  } else {
-    doc.upperArm.color = shirt;
-    doc.lowerArm.color = skin;
-  }
+  // Exposed forearms on fitted sleeves
+  doc.upperArm.color = shirt;
+  doc.lowerArm.color = skin;
 
   // Eye, brow & mouth colors
   doc.irisColor = profile.eyeColor ?? doc.irisColor ?? '#2563EB';
   doc.hairColor = hairColor;
   doc.hairAccentColor = profile.hairAccentColor ?? doc.hairAccentColor;
-  doc.eyebrowColor = hairColor;
+  doc.eyebrowColor = shadeHexColor(hairColor, -0.08);
+  if (doc.eyebrowSideConfig) {
+    doc.eyebrowSideConfig.left.color = doc.eyebrowColor;
+    doc.eyebrowSideConfig.right.color = doc.eyebrowColor;
+  }
   doc.hairStyle = profile.hairStyle;
   doc.hairConfig = createHairPresetConfig(profile.hairStyle);
-  doc.hairScale = profile.gender === 'female' ? 1.02 : 1.0;
+  // Subtle natural back-length variation while keeping thick fullness & snug back wrap
+  if (doc.hairConfig.backLength !== undefined) {
+    const backVar = (((profileSeed % 17) - 8) / 8) * 0.08;
+    doc.hairConfig.backLength = THREE.MathUtils.clamp(doc.hairConfig.backLength + backVar, 0.55, 1.9);
+  }
+  doc.hairScale = profile.gender === 'female' ? 1.03 : 1.0;
 
   if (profile.gender === 'female') {
-    const shMult = profile.shoulderMult ?? 0.80;
-    const waistMult = profile.waistMult ?? 0.77;
+    const shMult = profile.shoulderMult ?? 0.78;
+    const waistMult = profile.waistMult ?? 0.74;
     const hipMult = profile.hipMult ?? 1.07;
-    const limbMult = profile.limbMult ?? 0.76;
+    const limbMult = profile.limbMult ?? 0.78;
 
     doc.shoulderWidth = doc.shoulderWidth * shMult;
     doc.hipWidth = doc.hipWidth * hipMult;
     doc.legStanceWidth = doc.legStanceWidth * 0.90;
     doc.armSpreadDeg = Math.min(36, Math.max(24, doc.armSpreadDeg * 0.92));
 
-    // Smaller feminine cranium & more delicate jaw/neck
-    doc.head.startRadius *= 0.90;
+    // Smaller feminine cranium & sleeker oval jaw/chin + neck
+    doc.head.startRadius *= 0.92;
     doc.head.midRadius *= 0.95;
-    doc.head.endRadius *= 0.93;
+    doc.head.endRadius *= 0.94;
+    if (doc.headJaw) {
+      doc.headJaw.startRadius *= 0.91;
+      doc.headJaw.midRadius *= 0.88;
+      doc.headJaw.endRadius *= 0.90;
+      doc.headJaw.squashX = (doc.headJaw.squashX ?? 0.9) * 0.91;
+    }
     doc.neck.startRadius *= 0.82;
     doc.neck.midRadius *= 0.82;
     doc.neck.endRadius *= 0.84;
 
     // Tapered ribcage & cinched waist curving cleanly to hips
-    doc.torso.startRadius *= 0.86;
-    doc.torso.midRadius *= 0.88;
-    doc.torso.endRadius *= 0.85;
-    doc.torso.squashX = (doc.torso.squashX ?? 1.25) * 0.88;
-    doc.torso.squashZ = (doc.torso.squashZ ?? 0.84) * 0.96;
+    doc.torso.startRadius *= 0.84;
+    doc.torso.midRadius *= 0.86;
+    doc.torso.endRadius *= 0.83;
+    doc.torso.squashX = (doc.torso.squashX ?? 1.28) * 0.88;
+    doc.torso.squashZ = (doc.torso.squashZ ?? 0.84) * 0.95;
 
     doc.belly.startRadius *= waistMult;
-    doc.belly.midRadius *= waistMult * 0.97;
-    doc.belly.endRadius *= 0.88;
+    doc.belly.midRadius *= waistMult * 0.96;
+    doc.belly.endRadius *= 0.86;
     doc.belly.squashX = (doc.belly.squashX ?? 1.15) * 0.86;
     doc.belly.squashZ = (doc.belly.squashZ ?? 0.88) * 0.90;
 
     doc.hips.startRadius *= 0.94;
     doc.hips.midRadius *= hipMult;
     doc.hips.endRadius *= 1.02;
-    doc.hips.squashX = (doc.hips.squashX ?? 1.18) * 1.05;
+    doc.hips.squashX = (doc.hips.squashX ?? 1.18) * 1.06;
 
-    // Slender delicate limbs, hands, feet, ears & nose
+    // Slender delicate limbs preserving Hero leg taper down into dainty boots
     doc.upperArm.startRadius *= limbMult;
     doc.upperArm.midRadius *= limbMult;
     doc.upperArm.endRadius *= limbMult;
@@ -1007,38 +1409,61 @@ export function adaptHumanoidDocForProfile(
     doc.lowerArm.endRadius *= limbMult * 0.92;
     doc.lowerArm.length *= 0.94;
 
-    doc.upperLeg.startRadius *= 0.92;
-    doc.upperLeg.midRadius *= 0.88;
+    doc.upperLeg.startRadius *= 0.90;
+    doc.upperLeg.midRadius *= 0.87;
     doc.upperLeg.endRadius *= 0.85;
     doc.upperLeg.length *= 0.98;
 
-    doc.lowerLeg.startRadius *= 0.84;
-    doc.lowerLeg.midRadius *= 0.80;
-    doc.lowerLeg.endRadius *= 0.78;
+    doc.lowerLeg.startRadius *= 0.85;
+    doc.lowerLeg.midRadius *= 0.82;
+    doc.lowerLeg.endRadius *= 0.84;
     doc.lowerLeg.length *= 0.98;
 
-    doc.handScale = (doc.handScale ?? 0.95) * 0.78;
-    doc.footScale = (doc.footScale ?? 1.0) * 0.82;
-    doc.earSize = (doc.earSize ?? 0.92) * 0.80;
-    doc.noseSize = (doc.noseSize ?? 0.017) * 0.74;
+    doc.handScale = (doc.handScale ?? 1.3) * 0.78;
+    doc.footScale = (doc.footScale ?? 1.45) * 0.82;
+    doc.earSize = (doc.earSize ?? 0.95) * 0.84;
+    doc.noseSize = (doc.noseSize ?? 0.032) * 0.78;
 
     // Soft arched eyebrows, gentle almond eyes, warm lip color
     doc.eyebrowEnabled = true;
     doc.eyebrowExpression = 'friendly';
-    doc.eyebrowThickness = Math.max(0.0045, (doc.eyebrowThickness ?? 0.01) * 0.58);
-    doc.eyebrowWidth = (doc.eyebrowWidth ?? 0.052) * 0.88;
-    doc.eyebrowArch = Math.max(doc.eyebrowArch ?? 0, 0.42);
+    doc.eyebrowThickness = Math.max(0.0045, (doc.eyebrowThickness ?? 0.006) * 0.78);
+    doc.eyebrowWidth = (doc.eyebrowWidth ?? 0.052) * 0.90;
+    doc.eyebrowArch = Math.max(doc.eyebrowArch ?? 0, 0.44);
     doc.eyebrowTiltDeg = 6;
-    doc.eyebrowHeight = (doc.eyebrowHeight ?? 0.018) + 0.003;
+    doc.eyebrowHeight = (doc.eyebrowHeight ?? 0.006) + 0.002;
+    if (doc.eyebrowSideConfig) {
+      for (const s of ['left', 'right'] as const) {
+        doc.eyebrowSideConfig[s].thickness = doc.eyebrowThickness;
+        doc.eyebrowSideConfig[s].width = doc.eyebrowWidth;
+        doc.eyebrowSideConfig[s].arch = doc.eyebrowArch;
+        doc.eyebrowSideConfig[s].tiltDeg = 6;
+        doc.eyebrowSideConfig[s].height = doc.eyebrowHeight;
+      }
+    }
 
-    doc.eyeSize = (doc.eyeSize ?? 0.034) * 1.04;
-    doc.eyeAspectX = 1.08;
-    doc.eyeAspectY = 0.94;
-    doc.eyelidTiltDeg = 7;
+    doc.eyeSize = (doc.eyeSize ?? 0.026) * 1.06;
+    doc.eyeAspectX = 1.04;
+    doc.eyeAspectY = 0.96;
+    doc.eyelidTiltDeg = 6;
+    if (doc.eyeSideConfig) {
+      for (const s of ['left', 'right'] as const) {
+        doc.eyeSideConfig[s].size = doc.eyeSize;
+        doc.eyeSideConfig[s].aspectX = doc.eyeAspectX;
+        doc.eyeSideConfig[s].aspectY = doc.eyeAspectY;
+        doc.eyeSideConfig[s].eyelidTiltDeg = 6;
+      }
+    }
 
     doc.mouthStyle = doc.mouthStyle === 'none' ? 'smile' : doc.mouthStyle;
-    doc.mouthSize = (doc.mouthSize ?? 0.85) * 0.86;
+    doc.mouthSize = (doc.mouthSize ?? 0.85) * 0.88;
     doc.mouthColor = profile.lipColor ?? '#C25E70';
+    if (doc.mouthRecess) {
+      doc.mouthRecess.lipColor = profile.lipColor ?? '#C25E70';
+      doc.mouthRecess.lipTint = Math.max(doc.mouthRecess.lipTint ?? 0.32, 0.42);
+      doc.mouthRecess.width *= 0.92;
+      doc.mouthRecess.height *= 0.92;
+    }
 
     // Strictly remove facial hair for women
     const cleanFH = createDefaultFacialHairConfig(hairColor);

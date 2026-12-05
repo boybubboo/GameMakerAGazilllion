@@ -198,6 +198,8 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
   const [showPartHighlights, setShowPartHighlights] = useState(true);
   const [crispResMode, setCrispResMode] = useState(true);
   const [isSliderActive, setIsSliderActive] = useState(false);
+  const [previewHeldObject, setPreviewHeldObject] = useState(false);
+  const lastBuiltStructureKeyRef = useRef<string | null>(null);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset | null>('fullBody');
   const [cameraNonce, setCameraNonce] = useState(0);
   const initialCamAppliedRef = useRef(false);
@@ -419,6 +421,9 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
     densityHeatmapVisible,
     densityBrush,
     furDensityStrokes: doc.surfaceCoat?.furDensityStrokes ?? ([] as CharacterFurDensityStamp[]),
+    previewHeldObject,
+    handScale: doc.handScale,
+    handGrip: doc.handGrip ?? 0.18,
   });
   latestRef.current = {
     animMode,
@@ -436,6 +441,9 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
     densityHeatmapVisible,
     densityBrush,
     furDensityStrokes: doc.surfaceCoat?.furDensityStrokes ?? [],
+    previewHeldObject,
+    handScale: doc.handScale,
+    handGrip: doc.handGrip ?? 0.18,
   };
 
   const triggerManualBlink = useCallback(() => {
@@ -895,11 +903,72 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
     };
   }, []);
 
+  const syncPreviewGripProp = useCallback(
+    (root: THREE.Object3D | null | undefined, visible: boolean, handScale: number) => {
+      if (!root) return;
+      const pocket = root.getObjectByName('RightHandGripPocket');
+      if (!pocket) return;
+      const existing = pocket.getObjectByName('CharMaker_PreviewGripProp');
+      if (existing) {
+        existing.removeFromParent();
+        disposeObject3D(existing);
+      }
+      if (!visible) return;
+      const hs = Math.max(0.5, handScale || 1);
+      const prop = new THREE.Group();
+      prop.name = 'CharMaker_PreviewGripProp';
+      const handleMat = new THREE.MeshStandardMaterial({
+        color: '#8B5A2B',
+        roughness: 0.62,
+        metalness: 0.08,
+      });
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: '#F59E0B',
+        roughness: 0.32,
+        metalness: 0.72,
+      });
+      // Cylinder runs along local Y of RightHandGripPocket (the transverse thumb-to-pinky palm axis)
+      const shaft = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.023 * hs, 0.024 * hs, 0.34 * hs, 16),
+        handleMat
+      );
+      shaft.castShadow = true;
+      shaft.receiveShadow = true;
+      const guard = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036 * hs, 0.036 * hs, 0.024 * hs, 16),
+        brassMat
+      );
+      guard.position.y = 0.095 * hs;
+      guard.castShadow = true;
+      const pommel = new THREE.Mesh(
+        new THREE.SphereGeometry(0.029 * hs, 14, 12),
+        brassMat
+      );
+      pommel.position.y = -0.175 * hs;
+      pommel.castShadow = true;
+      prop.add(shaft, guard, pommel);
+      pocket.add(prop);
+    },
+    []
+  );
+
   // Rebuild SDF Marching Cubes + Rig whenever doc or resolution changes
-  // Use draft 32^3 while dragging sliders, and 56^3 when crisp or idle!
+  // Fast-path: changing only doc.handGrip updates the articulated hand rig at 60fps with zero SDF rebuild!
   useEffect(() => {
     const st = studioRef.current;
     if (!st) return;
+
+    const docStructureKey = JSON.stringify({ ...doc, handGrip: undefined });
+    if (
+      st.built &&
+      st.rigController &&
+      lastBuiltStructureKeyRef.current === docStructureKey
+    ) {
+      const g = THREE.MathUtils.clamp(doc.handGrip ?? 0.18, 0, 1);
+      st.built.root.userData.defaultHandGrip = g;
+      st.rigController.setBaseHandGrip(g);
+      return;
+    }
 
     const targetRes = isSliderActive
       ? 32
@@ -911,6 +980,7 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
     const delayMs = isSliderActive ? 12 : 45;
 
     const timer = window.setTimeout(() => {
+      lastBuiltStructureKeyRef.current = docStructureKey;
       const built = buildCharacterRigAndMesh(doc, targetRes, true);
       st.segmentOverlay?.dispose();
       st.segmentOverlay = null;
@@ -933,14 +1003,11 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
         ? store.customAssets.find((a) => a.id === editingAssetId)
         : undefined;
       const savedRig = savedAsset?.rigSettings;
-      const docSpreadChanged = savedAsset?.characterRecipe
-        ? savedAsset.characterRecipe.armSpreadDeg !== doc.armSpreadDeg
-        : true;
       const rigSettings = computeCharacterMakerRigSettings(
         doc,
         baseDefaults,
         savedRig,
-        docSpreadChanged
+        true
       );
       const rigCtrl = new ProceduralRigController(
         st.charHolder,
@@ -949,10 +1016,12 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
         savedAsset?.customAnimations,
         savedAsset?.defaultSlotPresets
       );
+      rigCtrl.setBaseHandGrip(doc.handGrip ?? 0.18);
 
       st.built = built;
       st.skeletonHelper = helper;
       st.rigController = rigCtrl;
+      syncPreviewGripProp(built.root, latestRef.current.previewHeldObject, doc.handScale);
       st.paintableMeshes = prepareObjectForVertexPainting(built.root);
       const densityTargets: THREE.Mesh[] = [built.skinnedMesh];
       built.root.traverse((obj) => {
@@ -996,7 +1065,15 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
     }, delayMs);
 
     return () => window.clearTimeout(timer);
-  }, [doc, crispResMode, isSliderActive]);
+  }, [doc, crispResMode, isSliderActive, syncPreviewGripProp]);
+
+  // Toggle Preview Object in Hand without rebuilding character mesh
+  useEffect(() => {
+    const builtRoot = studioRef.current?.built?.root;
+    if (builtRoot) {
+      syncPreviewGripProp(builtRoot, previewHeldObject, doc.handScale);
+    }
+  }, [previewHeldObject, doc.handScale, syncPreviewGripProp]);
 
   // Update active part yellow highlight and segment boundary visibility without rebuilding mesh
   useEffect(() => {
@@ -1316,14 +1393,11 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
         : undefined;
       const saveInfo = inspectModelSkeleton(built.root);
       const saveBaseDefaults = createDefaultRigSettings(saveInfo, false);
-      const docSpreadChanged = existingAsset?.characterRecipe
-        ? existingAsset.characterRecipe.armSpreadDeg !== docToSave.armSpreadDeg
-        : true;
       const rigSettingsToSave = computeCharacterMakerRigSettings(
         docToSave,
         saveBaseDefaults,
         existingAsset?.rigSettings,
-        docSpreadChanged
+        true
       );
       const meta = await store.saveGeneratedAsset({
         existingAssetId: targetId,
@@ -2096,6 +2170,8 @@ export const CharacterMakerModal: React.FC<CharacterMakerModalProps> = ({
                   updateDoc={updateDoc}
                   renderSliderRow={renderSliderRow}
                   renderColorRow={renderColorRow}
+                  previewHeldObject={previewHeldObject}
+                  onTogglePreviewHeldObject={() => setPreviewHeldObject((v) => !v)}
                 />
               )}
               {inspectorTab === 'extras' && (

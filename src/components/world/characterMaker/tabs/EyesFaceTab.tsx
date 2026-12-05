@@ -6,6 +6,9 @@ import {
 } from 'lucide-react';
 import {
   BEAK_PRESET_OPTIONS,
+  createDefaultMouthRecessConfig,
+  createDefaultMouthTeethConfig,
+  createDefaultMouthTongueConfig,
   getBeakPresetDefaults,
   resolveCharacterExtras,
 } from '../../../../three/characterMakerBuilder';
@@ -15,8 +18,14 @@ import type {
   CharacterEyebrowSideConfig,
   CharacterEyeSculptConfig,
   CharacterEyeSideConfig,
+  CharacterMouthRecessConfig,
   CharacterMouthSculptConfig,
   CharacterMouthSideConfig,
+  CharacterMouthTeethArchMode,
+  CharacterMouthTeethConfig,
+  CharacterMouthTeethMode,
+  CharacterMouthTongueConfig,
+  CharacterMouthTongueStyle,
 } from '../../../../types/maker';
 import type { ResolvedCharacterExtras } from '../../../../three/characterMakerBuilder';
 import { PUPIL_OPTIONS, BROW_EXPR_OPTIONS, MOUTH_OPTIONS, NOSE_OPTIONS, NOSTRIL_STYLE_OPTIONS, TEETH_OPTIONS } from '../constants';
@@ -65,6 +74,74 @@ export const EyesFaceTab: React.FC<EyesFaceTabProps> = ({
                 const activeBrowSide = eyebrowEditSide === 'right' ? browCfg.right : browCfg.left;
                 const mouthCfg = ext.mouthSideConfig;
                 const activeMouthSide = mouthEditSide === 'right' ? mouthCfg.right : mouthCfg.left;
+                const [mouthRecessSubTab, setMouthRecessSubTab] = React.useState<'cavity' | 'tongue' | 'teeth'>('cavity');
+                const recessCfg = ext.mouthRecess;
+                const tongueCfg: CharacterMouthTongueConfig = {
+                  ...createDefaultMouthTongueConfig(),
+                  ...(recessCfg.tongue ?? {}),
+                };
+                const teethCfg: CharacterMouthTeethConfig = {
+                  ...createDefaultMouthTeethConfig(),
+                  ...(recessCfg.teeth ?? {}),
+                };
+                const patchMouthRecess = (
+                  patch: Partial<CharacterMouthRecessConfig>,
+                  immediate = false
+                ) => {
+                  updateDoc(
+                    (d) => {
+                      const prevRecess = d.mouthRecess ?? recessCfg;
+                      return {
+                        ...d,
+                        mouthRecess: {
+                          ...createDefaultMouthRecessConfig(),
+                          ...prevRecess,
+                          ...patch,
+                          tongue: {
+                            ...createDefaultMouthTongueConfig(),
+                            ...(prevRecess.tongue ?? {}),
+                            ...(patch.tongue ?? {}),
+                          },
+                          teeth: {
+                            ...createDefaultMouthTeethConfig(),
+                            ...(prevRecess.teeth ?? {}),
+                            ...(patch.teeth ?? {}),
+                          },
+                          enabled: patch.enabled ?? true,
+                        },
+                      };
+                    },
+                    immediate
+                  );
+                };
+                const patchTongue = (
+                  patch: Partial<CharacterMouthTongueConfig>,
+                  immediate = false
+                ) => {
+                  patchMouthRecess(
+                    {
+                      tongue: {
+                        ...tongueCfg,
+                        ...patch,
+                      },
+                    },
+                    immediate
+                  );
+                };
+                const patchTeeth = (
+                  patch: Partial<CharacterMouthTeethConfig>,
+                  immediate = false
+                ) => {
+                  patchMouthRecess(
+                    {
+                      teeth: {
+                        ...teethCfg,
+                        ...patch,
+                      },
+                    },
+                    immediate
+                  );
+                };
 
                 const syncEyeFlatFields = (s: CharacterEyeSideConfig) => ({
                   eyeFlatness: s.flatness,
@@ -1005,9 +1082,629 @@ export const EyesFaceTab: React.FC<EyesFaceTabProps> = ({
                     </div>
                   </div>
 
+                  {/* 3D Sculpted Mouth Recess (CSG-Cut Hollow Cavity) */}
+                  {ext.beakStyle === 'none' && (
+                    <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-[#1B1F2E] space-y-3 border border-[#7C5CFF]/25">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-extrabold">3D Mouth Recess</div>
+                          <div className="text-[10px] text-slate-500 dark:text-[#9CA5BC]">
+                            Crisp hollowed-out smiling semi-circle cavity
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchMouthRecess({ enabled: !recessCfg.enabled }, true)
+                          }
+                          className={`px-2.5 py-1 rounded-xl text-[10px] font-extrabold border transition-colors ${
+                            recessCfg.enabled
+                              ? 'bg-[#7C5CFF] text-white border-[#7C5CFF]'
+                              : 'bg-white dark:bg-[#141722] text-slate-700 dark:text-slate-200 border-slate-300/80 dark:border-white/[0.12]'
+                          }`}
+                        >
+                          {recessCfg.enabled ? 'Active' : 'Enable'}
+                        </button>
+                      </div>
+
+                      {!recessCfg.enabled ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patchMouthRecess(
+                              { ...createDefaultMouthRecessConfig(), enabled: true },
+                              true
+                            )
+                          }
+                          className="w-full py-1.5 px-2.5 rounded-xl text-[11px] font-bold bg-[#7C5CFF]/12 text-[#5B3FE0] dark:text-[#C4B5FD] hover:bg-[#7C5CFF]/20 transition-colors"
+                        >
+                          Cut Smiling Open Semi-Circle Recess
+                        </button>
+                      ) : (
+                        <>
+                          {/* Sub-tabs for Cavity / 3D Tongue / 3D Teeth */}
+                          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/80 dark:bg-[#141722]/90 border border-slate-200/70 dark:border-white/[0.06]">
+                            {(
+                              [
+                                { id: 'cavity', label: 'Recess' },
+                                { id: 'tongue', label: tongueCfg.enabled ? 'Tongue ✓' : 'Tongue' },
+                                { id: 'teeth', label: teethCfg.enabled ? 'Teeth ✓' : 'Teeth' },
+                              ] as const
+                            ).map((tab) => (
+                              <button
+                                key={tab.id}
+                                type="button"
+                                onClick={() => setMouthRecessSubTab(tab.id)}
+                                className={`py-1 px-1.5 rounded-lg text-[10px] font-extrabold transition-colors ${
+                                  mouthRecessSubTab === tab.id
+                                    ? 'bg-[#7C5CFF] text-white'
+                                    : 'text-slate-600 dark:text-[#9CA5BC] hover:bg-slate-100 dark:hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                {tab.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {mouthRecessSubTab === 'cavity' && (
+                            <>
+                              <div className="flex items-center justify-between text-[10px] font-bold px-2 py-1 rounded-xl bg-white/70 dark:bg-[#141722]/80">
+                                <span className="text-slate-600 dark:text-[#9CA5BC]">
+                                  Shape: Smiling Semi-Circle
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchMouthRecess(
+                                      {
+                                        ...createDefaultMouthRecessConfig(),
+                                        enabled: true,
+                                        tongue: tongueCfg,
+                                        teeth: teethCfg,
+                                      },
+                                      true
+                                    )
+                                  }
+                                  className="text-[#7C5CFF] hover:underline"
+                                >
+                                  Reset
+                                </button>
+                              </div>
+
+                              <div className="space-y-2.5">
+                                {renderSliderRow(
+                                  'Mouth Half-Width',
+                                  recessCfg.width,
+                                  0.018,
+                                  0.115,
+                                  0.002,
+                                  (val) => patchMouthRecess({ width: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Semi-Circle Drop Height',
+                                  recessCfg.height,
+                                  0.01,
+                                  0.085,
+                                  0.002,
+                                  (val) => patchMouthRecess({ height: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Upper Lip Smile Curve',
+                                  recessCfg.smileCurve,
+                                  -0.02,
+                                  0.028,
+                                  0.001,
+                                  (val) => patchMouthRecess({ smileCurve: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Lower Curve Roundness',
+                                  recessCfg.roundness,
+                                  1.3,
+                                  3.0,
+                                  0.05,
+                                  (val) => patchMouthRecess({ roundness: val })
+                                )}
+                                {renderSliderRow(
+                                  'Corner Sharpness',
+                                  recessCfg.cornerSharpness,
+                                  0.1,
+                                  1.0,
+                                  0.02,
+                                  (val) => patchMouthRecess({ cornerSharpness: val })
+                                )}
+                              </div>
+
+                              <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2.5">
+                                {renderSliderRow(
+                                  'Hollow Cavity Depth',
+                                  recessCfg.depth,
+                                  0.012,
+                                  0.075,
+                                  0.002,
+                                  (val) => patchMouthRecess({ depth: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Cut Edge Sharpness',
+                                  recessCfg.edgeSharpness,
+                                  0.15,
+                                  1.0,
+                                  0.02,
+                                  (val) => patchMouthRecess({ edgeSharpness: val })
+                                )}
+                                {renderSliderRow(
+                                  'Lip Bevel Width',
+                                  recessCfg.lipBevel,
+                                  0.0015,
+                                  0.012,
+                                  0.0005,
+                                  (val) => patchMouthRecess({ lipBevel: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Lip Rim Ridge Height',
+                                  recessCfg.lipPuff,
+                                  -0.0015,
+                                  0.005,
+                                  0.0003,
+                                  (val) => patchMouthRecess({ lipPuff: val }),
+                                  'm'
+                                )}
+                              </div>
+
+                              <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2.5">
+                                {renderSliderRow(
+                                  'Placement Up / Down',
+                                  recessCfg.offsetY,
+                                  -0.08,
+                                  0.08,
+                                  0.002,
+                                  (val) => patchMouthRecess({ offsetY: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Placement Left / Right',
+                                  recessCfg.offsetX,
+                                  -0.06,
+                                  0.06,
+                                  0.002,
+                                  (val) => patchMouthRecess({ offsetX: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Surface Depth (In ↔ Out)',
+                                  recessCfg.offsetZ,
+                                  -0.025,
+                                  0.025,
+                                  0.001,
+                                  (val) => patchMouthRecess({ offsetZ: val }),
+                                  'm'
+                                )}
+                                {renderSliderRow(
+                                  'Mouth Pitch Tilt',
+                                  recessCfg.tiltDeg,
+                                  -40,
+                                  40,
+                                  1,
+                                  (val) => patchMouthRecess({ tiltDeg: val }),
+                                  '°'
+                                )}
+                                {renderSliderRow(
+                                  'Lip Color Tint',
+                                  recessCfg.lipTint,
+                                  0,
+                                  1.0,
+                                  0.02,
+                                  (val) => patchMouthRecess({ lipTint: val })
+                                )}
+                                {renderColorRow('Lip Edge Color', recessCfg.lipColor, (hex) =>
+                                  patchMouthRecess({ lipColor: hex })
+                                )}
+                                {renderColorRow('Inner Cavity Color', recessCfg.cavityColor, (hex) =>
+                                  patchMouthRecess({ cavityColor: hex })
+                                )}
+                              </div>
+                            </>
+                          )}
+
+                          {mouthRecessSubTab === 'tongue' && (
+                            <div className="space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="flex items-center gap-2 text-xs font-extrabold cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={tongueCfg.enabled}
+                                    onChange={(e) =>
+                                      patchTongue({ enabled: e.target.checked }, true)
+                                    }
+                                    className="accent-[#EC4899]"
+                                  />
+                                  <span>3D Sculpted Tongue</span>
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchTongue(createDefaultMouthTongueConfig(), true)
+                                  }
+                                  className="text-[10px] font-bold text-[#7C5CFF] hover:underline"
+                                >
+                                  Reset
+                                </button>
+                              </div>
+
+                              {tongueCfg.enabled && (
+                                <>
+                                  <div className="grid grid-cols-3 gap-1">
+                                    {(
+                                      [
+                                        { id: 'rounded', label: 'Rounded' },
+                                        { id: 'pointed', label: 'Pointed' },
+                                        { id: 'wideFlat', label: 'Wide Flat' },
+                                        { id: 'cleft', label: 'Forked' },
+                                        { id: 'longBlep', label: 'Long Blep' },
+                                      ] as { id: CharacterMouthTongueStyle; label: string }[]
+                                    ).map((opt) => (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => patchTongue({ style: opt.id }, true)}
+                                        className={`py-1 px-1.5 rounded-xl text-[10px] font-bold border truncate ${
+                                          tongueCfg.style === opt.id
+                                            ? 'bg-[#EC4899] text-white border-[#EC4899]'
+                                            : 'bg-white dark:bg-[#141722] border-slate-200/70 dark:border-white/[0.07]'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    ))}
+                                  </div>
+
+                                  <div className="pt-1 space-y-2">
+                                    {renderSliderRow(
+                                      'Tongue Width',
+                                      tongueCfg.width,
+                                      0.35,
+                                      1.35,
+                                      0.02,
+                                      (val) => patchTongue({ width: val }),
+                                      '×'
+                                    )}
+                                    {renderSliderRow(
+                                      'Tongue Length',
+                                      tongueCfg.length,
+                                      0.45,
+                                      1.65,
+                                      0.02,
+                                      (val) => patchTongue({ length: val }),
+                                      '×'
+                                    )}
+                                    {renderSliderRow(
+                                      'Tongue Thickness',
+                                      tongueCfg.thickness,
+                                      0.35,
+                                      1.8,
+                                      0.03,
+                                      (val) => patchTongue({ thickness: val }),
+                                      '×'
+                                    )}
+                                    {renderSliderRow(
+                                      'Tip Curl (Down ↔ Up)',
+                                      tongueCfg.tipCurlDeg,
+                                      -45,
+                                      55,
+                                      1,
+                                      (val) => patchTongue({ tipCurlDeg: val }),
+                                      '°'
+                                    )}
+                                    {renderSliderRow(
+                                      'Center Groove Depth',
+                                      tongueCfg.centerGroove,
+                                      0,
+                                      1.0,
+                                      0.02,
+                                      (val) => patchTongue({ centerGroove: val })
+                                    )}
+                                    {renderSliderRow(
+                                      'Tip Roundness',
+                                      tongueCfg.tipRoundness,
+                                      0.2,
+                                      1.5,
+                                      0.04,
+                                      (val) => patchTongue({ tipRoundness: val })
+                                    )}
+                                  </div>
+
+                                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
+                                    {renderSliderRow(
+                                      'Place Left / Right',
+                                      tongueCfg.offsetX,
+                                      -0.03,
+                                      0.03,
+                                      0.001,
+                                      (val) => patchTongue({ offsetX: val }),
+                                      'm'
+                                    )}
+                                    {renderSliderRow(
+                                      'Place Up / Down',
+                                      tongueCfg.offsetY,
+                                      -0.03,
+                                      0.03,
+                                      0.001,
+                                      (val) => patchTongue({ offsetY: val }),
+                                      'm'
+                                    )}
+                                    {renderSliderRow(
+                                      'Place Back ↔ Stick Out',
+                                      tongueCfg.offsetZ,
+                                      -0.02,
+                                      0.045,
+                                      0.001,
+                                      (val) => patchTongue({ offsetZ: val }),
+                                      'm'
+                                    )}
+                                    {renderSliderRow(
+                                      'Tongue Pitch Tilt',
+                                      tongueCfg.pitchDeg,
+                                      -40,
+                                      40,
+                                      1,
+                                      (val) => patchTongue({ pitchDeg: val }),
+                                      '°'
+                                    )}
+                                    {renderSliderRow(
+                                      'Tongue Side Angle',
+                                      tongueCfg.yawDeg,
+                                      -30,
+                                      30,
+                                      1,
+                                      (val) => patchTongue({ yawDeg: val }),
+                                      '°'
+                                    )}
+                                  </div>
+
+                                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
+                                    {renderColorRow('Tongue Color', tongueCfg.color, (hex) =>
+                                      patchTongue({ color: hex })
+                                    )}
+                                    {renderColorRow('Root Depth Color', tongueCfg.backColor, (hex) =>
+                                      patchTongue({ backColor: hex })
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          )}
+
+                          {mouthRecessSubTab === 'teeth' && (
+                            <div className="space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="flex items-center gap-2 text-xs font-extrabold cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={teethCfg.enabled}
+                                    onChange={(e) =>
+                                      patchTeeth({ enabled: e.target.checked }, true)
+                                    }
+                                    className="accent-[#7C5CFF]"
+                                  />
+                                  <span>3D Sculpted Teeth</span>
+                                </label>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    patchTeeth(createDefaultMouthTeethConfig(), true)
+                                  }
+                                  className="text-[10px] font-bold text-[#7C5CFF] hover:underline"
+                                >
+                                  Reset
+                                </button>
+                              </div>
+
+                              {teethCfg.enabled && (
+                                <>
+                                  <div className="grid grid-cols-2 gap-1">
+                                    {(
+                                      [
+                                        { id: 'roundedTeeth', label: 'Rounded Row' },
+                                        { id: 'smoothArch', label: 'Smooth Arch' },
+                                        { id: 'pointedTeeth', label: 'Sharp / Spiky' },
+                                        { id: 'buck', label: 'Buck Teeth' },
+                                        { id: 'fangs', label: 'Fangs' },
+                                        { id: 'tusks', label: 'Lower Tusks' },
+                                      ] as { id: CharacterMouthTeethMode; label: string }[]
+                                    ).map((opt) => (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() =>
+                                          patchTeeth(
+                                            {
+                                              style: opt.id,
+                                              archMode:
+                                                opt.id === 'tusks' && teethCfg.archMode === 'upperOnly'
+                                                  ? 'both'
+                                                  : teethCfg.archMode,
+                                            },
+                                            true
+                                          )
+                                        }
+                                        className={`py-1 px-1.5 rounded-xl text-[10px] font-bold border truncate ${
+                                          teethCfg.style === opt.id
+                                            ? 'bg-[#7C5CFF] text-white border-[#7C5CFF]'
+                                            : 'bg-white dark:bg-[#141722] border-slate-200/70 dark:border-white/[0.07]'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    ))}
+                                  </div>
+
+                                  <div className="grid grid-cols-3 gap-1">
+                                    {(
+                                      [
+                                        { id: 'upperOnly', label: 'Upper Only' },
+                                        { id: 'both', label: 'Top & Bottom' },
+                                        { id: 'lowerOnly', label: 'Lower Only' },
+                                      ] as { id: CharacterMouthTeethArchMode; label: string }[]
+                                    ).map((opt) => (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        onClick={() => patchTeeth({ archMode: opt.id }, true)}
+                                        className={`py-1 px-1 rounded-xl text-[10px] font-bold border truncate ${
+                                          teethCfg.archMode === opt.id
+                                            ? 'bg-slate-800 text-white dark:bg-white dark:text-slate-900 border-transparent'
+                                            : 'bg-white dark:bg-[#141722] border-slate-200/70 dark:border-white/[0.07]'
+                                        }`}
+                                      >
+                                        {opt.label}
+                                      </button>
+                                    ))}
+                                  </div>
+
+                                  <div className="pt-1 space-y-2">
+                                    {teethCfg.style !== 'buck' &&
+                                      renderSliderRow(
+                                        'Teeth Count',
+                                        teethCfg.toothCount,
+                                        2,
+                                        10,
+                                        1,
+                                        (val) => patchTeeth({ toothCount: val })
+                                      )}
+                                    {renderSliderRow(
+                                      'Arch Width Span',
+                                      teethCfg.widthScale,
+                                      0.4,
+                                      1.45,
+                                      0.02,
+                                      (val) => patchTeeth({ widthScale: val }),
+                                      '×'
+                                    )}
+                                    {renderSliderRow(
+                                      'Teeth Height / Length',
+                                      teethCfg.heightScale,
+                                      0.35,
+                                      1.85,
+                                      0.03,
+                                      (val) => patchTeeth({ heightScale: val }),
+                                      '×'
+                                    )}
+                                    {renderSliderRow(
+                                      '3D Thickness',
+                                      teethCfg.thickness,
+                                      0.4,
+                                      1.8,
+                                      0.03,
+                                      (val) => patchTeeth({ thickness: val }),
+                                      '×'
+                                    )}
+                                    {renderSliderRow(
+                                      'Crown Pointiness',
+                                      teethCfg.pointiness,
+                                      0,
+                                      1.0,
+                                      0.02,
+                                      (val) => patchTeeth({ pointiness: val })
+                                    )}
+                                    {teethCfg.style !== 'smoothArch' &&
+                                      renderSliderRow(
+                                        'Gap Between Teeth',
+                                        teethCfg.gapSpacing,
+                                        0,
+                                        0.65,
+                                        0.02,
+                                        (val) => patchTeeth({ gapSpacing: val })
+                                      )}
+                                    {renderSliderRow(
+                                      'Dental Arch Curve',
+                                      teethCfg.curveMatch,
+                                      0,
+                                      1.3,
+                                      0.03,
+                                      (val) => patchTeeth({ curveMatch: val })
+                                    )}
+                                  </div>
+
+                                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
+                                    {teethCfg.archMode === 'both' &&
+                                      renderSliderRow(
+                                        'Top ↔ Bottom Jaw Gap',
+                                        teethCfg.jawGap,
+                                        -0.015,
+                                        0.025,
+                                        0.001,
+                                        (val) => patchTeeth({ jawGap: val }),
+                                        'm'
+                                      )}
+                                    {renderSliderRow(
+                                      'Place Left / Right',
+                                      teethCfg.offsetX,
+                                      -0.025,
+                                      0.025,
+                                      0.001,
+                                      (val) => patchTeeth({ offsetX: val }),
+                                      'm'
+                                    )}
+                                    {renderSliderRow(
+                                      'Place Up / Down',
+                                      teethCfg.offsetY,
+                                      -0.03,
+                                      0.03,
+                                      0.001,
+                                      (val) => patchTeeth({ offsetY: val }),
+                                      'm'
+                                    )}
+                                    {renderSliderRow(
+                                      'Place Deeper ↔ Forward',
+                                      teethCfg.offsetZ,
+                                      -0.025,
+                                      0.025,
+                                      0.001,
+                                      (val) => patchTeeth({ offsetZ: val }),
+                                      'm'
+                                    )}
+                                    {renderSliderRow(
+                                      'Teeth Bite Tilt',
+                                      teethCfg.pitchDeg,
+                                      -35,
+                                      35,
+                                      1,
+                                      (val) => patchTeeth({ pitchDeg: val }),
+                                      '°'
+                                    )}
+                                  </div>
+
+                                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
+                                    {renderColorRow('Enamel Color', teethCfg.color, (hex) =>
+                                      patchTeeth({ color: hex })
+                                    )}
+                                    {renderColorRow('Root Gum Shade', teethCfg.gumTintColor, (hex) =>
+                                      patchTeeth({ gumTintColor: hex })
+                                    )}
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+
                   {/* Mouth, Flat Pink Tongue & Teeth */}
                   <div className="p-3 rounded-2xl bg-slate-100/80 dark:bg-[#1B1F2E] space-y-3">
-                    <div className="text-xs font-extrabold">Mouth, Tongue &amp; Teeth</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-extrabold">2D Mouth Overlay</div>
+                      {recessCfg.enabled && ext.beakStyle === 'none' && (
+                        <span className="text-[10px] font-bold text-slate-500 dark:text-[#9CA5BC]">
+                          Paused (3D Recess active)
+                        </span>
+                      )}
+                    </div>
                     <div className="grid grid-cols-2 gap-1">
                       {MOUTH_OPTIONS.map((opt) => (
                         <button
@@ -1024,7 +1721,7 @@ export const EyesFaceTab: React.FC<EyesFaceTabProps> = ({
                         </button>
                       ))}
                     </div>
-                    {doc.mouthStyle !== 'none' && doc.mouthStyle !== 'beak' && (
+                    {!(recessCfg.enabled && ext.beakStyle === 'none') && doc.mouthStyle !== 'none' && doc.mouthStyle !== 'beak' && (
                       <>
                         {renderSideSelector({
                           title: 'Mouth Side Controls',

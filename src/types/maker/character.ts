@@ -274,6 +274,14 @@ export interface CharacterHairSculptConfig {
   detailScale: number;
   detailCurl: number;
   detailOffsetY: number;
+  /** Independent back hair length (0.18..2.4; undefined = matches side length) */
+  backLength?: number;
+  /** Back hair vertical placement offset in meters (-0.18..+0.18, default 0) */
+  backOffsetY?: number;
+  /** Back hair forward/back depth placement in meters (-0.18..+0.18, default 0) */
+  backOffsetZ?: number;
+  /** Back hair wrap width multiplier around rear of head (0.45..1.65, default 1.0) */
+  backWidth?: number;
 }
 
 export type CharacterSurfaceCoatMode =
@@ -421,6 +429,7 @@ export interface CharacterSpikesConfig {
 
 export type CharacterEyewearStyle =
   | 'none'
+  | 'classicGlasses'
   | 'roundGlasses'
   | 'goggles'
   | 'cyberVisor'
@@ -592,6 +601,8 @@ export interface CharacterMakerDoc {
   handStyle: CharacterHandStyle;
   handScale: number;
   fingerSpread: number;
+  /** Hand grip openness (0 = wide open hand, 0.18 = relaxed rest, 0.76 = natural grip, 1 = closed fist) */
+  handGrip?: number;
   footStyle: CharacterFootStyle;
   footScale: number;
 
@@ -617,6 +628,14 @@ export interface CharacterMakerDoc {
   earStyle: CharacterEarStyle;
   earSize: number;
   earTilt: number;
+  /** Base width multiplier where the ear locks into the head (0.4..1.9) */
+  earBaseScale?: number;
+  /** Outward end width/flare multiplier for the curved ear lobe/rim (0.4..2.1) */
+  earTipScale?: number;
+  /** Outward reach/length multiplier from head join to outer tip (0.45..1.85) */
+  earLengthScale?: number;
+  /** Tip shape blend from classic rounded semi-circle (0) to sculpted elf/animal point (1) */
+  earPointiness?: number;
   /** Horizontal inward/outward ear placement offset in meters (-0.09..0.09) */
   earOffsetX?: number;
   /** Vertical up/down ear placement offset in meters (-0.14..0.14) */
@@ -763,6 +782,8 @@ export interface CharacterMakerDoc {
   mouthOffsetZ?: number;
   mouthTiltDeg?: number;
   mouthRecessEnabled?: boolean;
+  /** Sculpted CSG-bridged 3D mouth recess & hollow cavity configuration */
+  mouthRecess?: CharacterMouthRecessConfig;
   mouthTongueEnabled?: boolean;
   mouthTongueColor?: string;
   mouthTeethStyle?: CharacterTeethStyle;
@@ -772,6 +793,131 @@ export interface CharacterMakerDoc {
   vertexPaintStrokes?: VertexPaintStroke[];
   /** Beard, Mustache, Sideburns & Painted-On Stubble configuration */
   facialHair?: CharacterFacialHairConfig;
+}
+
+export type CharacterMouthRecessShape = 'smilingSemiCircle';
+
+export type CharacterMouthTongueStyle =
+  | 'rounded'
+  | 'pointed'
+  | 'wideFlat'
+  | 'cleft'
+  | 'longBlep';
+
+export interface CharacterMouthTongueConfig {
+  enabled: boolean;
+  style: CharacterMouthTongueStyle;
+  /** Relative width factor inside cavity (0.35..1.35) */
+  width: number;
+  /** Relative length factor along depth/protrusion (0.45..1.65) */
+  length: number;
+  /** Relative vertical thickness/plumpness factor (0.35..1.8) */
+  thickness: number;
+  /** Curl of the front half of the tongue in degrees (-45 down .. +55 up) */
+  tipCurlDeg: number;
+  /** Depth of midline anatomical tongue groove (0..1) */
+  centerGroove: number;
+  /** Front tip roundness vs taper (0.2..1.5) */
+  tipRoundness: number;
+  /** Left/right placement offset inside mouth (m) */
+  offsetX: number;
+  /** Up/down placement offset inside mouth (m) */
+  offsetY: number;
+  /** Front/back depth placement (negative tucks back, positive sticks out) (m) */
+  offsetZ: number;
+  /** Whole tongue pitch tilt in degrees (-40..40) */
+  pitchDeg: number;
+  /** Left/right yaw angle in degrees (-30..30) */
+  yawDeg: number;
+  /** Main front/blade tongue color */
+  color: string;
+  /** Deeper root/throat shadow color */
+  backColor: string;
+}
+
+export type CharacterMouthTeethMode =
+  | 'smoothArch'
+  | 'roundedTeeth'
+  | 'pointedTeeth'
+  | 'buck'
+  | 'fangs'
+  | 'tusks';
+
+export type CharacterMouthTeethArchMode = 'both' | 'upperOnly' | 'lowerOnly';
+
+export interface CharacterMouthTeethConfig {
+  enabled: boolean;
+  style: CharacterMouthTeethMode;
+  archMode: CharacterMouthTeethArchMode;
+  /** Number of teeth per arch row (2..10) */
+  toothCount: number;
+  /** Horizontal arch span scale (0.4..1.45) */
+  widthScale: number;
+  /** Vertical crown length scale (0.35..1.85) */
+  heightScale: number;
+  /** Front-to-back 3D tooth thickness scale (0.4..1.8) */
+  thickness: number;
+  /** Crown tip pointiness (0 = flat/rounded, 1 = sharp cone) */
+  pointiness: number;
+  /** Spacing gap ratio between individual teeth (0..0.65) */
+  gapSpacing: number;
+  /** Curved horseshoe dental arch wrap depth (0..1.3) */
+  curveMatch: number;
+  /** Extra vertical bite gap separating upper and lower rows (m) */
+  jawGap: number;
+  /** Left/right placement offset (m) */
+  offsetX: number;
+  /** Up/down placement offset (m) */
+  offsetY: number;
+  /** Forward/back depth placement inside cavity (m) */
+  offsetZ: number;
+  /** Tilt pitch in degrees (-35..35) */
+  pitchDeg: number;
+  /** Enamel tooth crown color */
+  color: string;
+  /** Warm root/gum base tint color */
+  gumTintColor: string;
+}
+
+export interface CharacterMouthRecessConfig {
+  enabled: boolean;
+  shape: CharacterMouthRecessShape;
+  /** Half-width of mouth aperture (m) */
+  width: number;
+  /** Vertical drop height of lower semi-circle curve (m) */
+  height: number;
+  /** Hollowed cavity depth inward into face (m) */
+  depth: number;
+  /** Upper lip smile curvature (m): 0 = flat straight line, >0 = corners curve up smiling */
+  smileCurve: number;
+  /** Lower arc exponent (2.0 = true mathematical semi-circle) */
+  roundness: number;
+  /** Mouth corner sharpness (0..1): higher = sharper corner crease */
+  cornerSharpness: number;
+  /** Width of outer skin-to-lip bevel collar around the opening (m) */
+  lipBevel: number;
+  /** Subtle lip crest puff/ridge height (m) */
+  lipPuff: number;
+  /** Crispness of the inward cavity cut edge (0..1) */
+  edgeSharpness: number;
+  /** Vertical placement offset (m) */
+  offsetY: number;
+  /** Horizontal placement offset (m) */
+  offsetX: number;
+  /** Forward/back skin offset (m) */
+  offsetZ: number;
+  /** Pitch tilt in degrees */
+  tiltDeg: number;
+  /** Lip rim color */
+  lipColor: string;
+  /** Subtle lip color tint strength (0 = matches skin/fur, 1 = full lip color) */
+  lipTint: number;
+  /** Deep inner cavity back-wall shadow color */
+  cavityColor: string;
+  /** Adjustable 3D sculpted tongue inside the recessed mouth cavity */
+  tongue?: CharacterMouthTongueConfig;
+  /** Adjustable 3D sculpted upper & lower teeth inside the recessed mouth cavity */
+  teeth?: CharacterMouthTeethConfig;
 }
 
 export interface CharacterEyeSideConfig {

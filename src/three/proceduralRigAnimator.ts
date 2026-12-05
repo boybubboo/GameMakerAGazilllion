@@ -14,6 +14,11 @@ import type {
   RigSwingAxis,
   SlotMotionTuning,
 } from '../types/maker';
+import {
+  applySculptedHandGripPose,
+  collectSculptedHandTargets,
+  type SculptedHandRigTargets,
+} from './characterMaker/handBuilder';
 
 export const DEFAULT_SLOT_MOTION_TUNING: SlotMotionTuning = {
   speedMultiplier: 1.0,
@@ -1381,6 +1386,10 @@ export class ProceduralRigController {
   private lastMotionBlendOutSec = 0.22;
   private hasLivePoseForTransition = false;
   private measuredBindArmAngleDeg = 0;
+  private sculptedHands: SculptedHandRigTargets = { left: null, right: null };
+  private baseHandGrip = 0.18;
+  private liveRightHandGrip = 0.18;
+  private liveLeftHandGrip = 0.18;
 
   constructor(
     charRoot: THREE.Object3D,
@@ -1467,6 +1476,21 @@ export class ProceduralRigController {
         });
       }
     });
+
+    this.sculptedHands = collectSculptedHandTargets(modelClone);
+    const udGrip =
+      typeof (modelClone.userData as { defaultHandGrip?: unknown } | undefined)?.defaultHandGrip ===
+      'number'
+        ? (modelClone.userData as { defaultHandGrip: number }).defaultHandGrip
+        : undefined;
+    this.baseHandGrip = THREE.MathUtils.clamp(
+      this.settings.defaultHandGrip ?? udGrip ?? 0.18,
+      0,
+      1
+    );
+    this.liveRightHandGrip = this.baseHandGrip;
+    this.liveLeftHandGrip = this.baseHandGrip;
+    applySculptedHandGripPose(this.sculptedHands, this.liveRightHandGrip, this.liveLeftHandGrip);
   }
 
   private updateEyelidBlinks(dt: number) {
@@ -1856,6 +1880,7 @@ export class ProceduralRigController {
       b.node.position.copy(b.restPos);
       b.hasPostClipQuat = false;
     });
+    applySculptedHandGripPose(this.sculptedHands, this.baseHandGrip, this.baseHandGrip);
   }
 
   /**
@@ -1905,9 +1930,9 @@ export class ProceduralRigController {
       const clearanceDeg =
         this.measuredBindArmAngleDeg -
         (this.settings.armRelaxAngle - (this.settings.idleArmSpreadAngle ?? 0));
-      return THREE.MathUtils.clamp(clearanceDeg, 5, 22);
+      return THREE.MathUtils.clamp(clearanceDeg, 3, 82);
     }
-    return THREE.MathUtils.clamp(fallbackDeg > 0 ? fallbackDeg : 8, 5, 22);
+    return THREE.MathUtils.clamp(fallbackDeg > 0 ? fallbackDeg : 12, 5, 28);
   }
 
   /**
@@ -2023,6 +2048,73 @@ export class ProceduralRigController {
 
   public setHeldHand(hand: HeldHandKind) {
     this.heldHand = hand;
+  }
+
+  public setBaseHandGrip(grip: number) {
+    this.baseHandGrip = THREE.MathUtils.clamp(grip, 0, 1);
+    this.liveRightHandGrip = this.baseHandGrip;
+    this.liveLeftHandGrip = this.baseHandGrip;
+    applySculptedHandGripPose(this.sculptedHands, this.liveRightHandGrip, this.liveLeftHandGrip);
+  }
+
+  public getBaseHandGrip(): number {
+    return this.baseHandGrip;
+  }
+
+  private resolveTargetHandGrips(slot: CustomClipSlot): { right: number; left: number } {
+    const base = this.baseHandGrip;
+    let right = base;
+    let left = base;
+
+    const heldR = this.heldHand === 'right' || this.heldHand === 'both';
+    const heldL = this.heldHand === 'left' || this.heldHand === 'both';
+
+    if (heldR || this.drinkPropVisible || this.testOverride?.kind === 'glide') {
+      right = Math.max(right, 0.78);
+    }
+    if (heldL || this.testOverride?.kind === 'glide' || this.testOverride?.kind === 'block') {
+      left = Math.max(left, 0.78);
+    }
+
+    if (slot === 'punch') {
+      right = Math.max(right, 0.98);
+      left = Math.max(left, 0.92);
+    } else if (
+      slot === 'hold' ||
+      slot === 'attack' ||
+      slot === 'swing' ||
+      slot === 'stab' ||
+      slot === 'dig' ||
+      slot === 'chopWood' ||
+      slot === 'rake' ||
+      slot === 'hoe' ||
+      slot === 'sweep' ||
+      slot === 'waterGarden' ||
+      slot === 'tinker' ||
+      slot === 'throw'
+    ) {
+      right = Math.max(right, 0.76);
+    } else if (
+      slot === 'fishing' ||
+      slot === 'pull' ||
+      slot === 'lift' ||
+      slot === 'bowPull' ||
+      slot === 'climbVertical'
+    ) {
+      right = Math.max(right, 0.76);
+      left = Math.max(left, 0.74);
+    }
+
+    return { right, left };
+  }
+
+  private updateSculptedHandGrips(dt: number, slot: CustomClipSlot) {
+    if (!this.sculptedHands.left && !this.sculptedHands.right) return;
+    const { right, left } = this.resolveTargetHandGrips(slot);
+    const alpha = 1 - Math.exp(-18 * Math.max(0.001, dt));
+    this.liveRightHandGrip = THREE.MathUtils.lerp(this.liveRightHandGrip, right, alpha);
+    this.liveLeftHandGrip = THREE.MathUtils.lerp(this.liveLeftHandGrip, left, alpha);
+    applySculptedHandGripPose(this.sculptedHands, this.liveRightHandGrip, this.liveLeftHandGrip);
   }
 
   public setWaveOverlay(active: boolean) {
@@ -2954,7 +3046,7 @@ export class ProceduralRigController {
         : (this.settings.armSpreadAngle ?? 0);
     const effectiveSpread =
       extraSpreadDeg > 0 && this.settings.armRelaxAngle > 0
-        ? Math.min(this.settings.armRelaxAngle, activeSpreadDeg + extraSpreadDeg)
+        ? Math.max(activeSpreadDeg, Math.min(this.settings.armRelaxAngle + 24, activeSpreadDeg + extraSpreadDeg))
         : activeSpreadDeg + extraSpreadDeg;
     const netLowerDeg = this.settings.armRelaxAngle - effectiveSpread;
     if (Math.abs(netLowerDeg) < 0.25) return 0;
@@ -2997,6 +3089,7 @@ export class ProceduralRigController {
         const cap = boneName ? this.allBones.get(boneName) : undefined;
         if (cap) restoreIfUnchanged(cap);
       }
+      this.updateSculptedHandGrips(0.016, slot);
       return;
     }
 
@@ -3044,6 +3137,7 @@ export class ProceduralRigController {
       cap.postClipQuat.copy(cap.node.quaternion);
       cap.hasPostClipQuat = true;
     }
+    this.updateSculptedHandGrips(0.016, slot);
   }
 
   private evaluateLogicChainStepRaw(
@@ -3181,6 +3275,12 @@ export class ProceduralRigController {
       this.attackElapsed += clampedDt * Math.max(0.25, speed * slotTuning.speedMultiplier);
     }
 
+    this.evaluateUpdatePose(clampedDt, slot, speed);
+    this.updateSculptedHandGrips(rawClampedDt, slot);
+  }
+
+  private evaluateUpdatePose(clampedDt: number, slot: CustomClipSlot, speed: number) {
+    const slotTuning = resolveSlotMotionTuning(this.settings, slot);
     // 0. Motion Editor Pose Snapshot (direct interactive joint posing)
     if (this.testOverride && this.testOverride.kind === 'poseSnapshot') {
       this.hasLivePoseForTransition = false;

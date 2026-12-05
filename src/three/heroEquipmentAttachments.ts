@@ -1079,7 +1079,13 @@ export function attachEquipmentToCustomModel(
   const handTargetBone = bones.rightHand ?? bones.rightLowerArm ?? heroCustom.scaledRoot;
   const hasDedicatedHandBone = Boolean(bones.rightHand && bones.rightHand !== bones.rightLowerArm);
   const gripPos = new THREE.Vector3();
-  if (samples.rightHandPts.length >= 4 && hasDedicatedHandBone && bones.rightHand) {
+  const rightPocketNode =
+    bones.rightHand?.getObjectByName('RightHandGripPocket') ??
+    heroCustom.scaledRoot.getObjectByName('RightHandGripPocket');
+  if (rightPocketNode) {
+    rightPocketNode.updateWorldMatrix(true, false);
+    rightPocketNode.getWorldPosition(gripPos);
+  } else if (samples.rightHandPts.length >= 4 && hasDedicatedHandBone && bones.rightHand) {
     const centroid = new THREE.Vector3();
     for (const pt of samples.rightHandPts) centroid.add(pt);
     centroid.divideScalar(samples.rightHandPts.length);
@@ -1147,7 +1153,13 @@ export function attachEquipmentToCustomModel(
     bones.leftHand && bones.leftHand !== bones.leftLowerArm
   );
   const leftGripPos = new THREE.Vector3();
-  if (bones.leftHand) {
+  const leftPocketNode =
+    bones.leftHand?.getObjectByName('LeftHandGripPocket') ??
+    heroCustom.scaledRoot.getObjectByName('LeftHandGripPocket');
+  if (leftPocketNode) {
+    leftPocketNode.updateWorldMatrix(true, false);
+    leftPocketNode.getWorldPosition(leftGripPos);
+  } else if (bones.leftHand) {
     bones.leftHand.getWorldPosition(leftGripPos);
     if (hasDedicatedLeftHandBone && bones.leftLowerArm && bones.leftLowerArm !== bones.leftHand) {
       bones.leftLowerArm.getWorldPosition(_v2);

@@ -200,6 +200,7 @@ export const SPIKES_ZONE_OPTIONS: { id: CharacterSpikesZone; label: string }[] =
 
 export const EYEWEAR_OPTIONS: { id: CharacterEyewearStyle; label: string }[] = [
   { id: 'none', label: 'None' },
+  { id: 'classicGlasses', label: 'Classic Glasses' },
   { id: 'roundGlasses', label: 'Round Glasses' },
   { id: 'goggles', label: 'Pilot Goggles' },
   { id: 'cyberVisor', label: 'Cyber Visor' },
@@ -292,6 +293,7 @@ export const ANIM_OPTIONS: { id: PreviewAnimMode; label: string }[] = [
   { id: 'idle', label: 'Idle' },
   { id: 'walk', label: 'Walk' },
   { id: 'run', label: 'Run' },
+  { id: 'hold', label: 'Hold' },
   { id: 'jump', label: 'Jump' },
   { id: 'interact', label: 'Wave' },
   { id: 'attack', label: 'Action' },

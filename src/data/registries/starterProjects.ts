@@ -211,7 +211,7 @@ function buildCastleProject(name: string): GameProject {
     updatedAt: new Date().toISOString(),
     levels: [courtyard, dungeon, throne],
     heroName: 'Pip',
-    heroBody: 'Adventurer',
+    heroBody: 'StandardHumanoid',
     heroColors: { tunic: '#6C4CF1', cloak: '#F2545B', hair: '#5A3825', skin: '#F4C7A1' },
     enabledActions: [...StarterActions],
     hud: defaultHUDProfile(),
@@ -232,7 +232,7 @@ function buildThemedProject(
   symbol: string,
   colorHex: string,
   tagline: string,
-  heroBody = 'Explorer',
+  heroBody = 'StandardHumanoid',
   environmentType: EnvironmentType = 'openWorld'
 ): GameProject {
   const built: GameLevel[] = levels.map((title, idx) => {
@@ -1419,7 +1419,7 @@ function buildDrivingProject(name: string): GameProject {
     updatedAt: new Date().toISOString(),
     levels: [rally],
     heroName: 'Ace',
-    heroBody: 'Explorer',
+    heroBody: 'StandardHumanoid',
     heroColors: { tunic: '#38BDF8', cloak: '#F59E0B', hair: '#1F2937', skin: '#F4C7A1' },
     enabledActions: [...StarterActions],
     hud: defaultHUDProfile(),
@@ -2143,7 +2143,7 @@ export function projectFromTemplate(name: string, template: GameTemplate): GameP
         'figure.run',
         '#22B573',
         'Side-scrolling cliffs, bridges, and multi-layer 3D skies.',
-        'Explorer',
+        'StandardHumanoid',
         'sideScroller'
       );
     case 'quest':
@@ -2157,7 +2157,7 @@ export function projectFromTemplate(name: string, template: GameTemplate): GameP
         'bubble.left.fill',
         '#FF9F1C',
         'Help the village find the lost lantern.',
-        'Adventurer',
+        'StandardHumanoid',
         'openWorld'
       );
     case 'dungeon':
@@ -2213,7 +2213,7 @@ export function projectFromTemplate(name: string, template: GameTemplate): GameP
         updatedAt: new Date().toISOString(),
         levels: [level],
         heroName: 'Pip',
-        heroBody: 'Adventurer',
+        heroBody: 'StandardHumanoid',
         heroColors: { tunic: '#6C4CF1', cloak: '#F2545B', hair: '#5A3825', skin: '#F4C7A1' },
         enabledActions: [...StarterActions],
         hud: defaultHUDProfile(),
@@ -2239,7 +2239,7 @@ export function starterProjects(): GameProject[] {
       'sun.max.fill',
       '#22B573',
       'Explore a warm twilight-lit forest island and uncover hidden grottos.',
-      'Explorer',
+      'StandardHumanoid',
       'openWorld'
     ),
   ];

@@ -13,6 +13,7 @@ import type {
   CharacterHairSculptConfig,
   CharacterHeadSegmentProfile,
   CharacterMakerDoc,
+  CharacterMouthRecessConfig,
   CharacterMouthSculptConfig,
   CharacterMuzzleConfig,
   CharacterNoseStyle,
@@ -109,6 +110,7 @@ export interface ResolvedCharacterExtras {
   mouthOffsetZ: number;
   mouthTiltDeg: number;
   mouthRecessEnabled: boolean;
+  mouthRecess: CharacterMouthRecessConfig;
   mouthTongueEnabled: boolean;
   mouthTongueColor: string;
   mouthTeethStyle: CharacterTeethStyle;
@@ -156,9 +158,14 @@ export interface ResolvedCharacterExtras {
   facialHair: CharacterFacialHairConfig;
   shoulderHeightOffset: number;
   headHeightOffset: number;
+  earBaseScale: number;
+  earTipScale: number;
+  earLengthScale: number;
+  earPointiness: number;
   earOffsetX: number;
   earOffsetY: number;
   earOffsetZ: number;
+  handGrip: number;
 }
 
 export type CharacterFurArchetypeId =
@@ -195,6 +202,8 @@ export interface ExtraFurHostGeo {
 
 
 export type SculptedBladeEarStyle =
+  | 'human'
+  | 'squirrelRound'
   | 'rabbitLong'
   | 'rabbitFloppy'
   | 'catFoxTriangle'

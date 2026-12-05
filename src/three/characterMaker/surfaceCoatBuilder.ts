@@ -458,12 +458,33 @@ export function buildSurfaceCoatAndSpikes(
       let isOuterEar = false;
       let isBellyPad = false;
       let isMuzzleSeam = false;
+      let isMouthCavity = false;
       if (seamArr && vIdx < seamArr.length) {
         const sz = seamArr[vIdx];
         if (sz === 89) isInnerEar = true;
         else if (sz === 88) isOuterEar = true;
         else if (sz === 90) isBellyPad = true;
+        else if (sz === 95) isMouthCavity = true;
         else if (sz >= 100 && sz <= 104) isMuzzleSeam = true;
+      }
+
+      if (isMouthCavity) {
+        return {
+          isMuzzle: false,
+          isFace: false,
+          isInnerEar: false,
+          isOuterEar: false,
+          isBellyPad: false,
+          lenMult: 0,
+          thickMult: 0,
+          densityMult: 0,
+          muzzleWeight: 0,
+          faceWeight: 0,
+          limbWeight: 0,
+          upperArmWeight: 0,
+          neckWeight: 0,
+          tailWeight: 0,
+        };
       }
 
       if (isExtraEar || !partWeights || vIdx * 15 + 14 >= partWeights.length) {

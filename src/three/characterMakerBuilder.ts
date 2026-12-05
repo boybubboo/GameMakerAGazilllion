@@ -41,11 +41,17 @@ import {
 import {
   buildSculptedAntennaGeometry,
   buildSculptedBladeEarGeometry,
-  buildSculptedRoundEarGeometry,
   computeEarSidePlacement,
   isSculptedBladeEarStyle,
 } from './characterMaker/earGeometry';
 import { buildSurfaceCoatAndSpikes } from './characterMaker/surfaceCoat';
+import {
+  applyMouthRecessToGeometry,
+  MOUTH_CAVITY_SEAM_ZONE,
+  type MouthRecessFrame,
+} from './characterMaker/mouthRecessGeometry';
+import { buildMouthCavityInternalsGroup } from './characterMaker/mouthInternalsBuilder';
+import { buildSculptedHandGroup } from './characterMaker/handBuilder';
 
 export type {
   BuiltCharacterAsset,
@@ -63,12 +69,16 @@ export {
   createDefaultHairSideConfig,
   createDefaultHeadCrown,
   createDefaultHeadJaw,
+  createDefaultMouthRecessConfig,
+  createDefaultMouthTeethConfig,
+  createDefaultMouthTongueConfig,
   createDefaultSpikesConfig,
   createDefaultSurfaceCoat,
   createFurArchetypePreset,
   createHairPresetConfig,
   createMuzzlePreset,
   getBeakPresetDefaults,
+  getEarPresetShapeDefaults,
   resolveCharacterExtras,
 } from './characterMaker/defaults';
 export {
@@ -485,6 +495,8 @@ export function buildCharacterRigAndMesh(
     lLoIdx: number;
     rUpIdx: number;
     rLoIdx: number;
+    lLoBone: THREE.Bone;
+    rLoBone: THREE.Bone;
   } | null = null;
   if (doc.extraArmsEnabled) {
     const exY = shoulderY + doc.extraArmHeightOffset;
@@ -513,6 +525,8 @@ export function buildCharacterRigAndMesh(
       lLoIdx: exLL.index,
       rUpIdx: exRU.index,
       rLoIdx: exRL.index,
+      lLoBone: exLL.bone,
+      rLoBone: exRL.bone,
     };
   }
 
@@ -1154,13 +1168,18 @@ export function buildCharacterRigAndMesh(
       skinGroup: armGroup,
       skinJointBridgeGroup: 0,
     });
+    const handDir = new THREE.Vector3().subVectors(wr, el).normalize();
+    const isArticulatedFingers = includeHand && doc.handStyle.startsWith('fingers');
+    const forearmEnd = isArticulatedFingers
+      ? wr.clone().addScaledVector(handDir, -Math.min(0.016, loProf.endRadius * 0.48))
+      : wr;
     prims.push({
       kind: 'capsule',
       a: tupleVec(el),
-      b: tupleVec(wr),
+      b: tupleVec(forearmEnd),
       startRadius: loProf.startRadius,
       midRadius: loProf.midRadius,
-      endRadius: loProf.endRadius,
+      endRadius: isArticulatedFingers ? loProf.endRadius * 0.88 : loProf.endRadius,
       curvature: loProf.curvature,
       blendScale: 0.66,
       color: hexToRgbTuple(loProf.color),
@@ -1174,7 +1193,6 @@ export function buildCharacterRigAndMesh(
 
     if (!includeHand) return;
 
-    const handDir = new THREE.Vector3().subVectors(wr, el).normalize();
     const handCol = hexToRgbTuple(loProf.color);
     const hs = doc.handScale;
     const palmLen = 0.072 * hs;
@@ -1330,89 +1348,9 @@ export function buildCharacterRigAndMesh(
       return;
     }
 
-    // Articulated Fingers (2..5 including Opposable Thumb)
-    const totalDigits =
-      doc.handStyle === 'fingers2'
-        ? 2
-        : doc.handStyle === 'fingers3'
-        ? 3
-        : doc.handStyle === 'fingers4'
-        ? 4
-        : 5;
-    const fingerCount = totalDigits - 1;
-
-    prims.push({
-      kind: 'capsule',
-      a: tupleVec(wr),
-      b: tupleVec(palmEnd),
-      oval: [0.95, 1.32],
-      startRadius: loProf.endRadius * 0.96 * hs,
-      midRadius: 0.036 * hs,
-      endRadius: 0.032 * hs,
-      curvature: 0.15,
-      blendScale: 0.34,
-      color: handCol,
-      boneA: handIdx,
-      partKey: handPartKey,
-      seamZone: handSeamZone,
-      sdfGroup: armGroup,
-      skinGroup: armGroup,
-    });
-
-    const thumbBase = wr
-      .clone()
-      .addScaledVector(handDir, palmLen * 0.55)
-      .add(new THREE.Vector3(0, 0.012 * hs, 0.03 * hs));
-    const thumbDir = handDir
-      .clone()
-      .add(new THREE.Vector3(-sideSign * 0.12, 0.25, 0.72))
-      .normalize();
-    const thumbTip = thumbBase.clone().addScaledVector(thumbDir, 0.056 * hs);
-    prims.push({
-      kind: 'capsule',
-      a: tupleVec(thumbBase),
-      b: tupleVec(thumbTip),
-      startRadius: 0.0145 * hs,
-      midRadius: 0.0125 * hs,
-      endRadius: 0.0105 * hs,
-      curvature: 0.05,
-      blendScale: 0.18,
-      color: handCol,
-      boneA: handIdx,
-      partKey: handPartKey,
-      seamZone: handSeamZone,
-      sdfGroup: armGroup,
-      skinGroup: armGroup,
-    });
-
-    const fanAngle = doc.fingerSpread * 0.55;
-    for (let f = 0; f < fingerCount; f++) {
-      const frac = fingerCount === 1 ? 0 : (f / (fingerCount - 1)) * 2 - 1;
-      const zOff = (0.022 - frac * 0.028) * hs;
-      const lenScale = fingerCount === 4 && (f === 0 || f === 3) ? 0.84 : 1.0;
-      const fBase = palmEnd.clone().add(new THREE.Vector3(0, 0, zOff));
-      const fDir = handDir
-        .clone()
-        .add(new THREE.Vector3(0, -0.08, -frac * fanAngle))
-        .normalize();
-      const fTip = fBase.clone().addScaledVector(fDir, 0.072 * hs * lenScale);
-      prims.push({
-        kind: 'capsule',
-        a: tupleVec(fBase),
-        b: tupleVec(fTip),
-        startRadius: 0.0125 * hs,
-        midRadius: 0.011 * hs,
-        endRadius: 0.0088 * hs,
-        curvature: 0.05,
-        blendScale: 0.16,
-        color: handCol,
-        boneA: handIdx,
-        partKey: handPartKey,
-        seamZone: handSeamZone,
-        sdfGroup: armGroup,
-        skinGroup: armGroup,
-      });
-    }
+    // Articulated Fingers (2..5 including Opposable Thumb) are built after skeleton bind as
+    // high-resolution sculpted palm + separate finger phalanges + opposable thumb in handBuilder.ts.
+    return;
   };
 
   addArmChain(1, lShoulderPos, lElbowPos, lWristPos, lUpperArmB.index, lLowerArmB.index, lHandB.index);
@@ -1537,7 +1475,10 @@ export function buildCharacterRigAndMesh(
     });
 
     const fs = doc.footScale;
-    const fCol = doc.footStyle === 'hoof' ? tipCol : hexToRgbTuple(loProf.color);
+    const fCol =
+      doc.footStyle === 'hoof' || doc.footStyle === 'biped'
+        ? tipCol
+        : hexToRgbTuple(loProf.color);
     const footCenterY = Math.max(0.032, footThickness * 0.48);
 
     if (doc.footStyle === 'hoof') {
@@ -1586,7 +1527,7 @@ export function buildCharacterRigAndMesh(
           endRadius: 0.015 * fs,
           curvature: 0.25,
           blendScale: 0.2,
-          color: fCol,
+          color: tipCol,
           boneA: footIdx,
           partKey: footPartKey,
           seamZone: footSeamZone,
@@ -2098,82 +2039,24 @@ export function buildCharacterRigAndMesh(
   // ---- EARS ----
   if (doc.earStyle !== 'none') {
     const eCol = hexToRgbTuple(doc.earColor);
-    const eScale = doc.earSize;
-    const hasInnerEar = doc.innerEarEnabled !== false;
-    const innerDepth = THREE.MathUtils.clamp(doc.innerEarDepth ?? 0.42, 0, 1);
-    const innerScale = THREE.MathUtils.clamp(doc.innerEarScale ?? 0.74, 0.25, 1.15);
-    const inCol = hexToRgbTuple(doc.innerEarColor || '#F9A8D4');
 
     ([-1, 1] as const).forEach((side) => {
       const earPlace = computeEarSidePlacement(doc.earStyle, side, doc, ext, headCenterY, headTopY);
-      if (doc.earStyle === 'human') {
-        const earCtr = earPlace.rootPt;
-        prims.push({
-          kind: 'ellipsoid',
-          a: [earCtr.x + side * 0.018 * eScale, earCtr.y, earCtr.z - 0.008],
-          b: [0.025 * eScale, 0.044 * eScale, 0.028 * eScale],
-          startRadius: 0.03,
-          midRadius: 0.03,
-          endRadius: 0.03,
-          curvature: 0,
-          blendScale: 0.38,
-          color: eCol,
-          boneA: headB.index,
-          seamZone: 88,
-        });
-        if (hasInnerEar) {
-          if (innerDepth > 0.04) {
-            prims.push({
-              kind: 'ellipsoid',
-              op: 'sub',
-              a: [earCtr.x + side * 0.019 * eScale, earCtr.y, earCtr.z - 0.002 * eScale],
-              b: [
-                0.014 * eScale * innerScale,
-                0.028 * eScale * innerScale,
-                (0.012 + innerDepth * 0.016) * eScale,
-              ],
-              startRadius: 0.02,
-              midRadius: 0.02,
-              endRadius: 0.02,
-              curvature: 0,
-              blendScale: 0.26,
-              color: inCol,
-              boneA: headB.index,
-              seamZone: 89,
-            });
-          } else {
-            prims.push({
-              kind: 'ellipsoid',
-              a: [earCtr.x + side * 0.018 * eScale, earCtr.y, earCtr.z - 0.002 * eScale],
-              b: [0.013 * eScale * innerScale, 0.024 * eScale * innerScale, 0.010 * eScale],
-              startRadius: 0.02,
-              midRadius: 0.02,
-              endRadius: 0.02,
-              curvature: 0,
-              blendScale: 0.22,
-              color: inCol,
-              boneA: headB.index,
-              seamZone: 89,
-            });
-          }
-        }
-      } else {
-        // All sculpted round/blade/antenna ears attach directly to headB.bone in Step 4d
-        // Add only a compact tucked SDF ear-socket root blend inside the skull so bases join cleanly
-        prims.push({
-          kind: 'ellipsoid',
-          a: tupleVec(earPlace.socketPt),
-          b: earPlace.socketRadii,
-          startRadius: 0.02,
-          midRadius: 0.02,
-          endRadius: 0.02,
-          curvature: 0,
-          blendScale: 0.26,
-          color: doc.earStyle === 'antennae' ? hexToRgbTuple(doc.head.color) : eCol,
-          boneA: headB.index,
-          seamZone: 88,
-        });
-      }
+      // All sculpted pinna/antenna ears (including human & round) attach directly to headB.bone in Step 4d.
+      // Add only a compact tucked SDF ear-socket root blend inside the skull so bases join cleanly.
+      prims.push({
+        kind: 'ellipsoid',
+        a: tupleVec(earPlace.socketPt),
+        b: earPlace.socketRadii,
+        startRadius: 0.02,
+        midRadius: 0.02,
+        endRadius: 0.02,
+        curvature: 0,
+        blendScale: 0.26,
+        color: doc.earStyle === 'antennae' ? hexToRgbTuple(doc.head.color) : eCol,
+        boneA: headB.index,
+        seamZone: 88,
+      });
     });
   }
 
@@ -2701,7 +2584,7 @@ export function buildCharacterRigAndMesh(
     const preRayOrigin = new THREE.Vector3(0, mouthAnchorY, mouthAnchorZ + tipSkinPad);
     cachedMouthSurfHit = preMouthEval.projectPointToSurface(preRayOrigin, mouthDir, 24);
 
-    if (ext.mouthRecessEnabled) {
+    if (ext.mouthRecessEnabled && !ext.mouthRecess.enabled) {
       const ms = avgMouthPreSize;
       const mw = 0.048 * ms * avgMouthPreWidth;
       const mh = 0.038 * ms * avgMouthPreOpen;
@@ -2779,10 +2662,32 @@ export function buildCharacterRigAndMesh(
     rFootB.index,
     ...(doc.handStyle === 'birdWing'
       ? (isFeatherCoat || isFurCoat ? [] : [lHandB.index, rHandB.index])
-      : doc.handStyle === 'hoof'
+      : doc.handStyle === 'hoof' || doc.handStyle.startsWith('fingers')
         ? [lHandB.index, rHandB.index]
         : []),
   ]);
+
+  let mouthRecessFrame: MouthRecessFrame | null = null;
+  if (ext.mouthRecess.enabled && ext.beakStyle === 'none') {
+    const nonHeadBones = new Set<number>();
+    for (let bi = 0; bi < bones.length; bi++) {
+      if (bi !== headB.index && bi !== neckB.index) {
+        nonHeadBones.add(bi);
+      }
+    }
+    mouthRecessFrame = applyMouthRecessToGeometry({
+      mcResult,
+      evaluator,
+      config: ext.mouthRecess,
+      boneCount: bones.length,
+      headBoneIndex: headB.index,
+      excludedLimbBones: nonHeadBones,
+      mouthAnchorY,
+      mouthAnchorZ,
+      tipSkinPad,
+      interiorFallback: new THREE.Vector3(0, headCenterY, doc.headForwardTilt),
+    });
+  }
 
   const isBirdBelly = doc.handStyle === 'birdWing' || ext.beakStyle !== 'none';
   const bellyPatchShape: CharacterBellyPatchShape =
@@ -2906,11 +2811,12 @@ export function buildCharacterRigAndMesh(
     const vCnt = gPos.count;
     for (let vi = 0; vi < vCnt; vi++) {
       if (bellyExcludeBones.has(gSkinIdx.getX(vi))) continue;
+      const origZone = sz && vi < sz.length ? sz[vi] : -1;
+      if (origZone === MOUTH_CAVITY_SEAM_ZONE) continue;
       const vx = gPos.getX(vi);
       const vy = gPos.getY(vi);
       const vz = gPos.getZ(vi);
       const nz = gNorm.getZ(vi);
-      const origZone = sz && vi < sz.length ? sz[vi] : -1;
       const isThroatZone = origZone === 90 && vy > bellyYTop - 0.015;
       const mask = isThroatZone ? 1.0 : evalBellyPatchMask(vx, vy, vz, nz);
       if (mask > 0.005) {
@@ -2959,6 +2865,10 @@ export function buildCharacterRigAndMesh(
         continue;
       }
       const zone = sz && vi < sz.length ? sz[vi] : -1;
+      if (zone === MOUTH_CAVITY_SEAM_ZONE) {
+        furCover[vi] = 0;
+        continue;
+      }
       if (zone === 89 && !innerOn) {
         furCover[vi] = 0;
         continue;
@@ -3155,57 +3065,35 @@ export function buildCharacterRigAndMesh(
   const skeleton = new THREE.Skeleton(bones);
   skinnedMesh.bind(skeleton);
 
-  // Attach high-resolution sculpted animal/fantasy ears directly to headB.bone so they stay crisp,
+  // Attach high-resolution sculpted curved ears directly to headB.bone so they stay crisp,
   // watertight, and permanently locked to head/neck lowering at all preview & build resolutions
   const extraFurHosts: ExtraFurHostGeo[] = [];
   const earCentersWorld: THREE.Vector3[] = [];
-  if (doc.earStyle !== 'none' && doc.earStyle !== 'human') {
+  if (doc.earStyle !== 'none') {
     const eScale = doc.earSize;
     const hasInnerEar = doc.innerEarEnabled !== false;
     const innerDepth = THREE.MathUtils.clamp(doc.innerEarDepth ?? 0.42, 0, 1);
-    const innerScale = THREE.MathUtils.clamp(doc.innerEarScale ?? 0.74, 0.25, 1.15);
+    const innerScale = THREE.MathUtils.clamp(doc.innerEarScale ?? 0.74, 0.22, 1.15);
     const inColHex = doc.innerEarColor || '#F9A8D4';
+    const earShapeOpts = {
+      baseScale: ext.earBaseScale,
+      tipScale: ext.earTipScale,
+      lengthScale: ext.earLengthScale,
+      pointiness: ext.earPointiness,
+    };
 
     ([-1, 1] as const).forEach((side) => {
       const earPlace = computeEarSidePlacement(doc.earStyle, side, doc, ext, headCenterY, headTopY);
       const focusCenterWorld = earPlace.rootPt.clone().add(earPlace.earCenterOffset);
 
-      if (doc.earStyle === 'squirrelRound') {
-        earCentersWorld.push(focusCenterWorld);
-        const { geometry: earGeo, seamZones: earSeamZones } = buildSculptedRoundEarGeometry(
-          eScale,
-          doc.earColor,
-          inColHex,
-          hasInnerEar,
-          innerDepth,
-          innerScale,
-          ext.surfaceCoat
-        );
-        const earMesh = new THREE.Mesh(earGeo, bodyMat);
-        earMesh.name = side === 1 ? 'SculptedLeftRoundEar' : 'SculptedRightRoundEar';
-        earMesh.userData.isSculptedEar = true;
-        earMesh.position.copy(earPlace.rootPt).sub(headPos);
-        earMesh.rotation.z = -side * doc.earTilt * 0.35;
-        earMesh.rotation.y = side * 0.14;
-        earMesh.castShadow = true;
-        earMesh.receiveShadow = true;
-        headB.bone.add(earMesh);
-        earMesh.updateMatrixWorld(true);
-
-        extraFurHosts.push({
-          geometry: earGeo,
-          boneIndex: headB.index,
-          worldMatrix: earMesh.matrixWorld.clone(),
-          seamZones: earSeamZones,
-          earCenterWorld: focusCenterWorld,
-        });
-      } else if (doc.earStyle === 'antennae') {
+      if (doc.earStyle === 'antennae') {
         const antGeo = buildSculptedAntennaGeometry(
           side,
           eScale,
           doc.earTilt,
           doc.head.color,
-          doc.earColor
+          doc.earColor,
+          ext.earLengthScale
         );
         const antMesh = new THREE.Mesh(antGeo, bodyMat);
         antMesh.name = side === 1 ? 'SculptedLeftAntenna' : 'SculptedRightAntenna';
@@ -3228,7 +3116,8 @@ export function buildCharacterRigAndMesh(
           hasInnerEar,
           innerDepth,
           innerScale,
-          ext.surfaceCoat
+          ext.surfaceCoat,
+          earShapeOpts
         );
         const earMesh = new THREE.Mesh(earGeo, bodyMat);
         earMesh.name = side === 1 ? 'SculptedLeftEar' : 'SculptedRightEar';
@@ -3409,6 +3298,76 @@ export function buildCharacterRigAndMesh(
     attachFeatheredArmSide(1, lUpperArmB.bone, lLowerArmB.bone);
     attachFeatheredArmSide(-1, rUpperArmB.bone, rLowerArmB.bone);
   }
+
+  // 4a-1. Attach sculpted articulated hands + opposable thumbs (2..5 digits) to Hand bones
+  if (doc.handStyle.startsWith('fingers')) {
+    const lHandDir = new THREE.Vector3().subVectors(lWristPos, lElbowPos).normalize();
+    const rHandDir = new THREE.Vector3().subVectors(rWristPos, rElbowPos).normalize();
+    const leftHandNodes = buildSculptedHandGroup({
+      sideSign: 1,
+      handDir: lHandDir,
+      wristRadius: doc.lowerArm.endRadius,
+      handScale: doc.handScale,
+      handStyle: doc.handStyle,
+      fingerSpread: doc.fingerSpread,
+      handColorHex: doc.lowerArm.color,
+      material: bodyMat,
+      initialGrip: ext.handGrip,
+    });
+    lHandB.bone.add(leftHandNodes.handRoot);
+
+    const rightHandNodes = buildSculptedHandGroup({
+      sideSign: -1,
+      handDir: rHandDir,
+      wristRadius: doc.lowerArm.endRadius,
+      handScale: doc.handScale,
+      handStyle: doc.handStyle,
+      fingerSpread: doc.fingerSpread,
+      handColorHex: doc.lowerArm.color,
+      material: bodyMat,
+      initialGrip: ext.handGrip,
+    });
+    rHandB.bone.add(rightHandNodes.handRoot);
+
+    if (extraArmPos) {
+      const exLDir = new THREE.Vector3().subVectors(extraArmPos.lWr, extraArmPos.lEl).normalize();
+      const exRDir = new THREE.Vector3().subVectors(extraArmPos.rWr, extraArmPos.rEl).normalize();
+      const exLeftHand = buildSculptedHandGroup({
+        sideSign: 1,
+        handDir: exLDir,
+        wristRadius: doc.extraArmProfile.endRadius,
+        handScale: doc.handScale,
+        handStyle: doc.handStyle,
+        fingerSpread: doc.fingerSpread,
+        handColorHex: doc.extraArmProfile.color,
+        material: bodyMat,
+        initialGrip: ext.handGrip,
+      });
+      exLeftHand.handRoot.name = 'ExtraLeftSculptedHand';
+      exLeftHand.handRoot.position.copy(
+        extraArmPos.lWr.clone().sub(extraArmPos.lEl)
+      );
+      extraArmPos.lLoBone.add(exLeftHand.handRoot);
+
+      const exRightHand = buildSculptedHandGroup({
+        sideSign: -1,
+        handDir: exRDir,
+        wristRadius: doc.extraArmProfile.endRadius,
+        handScale: doc.handScale,
+        handStyle: doc.handStyle,
+        fingerSpread: doc.fingerSpread,
+        handColorHex: doc.extraArmProfile.color,
+        material: bodyMat,
+        initialGrip: ext.handGrip,
+      });
+      exRightHand.handRoot.name = 'ExtraRightSculptedHand';
+      exRightHand.handRoot.position.copy(
+        extraArmPos.rWr.clone().sub(extraArmPos.rEl)
+      );
+      extraArmPos.rLoBone.add(exRightHand.handRoot);
+    }
+  }
+  root.userData.defaultHandGrip = ext.handGrip;
 
   // 4a-2. Subtle sculpted cream chest feather scallops on upper chest for smooth-clay bird characters
   if (!hasActiveFurOrFeatherCoat && doc.bellyPatchEnabled && (doc.handStyle === 'birdWing' || ext.beakStyle !== 'none')) {
@@ -4146,7 +4105,19 @@ export function buildCharacterRigAndMesh(
           ? rightMouth.size
           : doc.mouthSize;
 
-  if (doc.mouthStyle !== 'none' && doc.mouthStyle !== 'beak' && (leftMouth.enabled || rightMouth.enabled)) {
+  const hasSculptedMouthRecess = ext.mouthRecess.enabled && ext.beakStyle === 'none';
+  if (hasSculptedMouthRecess && mouthRecessFrame) {
+    const internalsGroup = buildMouthCavityInternalsGroup(
+      ext.mouthRecess,
+      mouthRecessFrame,
+      headWorldInverse,
+      headWorldQInv
+    );
+    if (internalsGroup) {
+      headB.bone.add(internalsGroup);
+    }
+  }
+  if (!hasSculptedMouthRecess && doc.mouthStyle !== 'none' && doc.mouthStyle !== 'beak' && (leftMouth.enabled || rightMouth.enabled)) {
     const activeMouthCount = (leftMouth.enabled ? 1 : 0) + (rightMouth.enabled ? 1 : 0);
     const ms =
       activeMouthCount === 2

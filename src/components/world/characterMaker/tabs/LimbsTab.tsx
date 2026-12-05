@@ -13,7 +13,16 @@ export interface LimbsTabProps {
   updateDoc: DocUpdater;
   renderSliderRow: SliderRowRenderer;
   renderColorRow: ColorRowRenderer;
+  previewHeldObject?: boolean;
+  onTogglePreviewHeldObject?: () => void;
 }
+
+const HAND_GRIP_PRESETS: { label: string; value: number }[] = [
+  { label: 'Open', value: 0 },
+  { label: 'Relaxed', value: 0.18 },
+  { label: 'Grip', value: 0.76 },
+  { label: 'Fist', value: 1.0 },
+];
 
 export const LimbsTab: React.FC<LimbsTabProps> = ({
   doc,
@@ -21,6 +30,8 @@ export const LimbsTab: React.FC<LimbsTabProps> = ({
   updateDoc,
   renderSliderRow,
   renderColorRow,
+  previewHeldObject = false,
+  onTogglePreviewHeldObject,
 }) => (
                 <>
                   {/* Hands (2..5 Fingers with Thumb, Paw, Claw, Hoof) */}
@@ -51,15 +62,67 @@ export const LimbsTab: React.FC<LimbsTabProps> = ({
                       (val) => updateDoc((d) => ({ ...d, handScale: val })),
                       '×'
                     )}
-                    {doc.handStyle.startsWith('fingers') &&
-                      renderSliderRow(
-                        'Finger Spread',
-                        doc.fingerSpread,
-                        0.1,
-                        1.0,
-                        0.05,
-                        (val) => updateDoc((d) => ({ ...d, fingerSpread: val }))
-                      )}
+                    {doc.handStyle.startsWith('fingers') && (
+                      <>
+                        {renderSliderRow(
+                          'Finger Spread',
+                          doc.fingerSpread,
+                          0.1,
+                          1.0,
+                          0.05,
+                          (val) => updateDoc((d) => ({ ...d, fingerSpread: val }))
+                        )}
+                        <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
+                          {renderSliderRow(
+                            'Hand Grip (Open ↔ Close)',
+                            ext.handGrip,
+                            0,
+                            1,
+                            0.02,
+                            (val) => updateDoc((d) => ({ ...d, handGrip: val }))
+                          )}
+                          <div className="grid grid-cols-4 gap-1">
+                            {HAND_GRIP_PRESETS.map((preset) => {
+                              const active = Math.abs(ext.handGrip - preset.value) < 0.04;
+                              return (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() =>
+                                    updateDoc((d) => ({ ...d, handGrip: preset.value }), true)
+                                  }
+                                  className={`py-1 px-1.5 rounded-lg text-[10px] font-extrabold border transition-colors ${
+                                    active
+                                      ? 'bg-[#7C5CFF] text-white border-[#7C5CFF]'
+                                      : 'bg-white dark:bg-[#141722] border-slate-200/70 dark:border-white/[0.07] text-slate-700 dark:text-slate-200 hover:border-[#7C5CFF]/60'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          {onTogglePreviewHeldObject && (
+                            <button
+                              type="button"
+                              onClick={onTogglePreviewHeldObject}
+                              className={`w-full py-1.5 px-2.5 rounded-xl text-[11px] font-extrabold border flex items-center justify-center gap-1.5 transition-colors ${
+                                previewHeldObject
+                                  ? 'bg-[#7C5CFF] text-white border-[#7C5CFF]'
+                                  : 'bg-white dark:bg-[#141722] border-slate-200/70 dark:border-white/[0.08] text-[#7C5CFF] hover:bg-[#7C5CFF] hover:text-white'
+                              }`}
+                            >
+                              <Hand size={13} />
+                              <span>
+                                {previewHeldObject
+                                  ? 'Hide Object in Hand Preview'
+                                  : 'Preview Object in Hand'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
                     {doc.handStyle === 'birdWing' && (
                       <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-white/[0.06]">
                         {renderColorRow('Wing Tip Color', ext.wingTipColor, (hex) =>
@@ -106,9 +169,24 @@ export const LimbsTab: React.FC<LimbsTabProps> = ({
                       (val) => updateDoc((d) => ({ ...d, footScale: val })),
                       '×'
                     )}
-                    {renderColorRow('Claw / Hoof Tip Color', doc.extremityTipColor, (hex) =>
-                      updateDoc((d) => ({ ...d, extremityTipColor: hex }))
+                    {renderColorRow(
+                      doc.footStyle === 'biped'
+                        ? 'Foot / Shoe Color'
+                        : doc.footStyle === 'paw'
+                          ? 'Paw Toe Tip Color'
+                          : 'Claw / Hoof Tip Color',
+                      doc.extremityTipColor,
+                      (hex) => updateDoc((d) => ({ ...d, extremityTipColor: hex }))
                     )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDoc((d) => ({ ...d, extremityTipColor: d.lowerLeg.color }), true)
+                      }
+                      className="w-full py-1 px-2.5 rounded-xl bg-white dark:bg-[#141722] border border-slate-200/70 dark:border-white/[0.08] text-[10px] font-extrabold text-[#7C5CFF] hover:bg-[#7C5CFF] hover:text-white transition-colors"
+                    >
+                      Match Lower Leg Color
+                    </button>
                   </div>
 
                   {/* Extra Arms Pair */}

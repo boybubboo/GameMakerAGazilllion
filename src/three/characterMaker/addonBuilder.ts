@@ -1,6 +1,260 @@
 import * as THREE from 'three';
-import type { CharacterMakerDoc } from '../../types/maker';
+import type { CharacterAddonConfig, CharacterMakerDoc } from '../../types/maker';
 import type { ResolvedCharacterExtras } from './types';
+
+/**
+ * Builds classic keyhole-bridge wayfarer/panto glasses with a beveled ExtrudeGeometry
+ * front chassis, contoured optical lenses, outer hinge accent pins, sculpted nose pads,
+ * and curved temple arms with matte ear-tip grips.
+ */
+export function buildClassicGlassesGroup(
+  doc: CharacterMakerDoc,
+  addons: CharacterAddonConfig,
+  frameColorHex: string,
+  lensColorHex: string
+): THREE.Group {
+  const ew = new THREE.Group();
+  ew.name = 'CharAddon_Eyewear';
+
+  const sp = Math.max(0.036, doc.eyeSpacing);
+  const rad = Math.max(0.026, doc.eyeSize * 1.15);
+
+  const lensInnerX = Math.max(0.011, sp * 0.34);
+  const lensOuterX = Math.max(sp * 1.56, sp + rad * 0.94);
+  const lensW = lensOuterX - lensInnerX;
+  const lensMidX = (lensInnerX + lensOuterX) * 0.5;
+  const lensTopY = Math.max(rad * 0.88, lensW * 0.43);
+  const lensBotY = -Math.max(rad * 0.90, lensW * 0.44);
+
+  const rimT = Math.max(0.0044, Math.min(0.0072, lensW * 0.095));
+  const topRimT = rimT * 1.18;
+  const frameDepth = Math.max(0.0038, rimT * 0.72);
+
+  const outerTopY = lensTopY + topRimT;
+  const outerBotY = lensBotY - rimT * 0.96;
+  const bridgeTopY = outerTopY - topRimT * 0.28;
+  const bridgeUnderY = lensTopY - topRimT * 0.22;
+  const keyholePinchX = Math.max(0.0072, lensInnerX - rimT * 0.66);
+
+  const lugEndX = lensOuterX + rimT * 2.55;
+  const lugTopY = outerTopY - topRimT * 0.36;
+  const lugBotY = lugTopY - topRimT * 1.62;
+
+  const frameCol = new THREE.Color(frameColorHex || '#1E293B');
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: frameCol,
+    roughness: 0.42,
+    metalness: 0.16,
+  });
+  const hingeCol = frameCol.clone().offsetHSL(0, -0.05, 0.24);
+  const hingeAccentMat = new THREE.MeshStandardMaterial({
+    color: hingeCol,
+    roughness: 0.22,
+    metalness: 0.84,
+  });
+  const gripCol = frameCol.clone().offsetHSL(0, 0, -0.05);
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: gripCol,
+    roughness: 0.85,
+    metalness: 0.04,
+  });
+  const lensMat = new THREE.MeshStandardMaterial({
+    color: lensColorHex || '#38BDF8',
+    roughness: 0.06,
+    metalness: 0.12,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+  });
+
+  // 1. Continuous beveled front frame silhouette (CCW outer perimeter + 2 CW lens holes)
+  const sampleRoundedContour = (pts: THREE.Vector2[], subdivisions = 36): THREE.Vector2[] => {
+    const curve = new THREE.SplineCurve([...pts, pts[0]]);
+    const sampled = curve.getPoints(subdivisions);
+    sampled.pop();
+    return sampled;
+  };
+
+  const makeLensContourRight = (): THREE.Vector2[] =>
+    sampleRoundedContour(
+      [
+        new THREE.Vector2(lensInnerX + lensW * 0.14, lensTopY * 0.88),
+        new THREE.Vector2(lensMidX + lensW * 0.04, lensTopY),
+        new THREE.Vector2(lensOuterX - lensW * 0.08, lensTopY * 0.90),
+        new THREE.Vector2(lensOuterX, lensTopY * 0.48),
+        new THREE.Vector2(lensOuterX - lensW * 0.06, 0),
+        new THREE.Vector2(lensOuterX - lensW * 0.14, lensBotY * 0.62),
+        new THREE.Vector2(lensOuterX - lensW * 0.28, lensBotY * 0.95),
+        new THREE.Vector2(lensMidX - lensW * 0.01, lensBotY),
+        new THREE.Vector2(lensInnerX + lensW * 0.19, lensBotY * 0.84),
+        new THREE.Vector2(lensInnerX + lensW * 0.03, lensBotY * 0.12),
+        new THREE.Vector2(lensInnerX, lensTopY * 0.45),
+      ],
+      40
+    );
+
+  // Half-profile from top bridge center (0, bridgeTopY) out to left lug/rim and back to bottom bridge center (0, bridgeUnderY)
+  const leftSideOuterPts: THREE.Vector2[] = [
+    new THREE.Vector2(0, bridgeTopY),
+    new THREE.Vector2(-lensInnerX * 0.72, bridgeTopY),
+    new THREE.Vector2(-lensInnerX * 1.12, outerTopY * 0.98),
+    new THREE.Vector2(-(lensMidX + lensW * 0.04), outerTopY * 1.02),
+    new THREE.Vector2(-(lensOuterX - lensW * 0.04), outerTopY * 0.97),
+    new THREE.Vector2(-(lugEndX - rimT * 0.42), lugTopY),
+    new THREE.Vector2(-lugEndX, lugTopY - rimT * 0.26),
+    new THREE.Vector2(-lugEndX, lugBotY + rimT * 0.26),
+    new THREE.Vector2(-(lensOuterX + rimT * 0.96), lugBotY - rimT * 0.16),
+    new THREE.Vector2(-(lensOuterX + rimT * 0.74), 0),
+    new THREE.Vector2(-(lensOuterX - lensW * 0.14 + rimT * 0.85), lensBotY * 0.65),
+    new THREE.Vector2(-(lensOuterX - lensW * 0.28), outerBotY),
+    new THREE.Vector2(-lensMidX, outerBotY * 1.02),
+    new THREE.Vector2(-(lensInnerX + lensW * 0.14), outerBotY * 0.92),
+    new THREE.Vector2(-(lensInnerX - rimT * 0.72), lensBotY * 0.18),
+    new THREE.Vector2(-keyholePinchX, lensTopY * 0.42),
+    new THREE.Vector2(-(keyholePinchX + rimT * 0.08), lensTopY * 0.68),
+    new THREE.Vector2(-lensInnerX * 0.52, bridgeUnderY),
+    new THREE.Vector2(0, bridgeUnderY),
+  ];
+
+  // Mirror leftSideOuterPts (excluding shared center seam endpoints) in reverse to complete CCW perimeter
+  const fullOuterPts: THREE.Vector2[] = [
+    ...leftSideOuterPts,
+    ...leftSideOuterPts
+      .slice(1, -1)
+      .reverse()
+      .map((p) => new THREE.Vector2(-p.x, p.y)),
+  ];
+
+  const outerShape = new THREE.Shape();
+  outerShape.moveTo(fullOuterPts[0].x, fullOuterPts[0].y);
+  for (let i = 1; i < fullOuterPts.length; i++) {
+    const prev = fullOuterPts[i - 1];
+    const curr = fullOuterPts[i];
+    const next = fullOuterPts[(i + 1) % fullOuterPts.length];
+    // Keep crisp bridge bar corners & lug corner bevels cleanly chamfered, soften rim curves
+    const isBridgeBarCorner =
+      (Math.abs(prev.y - bridgeTopY) < 1e-4 && Math.abs(curr.y - bridgeTopY) < 1e-4) ||
+      (Math.abs(curr.y - bridgeUnderY) < 1e-4 && Math.abs(next.y - bridgeUnderY) < 1e-4);
+    if (isBridgeBarCorner) {
+      outerShape.lineTo(curr.x, curr.y);
+    } else {
+      const midNextX = (curr.x + next.x) * 0.5;
+      const midNextY = (curr.y + next.y) * 0.5;
+      outerShape.quadraticCurveTo(curr.x, curr.y, midNextX, midNextY);
+    }
+  }
+  outerShape.closePath();
+
+  const rightHolePts = makeLensContourRight();
+  const addHolePath = (pts: THREE.Vector2[], reverseWinding: boolean) => {
+    const ordered = reverseWinding ? [...pts].reverse() : pts;
+    const hole = new THREE.Path();
+    hole.moveTo(ordered[0].x, ordered[0].y);
+    for (let i = 1; i < ordered.length; i++) {
+      hole.lineTo(ordered[i].x, ordered[i].y);
+    }
+    hole.closePath();
+    outerShape.holes.push(hole);
+  };
+  // Right hole CW (+X), Left hole mirrored & reversed so both holes wind consistently CW
+  addHolePath(rightHolePts, false);
+  addHolePath(
+    rightHolePts.map((p) => new THREE.Vector2(-p.x, p.y)),
+    true
+  );
+
+  const frameGeo = new THREE.ExtrudeGeometry(outerShape, {
+    depth: frameDepth,
+    bevelEnabled: true,
+    bevelThickness: Math.min(0.0014, frameDepth * 0.36),
+    bevelSize: Math.min(0.0011, rimT * 0.2),
+    bevelSegments: 3,
+    curveSegments: 16,
+  });
+  frameGeo.translate(0, 0, -frameDepth * 0.5);
+  const frameMesh = new THREE.Mesh(frameGeo, frameMat);
+  frameMesh.name = 'ClassicGlasses_Frame';
+  frameMesh.castShadow = true;
+  frameMesh.receiveShadow = true;
+  ew.add(frameMesh);
+
+  // 2. Contoured optical lenses (no shadow casting so animated eyes stay crisp)
+  ([-1, 1] as const).forEach((s) => {
+    const lensPts = s > 0 ? rightHolePts : rightHolePts.map((p) => new THREE.Vector2(-p.x, p.y)).reverse();
+    const lensShape = new THREE.Shape();
+    lensShape.moveTo(lensPts[0].x, lensPts[0].y);
+    for (let i = 1; i < lensPts.length; i++) {
+      lensShape.lineTo(lensPts[i].x, lensPts[i].y);
+    }
+    lensShape.closePath();
+    const lensMesh = new THREE.Mesh(new THREE.ShapeGeometry(lensShape), lensMat);
+    lensMesh.name = s > 0 ? 'ClassicGlasses_LensL' : 'ClassicGlasses_LensR';
+    lensMesh.position.z = 0.0002;
+    lensMesh.castShadow = false;
+    lensMesh.receiveShadow = false;
+    ew.add(lensMesh);
+  });
+
+  // 3. Outer endpiece horizontal metallic hinge accent pins + ergonomic nose pads
+  const lugMidY = (lugTopY + lugBotY) * 0.5;
+  const pinW = rimT * 1.15;
+  const pinH = Math.max(0.0014, rimT * 0.26);
+  const pinD = 0.0016;
+  const nosePadGeo = new THREE.CapsuleGeometry(rimT * 0.26, rimT * 0.95, 4, 8);
+  const padY = lensTopY * 0.20;
+  const padX = Math.max(0.006, keyholePinchX - rimT * 0.12);
+
+  ([-1, 1] as const).forEach((s) => {
+    const pin = new THREE.Mesh(new THREE.BoxGeometry(pinW, pinH, pinD), hingeAccentMat);
+    pin.name = s > 0 ? 'ClassicGlasses_HingePinL' : 'ClassicGlasses_HingePinR';
+    pin.position.set(s * (lugEndX - rimT * 0.85), lugMidY, frameDepth * 0.5 + 0.0009);
+    ew.add(pin);
+
+    const pad = new THREE.Mesh(nosePadGeo, gripMat);
+    pad.name = s > 0 ? 'ClassicGlasses_NosePadL' : 'ClassicGlasses_NosePadR';
+    pad.position.set(s * padX, padY, -frameDepth * 0.5 - 0.0032);
+    pad.rotation.set(-0.22, s * -0.45, s * 0.18);
+    ew.add(pad);
+  });
+
+  // 4. Tapered temple arms + curved matte ear-tip sleeves extending smoothly past temples & behind ears
+  const safeScale = Math.max(0.6, addons.eyewearScale || 1);
+  const headHalfW = (doc.head.midRadius * (doc.head.squashX ?? 1)) / safeScale;
+  const templeFlareX = THREE.MathUtils.clamp(
+    Math.max(lugEndX + 0.004, headHalfW + 0.005),
+    lugEndX + 0.002,
+    lugEndX + 0.062
+  );
+  const armR = Math.max(0.0024, rimT * 0.44);
+
+  ([-1, 1] as const).forEach((s) => {
+    const armStartX = s * (lugEndX - rimT * 0.55);
+    const armCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(armStartX, lugMidY, -frameDepth * 0.42),
+      new THREE.Vector3(s * THREE.MathUtils.lerp(Math.abs(armStartX), templeFlareX, 0.72), lugMidY, -0.045),
+      new THREE.Vector3(s * templeFlareX, lugMidY - 0.002, -0.108),
+      new THREE.Vector3(s * (templeFlareX - 0.006), lugMidY - 0.012, -0.145),
+      new THREE.Vector3(s * (templeFlareX - 0.014), lugMidY - 0.038, -0.168),
+    ]);
+    const armGeo = new THREE.TubeGeometry(armCurve, 20, armR, 8, false);
+    const armMesh = new THREE.Mesh(armGeo, frameMat);
+    armMesh.name = s > 0 ? 'ClassicGlasses_TempleArmL' : 'ClassicGlasses_TempleArmR';
+    armMesh.castShadow = true;
+    ew.add(armMesh);
+
+    // Matte ear-tip sleeve hugging the rear downward curve behind the ear
+    const tipCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(s * templeFlareX, lugMidY - 0.002, -0.112),
+      new THREE.Vector3(s * (templeFlareX - 0.006), lugMidY - 0.013, -0.147),
+      new THREE.Vector3(s * (templeFlareX - 0.015), lugMidY - 0.040, -0.170),
+    ]);
+    const tipMesh = new THREE.Mesh(new THREE.TubeGeometry(tipCurve, 10, armR * 1.18, 8, false), gripMat);
+    tipMesh.name = s > 0 ? 'ClassicGlasses_EarTipL' : 'ClassicGlasses_EarTipR';
+    ew.add(tipMesh);
+  });
+
+  return ew;
+}
 
 /** Builds optional bone-mounted eyewear, headwear & back/shoulder game gear */
 export function buildLayeredAddons(
@@ -25,8 +279,13 @@ export function buildLayeredAddons(
 
   // 1. Eyewear
   if (addons.eyewear !== 'none') {
-    const ew = new THREE.Group();
-    ew.name = 'CharAddon_Eyewear';
+    const ew =
+      addons.eyewear === 'classicGlasses'
+        ? buildClassicGlassesGroup(doc, addons, addons.eyewearColor, addons.eyewearLensColor)
+        : new THREE.Group();
+    if (addons.eyewear !== 'classicGlasses') {
+      ew.name = 'CharAddon_Eyewear';
+    }
     ew.scale.setScalar(addons.eyewearScale);
     const frameMat = new THREE.MeshStandardMaterial({
       color: addons.eyewearColor,

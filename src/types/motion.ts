@@ -211,6 +211,8 @@ export interface CustomRigSettings {
   headMotion: number;
   facingOffsetDeg: number;
   armRelaxAutoVersion?: number;
+  /** Default hand grip curl (0 = open .. 1 = closed) when not actively holding a prop or swinging */
+  defaultHandGrip?: number;
   slotTuning?: Partial<Record<CustomClipSlot, Partial<SlotMotionTuning>>>;
 }
 

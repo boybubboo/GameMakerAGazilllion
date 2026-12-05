@@ -34,7 +34,19 @@ export const ExtrasTab: React.FC<ExtrasTabProps> = ({
                         <button
                           key={opt.id}
                           type="button"
-                          onClick={() => updateDoc((d) => ({ ...d, earStyle: opt.id }), true)}
+                          onClick={() =>
+                            updateDoc(
+                              (d) => ({
+                                ...d,
+                                earStyle: opt.id,
+                                earBaseScale: undefined,
+                                earTipScale: undefined,
+                                earLengthScale: undefined,
+                                earPointiness: undefined,
+                              }),
+                              true
+                            )
+                          }
                           className={`py-1.5 px-2 rounded-xl text-[11px] font-bold border ${
                             doc.earStyle === opt.id
                               ? 'bg-[#7C5CFF] text-white border-[#7C5CFF]'
@@ -55,6 +67,73 @@ export const ExtrasTab: React.FC<ExtrasTabProps> = ({
                           0.05,
                           (val) => updateDoc((d) => ({ ...d, earSize: val })),
                           '×'
+                        )}
+                        {renderSliderRow(
+                          'Outward Reach',
+                          doc.earLengthScale ?? ext.earLengthScale,
+                          0.45,
+                          1.85,
+                          0.02,
+                          (val) => updateDoc((d) => ({ ...d, earLengthScale: val })),
+                          '×'
+                        )}
+                        {doc.earStyle !== 'antennae' && (
+                          <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                Curve &amp; Point Shape
+                              </span>
+                              {(doc.earBaseScale !== undefined ||
+                                doc.earTipScale !== undefined ||
+                                doc.earLengthScale !== undefined ||
+                                doc.earPointiness !== undefined) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateDoc(
+                                      (d) => ({
+                                        ...d,
+                                        earBaseScale: undefined,
+                                        earTipScale: undefined,
+                                        earLengthScale: undefined,
+                                        earPointiness: undefined,
+                                      }),
+                                      true
+                                    )
+                                  }
+                                  className="px-2 py-0.5 rounded-lg bg-slate-200 dark:bg-[#141722] text-[10px] font-bold hover:text-[#7C5CFF]"
+                                >
+                                  Reset
+                                </button>
+                              )}
+                            </div>
+                            {renderSliderRow(
+                              'Base Size (At Head)',
+                              doc.earBaseScale ?? ext.earBaseScale,
+                              0.4,
+                              1.9,
+                              0.02,
+                              (val) => updateDoc((d) => ({ ...d, earBaseScale: val })),
+                              '×'
+                            )}
+                            {renderSliderRow(
+                              'Outward End Size',
+                              doc.earTipScale ?? ext.earTipScale,
+                              0.4,
+                              2.1,
+                              0.02,
+                              (val) => updateDoc((d) => ({ ...d, earTipScale: val })),
+                              '×'
+                            )}
+                            {renderSliderRow(
+                              'Tip Pointiness (Round ↔ Pointed)',
+                              doc.earPointiness ?? ext.earPointiness,
+                              0.0,
+                              1.0,
+                              0.02,
+                              (val) => updateDoc((d) => ({ ...d, earPointiness: val }))
+                            )}
+                          </div>
                         )}
                         {renderSliderRow(
                           'Ear Tilt',
@@ -122,50 +201,52 @@ export const ExtrasTab: React.FC<ExtrasTabProps> = ({
                         {renderColorRow('Ear Color', doc.earColor, (hex) =>
                           updateDoc((d) => ({ ...d, earColor: hex }))
                         )}
-                        <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
-                          <div className="flex items-center justify-between">
-                            <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
-                              Inner Ear Shape
-                            </span>
-                            <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={doc.innerEarEnabled !== false}
-                                onChange={(e) =>
-                                  updateDoc((d) => ({ ...d, innerEarEnabled: e.target.checked }), true)
-                                }
-                                className="accent-[#7C5CFF]"
-                              />
-                              <span>Enabled</span>
-                            </label>
+                        {doc.earStyle !== 'antennae' && (
+                          <div className="pt-2 border-t border-slate-200/70 dark:border-white/[0.06] space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                                Inner Ear Inset
+                              </span>
+                              <label className="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={doc.innerEarEnabled !== false}
+                                  onChange={(e) =>
+                                    updateDoc((d) => ({ ...d, innerEarEnabled: e.target.checked }), true)
+                                  }
+                                  className="accent-[#7C5CFF]"
+                                />
+                                <span>Enabled</span>
+                              </label>
+                            </div>
+                            {doc.innerEarEnabled !== false && (
+                              <>
+                                {renderSliderRow(
+                                  'Inner Ear Scale (Smaller ↔ Bigger)',
+                                  doc.innerEarScale ?? 0.74,
+                                  0.22,
+                                  1.15,
+                                  0.02,
+                                  (val) => updateDoc((d) => ({ ...d, innerEarScale: val })),
+                                  '×'
+                                )}
+                                {renderSliderRow(
+                                  'Inner Ear Depth (Shallow ↔ Deep)',
+                                  doc.innerEarDepth ?? 0.42,
+                                  0.0,
+                                  1.0,
+                                  0.02,
+                                  (val) => updateDoc((d) => ({ ...d, innerEarDepth: val }))
+                                )}
+                                {renderColorRow(
+                                  'Inner Ear Color',
+                                  doc.innerEarColor ?? '#F9A8D4',
+                                  (hex) => updateDoc((d) => ({ ...d, innerEarColor: hex }))
+                                )}
+                              </>
+                            )}
                           </div>
-                          {doc.innerEarEnabled !== false && (
-                            <>
-                              {renderSliderRow(
-                                'Inner Ear Size / Scale',
-                                doc.innerEarScale ?? 0.74,
-                                0.25,
-                                1.15,
-                                0.02,
-                                (val) => updateDoc((d) => ({ ...d, innerEarScale: val })),
-                                '×'
-                              )}
-                              {renderSliderRow(
-                                'Inner Ear Depth (Smooth Recess)',
-                                doc.innerEarDepth ?? 0.42,
-                                0.0,
-                                1.0,
-                                0.02,
-                                (val) => updateDoc((d) => ({ ...d, innerEarDepth: val }))
-                              )}
-                              {renderColorRow(
-                                'Inner Ear Color',
-                                doc.innerEarColor ?? '#F9A8D4',
-                                (hex) => updateDoc((d) => ({ ...d, innerEarColor: hex }))
-                              )}
-                            </>
-                          )}
-                        </div>
+                        )}
                       </>
                     )}
                   </div>

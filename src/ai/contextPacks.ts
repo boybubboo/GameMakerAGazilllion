@@ -698,7 +698,7 @@ ARCHETYPE PLAYBOOK:
   "mouthStyle": "none" | "smile" | "wideLine" | "smirk" | "frown" | "catW" | "fangs" | "openSmile" | "openSurprised" | "openWorried" | "openGrin" | "beak",
   "surfaceCoatMode": "none" | "furShort" | "furLong" | "furClumped" | "scalesFish" | "scalesDragon" | "scalesHex",
   "addons": {
-    "eyewear": "none" | "roundGlasses" | "goggles" | "cyberVisor" | "monocle",
+    "eyewear": "none" | "classicGlasses" | "roundGlasses" | "goggles" | "cyberVisor" | "monocle",
     "eyewearColor": "#RRGGBB",
     "eyewearLensColor": "#RRGGBB",
     "headGear": "none" | "adventurerCap" | "wizardHat" | "crown" | "halo" | "flowerCrown",
