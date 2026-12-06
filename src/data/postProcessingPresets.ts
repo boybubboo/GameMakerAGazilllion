@@ -235,10 +235,10 @@ export function createDefaultPostProcessingConfig(): PostProcessingConfig {
     traaEnabled: false,
     upscaleMode: 'off',
     upscaleScale: 0.8,
-    sharpenEnabled: false,
-    sharpenStrength: 0.35,
+    sharpenEnabled: true,
+    sharpenStrength: 0.38,
     ssgiEnabled: false,
-    ssgiIntensity: 1.25,
+    ssgiIntensity: 0.95,
     ssgiRadius: 6.0,
     contactShadowsEnabled: false,
     contactShadowIntensity: 0.55,
@@ -246,10 +246,10 @@ export function createDefaultPostProcessingConfig(): PostProcessingConfig {
     dofFocusDistance: 16,
     dofFocalLength: 22,
     dofBokehScale: 2.0,
-    lutEnabled: false,
-    lutIntensity: 0.36,
-    chromaticAberrationEnabled: false,
-    chromaticAberrationIntensity: 0.2,
+    lutEnabled: true,
+    lutIntensity: 0.38,
+    chromaticAberrationEnabled: true,
+    chromaticAberrationIntensity: 0.08,
   };
 }
 
@@ -332,16 +332,16 @@ export function resolvePostProcessingConfig(
     merged.upscaleScale = 0.8;
   }
   if (cfg.sharpenEnabled === undefined) {
-    merged.sharpenEnabled = false;
+    merged.sharpenEnabled = true;
   }
   if (cfg.sharpenStrength === undefined) {
-    merged.sharpenStrength = 0.35;
+    merged.sharpenStrength = 0.38;
   }
   if (cfg.ssgiEnabled === undefined) {
     merged.ssgiEnabled = false;
   }
   if (cfg.ssgiIntensity === undefined) {
-    merged.ssgiIntensity = 1.25;
+    merged.ssgiIntensity = 0.95;
   }
   if (cfg.ssgiRadius === undefined) {
     merged.ssgiRadius = 6.0;
@@ -365,16 +365,16 @@ export function resolvePostProcessingConfig(
     merged.dofBokehScale = 2.0;
   }
   if (cfg.lutEnabled === undefined) {
-    merged.lutEnabled = false;
+    merged.lutEnabled = true;
   }
   if (cfg.lutIntensity === undefined) {
-    merged.lutIntensity = 0.36;
+    merged.lutIntensity = 0.38;
   }
   if (cfg.chromaticAberrationEnabled === undefined) {
-    merged.chromaticAberrationEnabled = false;
+    merged.chromaticAberrationEnabled = true;
   }
   if (cfg.chromaticAberrationIntensity === undefined) {
-    merged.chromaticAberrationIntensity = 0.2;
+    merged.chromaticAberrationIntensity = 0.08;
   }
   return merged;
 }

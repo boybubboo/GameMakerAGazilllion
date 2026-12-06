@@ -325,13 +325,13 @@ test('Near grass blade geometry uses 7 smooth vertical segments (15 vertices, 13
 test('Extended TSL post-processing defaults & resolver support FSR1/TAAU, RCAS sharpen, SSGI, SSS, DoF, LUT, and CA', () => {
   const def = createDefaultPostProcessingConfig();
   assert.equal(def.upscaleMode, 'off');
-  assert.equal(def.upscaleScale, 0.78);
-  assert.equal(def.sharpenEnabled, false);
+  assert.equal(def.upscaleScale, 0.8);
+  assert.equal(def.sharpenEnabled, true);
   assert.equal(def.ssgiEnabled, false);
-  assert.equal(def.contactShadowsEnabled, true);
+  assert.equal(def.contactShadowsEnabled, false);
   assert.equal(def.dofEnabled, false);
   assert.equal(def.lutEnabled, true);
-  assert.equal(def.chromaticAberrationEnabled, false);
+  assert.equal(def.chromaticAberrationEnabled, true);
 
   const partial = resolvePostProcessingConfig({
     ...def,

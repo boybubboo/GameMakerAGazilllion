@@ -53,7 +53,6 @@ import { taau } from 'three/addons/tsl/display/TAAUNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
 import { sss } from 'three/addons/tsl/display/SSSNode.js';
-import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
 import { sharpen } from 'three/addons/tsl/display/SharpenNode.js';
 import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js';
@@ -550,7 +549,7 @@ export class PostProcessingPipeline {
       rawGiBlur.resolutionScale = 0.5;
       ssgiPass = rawSsgi as unknown as ReturnType<typeof ssgi> & ResizablePassLike;
       giBlurPass = rawGiBlur as unknown as ResizablePassLike;
-      ssgiGiTex = rawGiBlur;
+      ssgiGiTex = rawGiBlur.getTextureNode();
       ssgiAoTex = rawSsgi.getAONode();
     }
 
@@ -1088,34 +1087,19 @@ export class PostProcessingPipeline {
     })();
 
     let postNode: any = finalOutputNode;
-    let dofPass: ResizablePassLike | null = null;
-    if (enableDof) {
-      postNode = convertToTexture(postNode);
-      const rawDof = dof(
-        postNode,
-        scenePass.getViewZNode(),
-        this.uDofFocus,
-        this.uDofFocalLength,
-        this.uDofBokehScale
-      );
-      dofPass = rawDof as unknown as ResizablePassLike;
-      postNode = rawDof;
-    }
+    const dofPass: ResizablePassLike | null = null;
 
     if (enableLut) {
-      postNode = convertToTexture(postNode);
       postNode = lut3D(postNode, texture3D(this.lutDataTexture), 16, this.uLutIntensity);
     }
 
     let sharpenPass: ReturnType<typeof sharpen> | null = null;
     if (enableSharpen && !enableFsr1) {
-      postNode = convertToTexture(postNode);
       sharpenPass = sharpen(postNode, this.uSharpenAmount, false);
       postNode = sharpenPass.getTextureNode();
     }
 
     if (enableCa) {
-      postNode = convertToTexture(postNode);
       postNode = chromaticAberration(postNode, this.uCaStrength, vec2(0.5, 0.5), float(1.1));
     }
 
@@ -1163,7 +1147,6 @@ export class PostProcessingPipeline {
     this.ssgiPass?.setSize(scaledW, scaledH);
     this.giBlurPass?.setSize(scaledW, scaledH);
     this.sssPass?.setSize(scaledW, scaledH);
-    this.dofPass?.setSize(scaledW, scaledH);
     this.sharpenPass?.setSize(scaledW, scaledH);
     this.lastAppliedScaledW = scaledW;
     this.lastAppliedScaledH = scaledH;
@@ -1264,38 +1247,51 @@ export class PostProcessingPipeline {
       Boolean(cfg.gtaoEnabled) &&
       (cfg.gtaoIntensity ?? 0.72) > 0.001;
 
-    // FSR 1 spatial upscaling active; other advanced post passes stay isolated off during staged verification
+    // Phase 3 (3D LUT, RCAS Sharpen, Chromatic Aberration) active at native 1.0 resolution.
+    // Phase 4 passes (SSGI, SSS Contact Shadows, FSR1/TAAU upscaling) and DoF are disabled:
+    // - SSGI requires normalView MRT + rg11b10ufloat-renderable targets which exceed WebGPU inter-stage / MRT limits on multi-layer terrain & tree shaders.
+    // - SSS Contact Shadows triggered a synchronous 2.7s Frame-1 pipeline rebuild when sunLight attached after precompileAsync.
+    // - FSR1/TAAU scenePass.setResolutionScale(<1.0) conflicts with viewportSharedTexture water refraction and drops opaque terrain/tree draws.
+    void cfg.dofEnabled;
+    void cfg.upscaleMode;
     void cfg.ssgiEnabled;
     void cfg.contactShadowsEnabled;
-    void cfg.dofEnabled;
-    void cfg.lutEnabled;
-    void cfg.sharpenEnabled;
-    void cfg.chromaticAberrationEnabled;
-    const rawUpscale = cfg.upscaleMode ?? 'fsr1';
+    void sunLight;
     const taauRequested = false;
-    const fsr1Requested =
-      masterPostOn &&
-      !isIOSDevice() &&
-      !this.fsr1Failed &&
-      !PostProcessingPipeline.fsr1GloballyUnsupported &&
-      rawUpscale === 'fsr1';
+    const fsr1Requested = false;
+    const ssgiRequested = false;
     const traaRequested =
       masterPostOn &&
       !isIOSDevice() &&
       !this.traaFailed &&
       !PostProcessingPipeline.traaGloballyUnsupported &&
+      !ssrRequested &&
       Boolean(cfg.traaEnabled);
-    const renderScale = fsr1Requested
-      ? THREE.MathUtils.clamp(cfg.upscaleScale ?? 0.8, 0.5, 1.0)
-      : 1.0;
-
-    const ssgiRequested = false;
-    const resolvedSunLight = sunLight ?? this.builtSunLight ?? null;
+    const renderScale = 1.0;
+    const resolvedSunLight: THREE.DirectionalLight | null = null;
     const sssRequested = false;
     const dofRequested = false;
-    const lutRequested = false;
-    const sharpenRequested = false;
-    const caRequested = false;
+    const lutRequested =
+      masterPostOn &&
+      !isIOSDevice() &&
+      !this.lutFailed &&
+      !PostProcessingPipeline.lutGloballyUnsupported &&
+      Boolean(cfg.lutEnabled) &&
+      (cfg.lutIntensity ?? 0.38) > 0.001;
+    const sharpenRequested =
+      masterPostOn &&
+      !isIOSDevice() &&
+      !this.sharpenFailed &&
+      !PostProcessingPipeline.sharpenGloballyUnsupported &&
+      Boolean(cfg.sharpenEnabled) &&
+      (cfg.sharpenStrength ?? 0.38) > 0.01;
+    const caRequested =
+      masterPostOn &&
+      !isIOSDevice() &&
+      !this.caFailed &&
+      !PostProcessingPipeline.caGloballyUnsupported &&
+      Boolean(cfg.chromaticAberrationEnabled) &&
+      (cfg.chromaticAberrationIntensity ?? 0.08) > 0.001;
 
     const godRaysOn =
       masterPostOn && Boolean(cfg.godRaysEnabled) && (cfg.godRaysIntensity ?? 0.52) > 0.001;

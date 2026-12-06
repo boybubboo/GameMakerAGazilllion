@@ -1250,32 +1250,17 @@ function createGrassNodeMaterial(opts: {
     const cloudShade = vCloudShade;
     const directLight = uSunColor.mul(uSunIntensity).mul(wrapDiff).mul(0.68).mul(cloudShade);
 
-    // Smooth distance-attenuated sun sheen across wind waves (prevents sub-pixel HDR sparkle)
-    const halfVec = normalize(uSunDir.add(viewDir));
-    const specPower = pow(clamp(dot(norm, halfVec), 0.0, 1.0), 7.5);
-    const glintFade = float(1.0).sub(smoothstep(10.0, 32.0, camDist));
-    const glintWeight = opts.isFarTuft ? 0.045 : 0.11;
-    const sunGlint = vec3(uSunColor.r, uSunColor.g, uSunColor.b)
-      .mul(specPower)
-      .mul(glintWeight)
-      .mul(glintFade)
-      .mul(smoothstep(0.24, 0.96, vHeight))
-      .mul(cloudShade)
-      .mul(clamp(uSunIntensity.mul(0.55), 0.1, 1.15));
-
-    const backScatter = pow(clamp(dot(viewDir.negate(), uSunDir), 0.0, 1.0), 3.0);
-    const rimGlow = pow(float(1.0).sub(clamp(abs(dot(norm, viewDir)), 0.0, 1.0)), 2.2).mul(
-      float(0.28).add(uRimStrength)
-    );
+    // Natural matte botanical grass lighting (soft backlit translucency only, no glossy sun/rim sheen)
+    const backScatter = pow(clamp(dot(viewDir.negate(), uSunDir), 0.0, 1.0), 3.4);
     const sssDistScale = mix(1.0, 0.42, smoothstep(10.0, 34.0, camDist));
     const sssGlow = vec3(uSunColor.r, uSunColor.g, uSunColor.b)
       .mul(uCrestColor)
-      .mul(backScatter.mul(0.46).add(rimGlow.mul(0.18)))
+      .mul(backScatter.mul(0.28))
       .mul(vHeight)
       .mul(uTipGlow)
       .mul(sssDistScale)
       .mul(cloudShade)
-      .mul(clamp(uSunIntensity.mul(0.65), 0.15, 1.2))
+      .mul(clamp(uSunIntensity.mul(0.55), 0.15, 1.0))
       .mul(float(1.0).sub(grassSnowAmt.mul(0.82)));
 
     const shadowMask = clamp(float(0.52).sub(ndl.mul(0.52)), 0.0, 1.0);
@@ -1287,7 +1272,6 @@ function createGrassNodeMaterial(opts: {
       .mul(rootAo)
       .add(coolShadowTint)
       .add(sssGlow)
-      .add(sunGlint)
       .toVar();
 
     // Soft HDR shoulder so thin waving blade tips never fire isolated bloom/flare fireflies

@@ -733,6 +733,77 @@ export function createTerrainMaterial(
   const texDirt = customPath ? customPath.map : atlas.dirt;
   const isToon = style === 'celToon';
 
+  // Shared bounded rain puddle mask: strictly flat dirt & rock surfaces (zero on grass),
+  // discrete organic pools between ~0.75m (half human) and ~1.30m (3/4 human) wide that never merge.
+  const evalRainPuddle = (
+    wpXZ: any,
+    vW0: any,
+    vW1: any,
+    vW2: any,
+    slopeSin: any,
+    wpY: any,
+    rainStrength: any,
+    notSnow: any
+  ) => {
+    const dirtAndRock = clamp(
+      vW1.z.add(vW2.y).add(vW1.y).add(vW0.y.mul(0.85)).add(vW0.z),
+      0.0,
+      1.0
+    );
+    const grassAndFoliage = clamp(vW0.x.add(vW1.x).add(vW2.z).add(vW2.x), 0.0, 1.0);
+    const surfaceMask = smoothstep(0.45, 0.72, dirtAndRock).mul(
+      float(1.0).sub(smoothstep(0.12, 0.36, grassAndFoliage))
+    );
+    const flatGround = float(1.0).sub(smoothstep(0.04, 0.2, slopeSin));
+    const aboveShore = step(-1.42, wpY);
+    const eligible = surfaceMask.mul(flatGround).mul(aboveShore).mul(notSnow);
+
+    const pCellSize = float(3.4);
+    const pGrid = wpXZ.div(pCellSize);
+    const pCellId = vec2(floor(pGrid.x), floor(pGrid.y));
+    const pLocal = vec2(
+      fract(pGrid.x).sub(0.5).mul(pCellSize),
+      fract(pGrid.y).sub(0.5).mul(pCellSize)
+    );
+
+    const hSpawn = tHash21Tsl(pCellId.add(vec2(3.1, 7.7)));
+    const hOffX = tHash21Tsl(pCellId.add(vec2(19.3, 5.1))).sub(0.5).mul(1.36);
+    const hOffZ = tHash21Tsl(pCellId.add(vec2(11.7, 27.9))).sub(0.5).mul(1.36);
+    const hSize = tHash21Tsl(pCellId.add(vec2(41.7, 13.5)));
+    const hAngle = tHash21Tsl(pCellId.add(vec2(53.1, 29.4))).mul(6.28318);
+    const hAspect = tHash21Tsl(pCellId.add(vec2(71.3, 17.9)));
+
+    const rainGrow = smoothstep(0.08, 0.85, rainStrength);
+    const spawnMask = step(mix(float(0.82), float(0.36), rainGrow), hSpawn);
+
+    const ca = cos(hAngle);
+    const sa = sin(hAngle);
+    const dx = pLocal.x.sub(hOffX);
+    const dz = pLocal.y.sub(hOffZ);
+    const rx = dx.mul(ca).sub(dz.mul(sa));
+    const rz = dx.mul(sa).add(dz.mul(ca));
+    const aspect = mix(float(0.88), float(1.12), hAspect);
+    const ellDist = length(vec2(rx.mul(aspect), rz.div(aspect)));
+
+    const wobble = tNoise2DTsl(wpXZ.mul(1.85).add(vec2(5.2, 11.8)))
+      .sub(0.5)
+      .mul(0.15)
+      .add(tNoise2DTsl(wpXZ.mul(3.9).sub(vec2(9.1, 4.3))).sub(0.5).mul(0.06));
+    const distWarped = ellDist.add(wobble);
+
+    // Radius 0.37m..0.58m -> diameter ~0.75m (half human) to ~1.30m (3/4 human), never larger
+    const rad = mix(float(0.37), float(0.58), hSize).mul(
+      mix(float(0.72), float(1.0), smoothstep(0.06, 0.72, rainStrength))
+    );
+    const mask = smoothstep(rad.add(0.045), rad.sub(0.03), distWarped).mul(spawnMask).mul(eligible);
+    const rim = smoothstep(rad.add(0.13), rad.add(0.01), distWarped)
+      .mul(float(1.0).sub(mask))
+      .mul(spawnMask)
+      .mul(eligible);
+
+    return { eligible, mask, rim };
+  };
+
   const terrainColorNode = Fn(() => {
     const vW0 = attribute('aW0', 'vec4');
     const vW1 = attribute('aW1', 'vec3');
@@ -1417,11 +1488,29 @@ export function createTerrainMaterial(
       texCol.addAssign(vec3(0.26, 0.42, 0.48).mul(bedCaustic).mul(subDepthMask).mul(depthAtten).mul(0.75));
     });
 
-    // Live rainstorm ground darkening & subtle wet sheen
-    If(uSnow.uRainWetness.greaterThan(0.002), () => {
+    // Live rainstorm ground darkening & small discrete reflective rainwater puddles on flat dirt & rock (none on grass)
+    If(uSnow.uRainWetness.greaterThan(0.005), () => {
       const dryMask = float(1.0).sub(totalSnowCov);
-      const rainDarkMask = uSnow.uRainWetness.mul(dryMask).mul(0.46);
-      texCol.assign(mix(texCol, texCol.mul(0.66), rainDarkMask));
+      const rainStrength = clamp(uSnow.uRainWetness.mul(dryMask), 0.0, 1.0);
+      const rainDarkMask = rainStrength.mul(0.36);
+      texCol.assign(mix(texCol, texCol.mul(0.74), rainDarkMask));
+
+      const puddle = evalRainPuddle(wpXZ, vW0, vW1, vW2, slopeSin, wp.y, rainStrength, dryMask);
+      If(puddle.eligible.greaterThan(0.01), () => {
+        // Dark saturated soil/stone rim bordering each puddle
+        texCol.assign(mix(texCol, texCol.mul(0.56), puddle.rim.mul(0.68)));
+
+        // Calm rainwater mirror reflection of the sky over darkened wet ground
+        const sharedAtmo = getSharedBotwUniforms();
+        const viewToCam = normalize(cameraPosition.sub(wp).add(vec3(0.0001)));
+        const ndvPuddle = clamp(viewToCam.y, 0.0, 1.0);
+        const pFresnel = float(0.08).add(float(0.86).mul(pow(max(float(0.0001), float(1.0).sub(ndvPuddle)), 3.2)));
+        const pSkyRefl = mix(sharedAtmo.uSkyHorizon, sharedAtmo.uSkyZenith, clamp(ndvPuddle.mul(0.75).add(0.15), 0.0, 1.0));
+        const pDay = float(1.0).sub(sharedAtmo.uNightFactor.mul(0.68));
+        const puddleBed = texCol.mul(0.46);
+        const puddleCol = mix(puddleBed, pSkyRefl.mul(pDay.mul(0.82).add(0.12)), clamp(pFresnel, 0.16, 0.88));
+        texCol.assign(mix(texCol, puddleCol, puddle.mask));
+      });
     });
 
     const vColorAttr = attribute('color', 'vec3');
@@ -1459,14 +1548,14 @@ export function createTerrainMaterial(
     return vec4(texCol.mul(isToon ? 1.09 : 1.12), float(1.0));
   })();
 
+  const baseTerrainRoughness = customGrass
+    ? THREE.MathUtils.clamp(Math.max(0.92, customGrass.settings.roughness ?? 0.96), 0.88, 1.0)
+    : 0.97;
   const mat = new MeshStandardNodeMaterial({
     vertexColors: true,
-    roughness: customGrass
-      ? THREE.MathUtils.clamp(customGrass.settings.roughness ?? 0.84, 0.08, 1.0)
-      : isToon || style === 'softFantasy'
-      ? 0.9
-      : 0.84,
-    metalness: 0.02,
+    roughness: baseTerrainRoughness,
+    metalness: 0.0,
+    envMapIntensity: 0.16,
     flatShading: false,
   });
   mat.colorNode = terrainColorNode;
@@ -1548,6 +1637,31 @@ export function createTerrainMaterial(
 
       perturbedWorld.assign(normalize(wn.add(vec3(totalDx.negate(), strataDy.negate(), totalDz.negate()))));
     });
+
+    // Flatten rainwater puddle normals to mirror-level water + fine raindrop impact ripples (dirt & rock only)
+    const uSnowNorm = getSharedSnowUniforms();
+    If(uSnowNorm.uRainWetness.greaterThan(0.005), () => {
+      const notSnowNorm = float(1.0).sub(smoothstep(0.15, 0.65, uSnowNorm.uSnowCoverage));
+      const rainStrNorm = clamp(uSnowNorm.uRainWetness.mul(notSnowNorm), 0.0, 1.0);
+      const puddleN = evalRainPuddle(wpXZ, vW0, vW1, vW2, slopeSin, wp.y, rainStrNorm, notSnowNorm);
+      If(puddleN.eligible.greaterThan(0.01), () => {
+        // Fine tiled circular raindrop splash rings scaled for small puddles
+        const cellUv = fract(wpXZ.mul(1.85)).sub(0.5);
+        const cellId = floor(wpXZ.mul(1.85));
+        const cellSeed = tHash21Tsl(cellId);
+        const dropPhase = fract(uTime.mul(1.25).add(cellSeed));
+        const ringDist = length(cellUv);
+        const ringWave = sin(ringDist.mul(26.0).sub(dropPhase.mul(14.0)))
+          .mul(float(1.0).sub(smoothstep(0.02, 0.44, ringDist)))
+          .mul(float(1.0).sub(dropPhase))
+          .mul(0.055)
+          .mul(rainStrNorm);
+        const rippleDir = normalize(vec2(cellUv.x.add(0.0001), cellUv.y.add(0.0001)));
+        const calmPuddleN = normalize(vec3(rippleDir.x.mul(ringWave), float(1.0), rippleDir.y.mul(ringWave)));
+        perturbedWorld.assign(normalize(mix(perturbedWorld, calmPuddleN, puddleN.mask)));
+      });
+    });
+
     return transformNormalToView(perturbedWorld);
   })();
   mat.roughnessNode = Fn(() => {
@@ -1558,12 +1672,12 @@ export function createTerrainMaterial(
     const wn = normalize(normalWorld);
     const vWeather0 = attribute('aWeather0', 'vec4');
     const vWeather1 = attribute('aWeather1', 'float');
-    const finalRough = materialRoughness.toVar();
+    const finalRough = float(baseTerrainRoughness).toVar();
     const weatherSum = vWeather0.x.add(vWeather0.y).add(vWeather0.z).add(vWeather0.w).add(vWeather1);
     If(weatherSum.greaterThan(0.005), () => {
       finalRough.assign(
         applyDegradeRoughnessTsl(
-          materialRoughness,
+          float(baseTerrainRoughness),
           vWeather0.x,
           vWeather0.y,
           vWeather0.y.mul(0.55),
@@ -1578,49 +1692,29 @@ export function createTerrainMaterial(
     });
 
     const slopeAmt = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
-    const dirtActive = clamp(vW1.z.add(vW2.y).add(vW0.y.mul(0.65)), 0.0, 1.0)
-      .mul(float(1.0).sub(smoothstep(0.16, 0.38, slopeAmt)))
-      .mul(step(-1.45, wp.y));
-    If(dirtActive.greaterThan(0.02).and(uDirtPuddleDensity.greaterThan(0.01)), () => {
-      const wpXZ = vec2(wp.x, wp.z);
-      const puddleUv = wpXZ.mul(float(0.26).div(uDirtPuddleScale));
-      const puddleNoise = tNoise2DTsl(puddleUv.add(vec2(19.4, 7.8)))
-        .mul(0.72)
-        .add(tNoise2DTsl(wpXZ.mul(0.74).add(vec2(11.3, 4.7))).mul(0.28));
-      const puddleThresh = clamp(float(0.76).sub(uDirtPuddleDensity.mul(0.24)), 0.38, 0.85);
-      const puddleMask = smoothstep(puddleThresh, puddleThresh.add(0.045), puddleNoise).mul(dirtActive);
-      finalRough.assign(mix(finalRough, float(0.07), puddleMask));
-    });
+    const slopeSinR = sqrt(clamp(float(1.0).sub(wn.y.mul(wn.y)), 0.0, 1.0));
     const uSnowRough = getSharedSnowUniforms();
     If(uSnowRough.uSnowCoverage.greaterThan(0.002), () => {
       const upFlat = float(1.0).sub(smoothstep(0.36, 0.84, slopeAmt));
       const aboveWaterRough = smoothstep(-1.42, -0.78, wp.y);
-      finalRough.assign(mix(finalRough, float(0.84), uSnowRough.uSnowCoverage.mul(upFlat).mul(aboveWaterRough)));
+      finalRough.assign(mix(finalRough, float(0.92), uSnowRough.uSnowCoverage.mul(upFlat).mul(aboveWaterRough)));
     });
-    If(uSnowRough.uRainWetness.greaterThan(0.002), () => {
+    // Only create mirror-smooth reflective puddles on flat dirt & rock when actively raining; keep grass completely puddle-free and matte
+    If(uSnowRough.uRainWetness.greaterThan(0.005), () => {
       const notSnowy = float(1.0).sub(smoothstep(0.15, 0.65, uSnowRough.uSnowCoverage));
-      const rainGlossMask = uSnowRough.uRainWetness.mul(notSnowy);
-      finalRough.assign(mix(finalRough, float(0.16), rainGlossMask.mul(0.78)));
+      const rainStrR = clamp(uSnowRough.uRainWetness.mul(notSnowy), 0.0, 1.0);
+      const wpXZ = vec2(wp.x, wp.z);
+      const puddleR = evalRainPuddle(wpXZ, vW0, vW1, vW2, slopeSinR, wp.y, rainStrR, notSnowy);
+      If(puddleR.eligible.greaterThan(0.01), () => {
+        // Slightly damp surrounding dirt/rock without adding sheen to grass
+        finalRough.assign(mix(finalRough, float(0.84), rainStrR.mul(0.4).mul(puddleR.eligible)));
+        finalRough.assign(mix(finalRough, float(0.04), puddleR.mask));
+      });
     });
-    if (climateTex) {
-      const climResR = float(CLIMATE_TEX_SIZE);
-      const climUvR = clamp(
-        vec2(wp.x, wp.z).add(float(terrainWorldRadius)).div(float(terrainWorldRadius * 2.0)),
-        vec2(0.0),
-        vec2(1.0)
-      )
-        .mul(climResR.sub(1.0))
-        .add(0.5)
-        .div(climResR);
-      const humidRoughSample = texture(climateTex, climUvR).b;
-      const dampBogMask = smoothstep(0.56, 0.92, humidRoughSample)
-        .mul(float(1.0).sub(smoothstep(0.24, 0.56, slopeAmt)))
-        .mul(step(-1.55, wp.y));
-      finalRough.assign(mix(finalRough, float(0.4), dampBogMask.mul(0.68)));
-    }
-    return finalRough;
+    return clamp(finalRough, float(0.04), float(1.0));
   })();
-  attachBotwPainterlyShader(mat, { rimStrengthScale: 0.42, shadowLiftScale: 0.85, skipWorldSnow: true });
+  // Zero Fresnel rim sheen on terrain so grass, dirt, and rock stay naturally matte in direct sunlight
+  attachBotwPainterlyShader(mat, { rimStrengthScale: 0.0, shadowLiftScale: 0.85, skipWorldSnow: true });
   return {
     material: mat,
     updateMountainUniforms: (cfg?: MountainProfileConfig) => {

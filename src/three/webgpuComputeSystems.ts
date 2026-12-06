@@ -555,12 +555,12 @@ export class GpuComputeWeatherSystem {
 
       const sx = select(
         isRainLike,
-        baseSz.mul(0.032),
+        baseSz.mul(0.024),
         select(isSnowLike, baseSz.mul(0.115), select(isFirefly, baseSz.mul(0.14), baseSz.mul(0.095)))
       ).mul(activeMask);
       const sy = select(
         isRainLike,
-        baseSz.mul(0.68),
+        baseSz.mul(0.26),
         select(isSnowLike, baseSz.mul(0.115), select(isFirefly, baseSz.mul(0.14), baseSz.mul(0.095)))
       ).mul(activeMask);
       return vec2(sx, sy);
