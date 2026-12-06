@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshPhysicalNodeMaterial } from 'three/webgpu';
 import {
   Fn,
   abs,
@@ -18,7 +18,6 @@ import {
   sin,
   smoothstep,
   uv,
-  vec2,
   vec3,
   vec4,
 } from 'three/tsl';
@@ -38,6 +37,7 @@ export interface WaterfallShaderOpts {
 
 /**
  * Shared WebGPU/WebGL2 TSL animated waterfall curtain shader:
+ * - Physical thin-film rainbow mist iridescence + screen-space backdrop refraction
  * - Subtle outward lip billow & turbulent ripple displacement along fall height
  * - Dual-speed downward-scrolling aerated ribbons & BotW cel-soft white froth
  * - Luminous crest lip, churning plunge-pool base foam & Fresnel sky sheen
@@ -54,10 +54,12 @@ export function createWaterfallTslMaterial(
   const opacity = float(opts.opacity ?? 0.88);
   const isCave = Boolean(opts.isCave);
 
-  const mat = new MeshStandardNodeMaterial({
+  const mat = new MeshPhysicalNodeMaterial({
     color: baseCol,
-    roughness: 0.18,
+    roughness: 0.16,
     metalness: 0.04,
+    iridescence: isCave ? 0.18 : 0.42,
+    iridescenceIOR: 1.33,
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -107,7 +109,11 @@ export function createWaterfallTslMaterial(
     const cDeep = cWater.mul(vec3(0.52, 0.72, 0.9));
     const cFoam = vec3(foamCol.r, foamCol.g, foamCol.b);
 
-    const waterGrad = mix(cWater, cDeep, smoothstep(0.18, 0.72, vUv.y).mul(0.55));
+    // Fast backlit translucent falling water gradient (avoids extra full-screen framebuffer copy)
+    const causticShimmer = sin(vUv.x.mul(22.0).add(t.mul(3.8))).mul(cos(vUv.y.mul(16.0).sub(t.mul(4.6)))).mul(0.5).add(0.5);
+    const backlitTint = mix(cWater, vec3(0.46, 0.88, 0.98), causticShimmer.mul(0.32));
+    const waterGrad = mix(backlitTint, cDeep, smoothstep(0.18, 0.72, vUv.y).mul(0.48));
+
     const wp = positionWorld;
     const wn = normalize(normalWorld);
     const viewDir = normalize(cameraPosition.sub(wp));
@@ -123,7 +129,7 @@ export function createWaterfallTslMaterial(
     const sideMask = smoothstep(0.0, 0.16, vUv.x).mul(smoothstep(1.0, 0.84, vUv.x));
     const bottomFeather = smoothstep(0.0, 0.08, vUv.y);
     const alpha = clamp(
-      opacity.mul(mix(0.66, 0.98, totalFoam)).mul(sideMask).mul(bottomFeather),
+      opacity.mul(mix(0.68, 0.98, totalFoam)).mul(sideMask).mul(bottomFeather),
       0.0,
       0.98
     );

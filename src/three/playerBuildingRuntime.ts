@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { BundleGroup } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type {
   BuildingMaterialId,
@@ -31,6 +32,7 @@ import {
 } from '../data/cottageBuildingCatalog';
 import {
   buildCottagePieceMesh,
+  getSharedTexturedVertexColorMaterialFor,
   getSharedVertexColorMaterialFor,
   hashPieceSeed,
   resolvePlayerPiecesCollision,
@@ -362,6 +364,7 @@ export class PlayerBuildingRuntime {
   private piecesGroup: THREE.Group;
   private surfaceDetailsGroup: THREE.Group;
   private staticBatchGroup: THREE.Group;
+  private staticOpaqueBundle: BundleGroup;
   private proxyGroup: THREE.Group;
   private residentsGroup: THREE.Group;
   private fxGroup: THREE.Group;
@@ -585,6 +588,9 @@ export class PlayerBuildingRuntime {
     this.surfaceDetailsGroup.name = 'PlayerVillageSurfaceDetails';
     this.staticBatchGroup = new THREE.Group();
     this.staticBatchGroup.name = 'PlayerVillageStaticBatch';
+    this.staticOpaqueBundle = new BundleGroup();
+    this.staticOpaqueBundle.name = 'PlayerVillageStaticOpaqueBundle';
+    this.staticBatchGroup.add(this.staticOpaqueBundle);
     this.proxyGroup = new THREE.Group();
     this.proxyGroup.name = 'PlayerVillageBuildProxies';
     this.proxyGroup.visible = false;
@@ -7818,9 +7824,16 @@ export class PlayerBuildingRuntime {
       this.hiddenBatchedMeshes[i].visible = true;
     }
     this.hiddenBatchedMeshes.length = 0;
-    for (let i = this.staticBatchGroup.children.length - 1; i >= 0; i--) {
-      const ch = this.staticBatchGroup.children[i] as THREE.Mesh;
+    for (let i = this.staticOpaqueBundle.children.length - 1; i >= 0; i--) {
+      const ch = this.staticOpaqueBundle.children[i] as THREE.Mesh;
       if (ch.geometry) ch.geometry.dispose();
+      this.staticOpaqueBundle.remove(ch);
+    }
+    this.staticOpaqueBundle.needsUpdate = true;
+    for (let i = this.staticBatchGroup.children.length - 1; i >= 0; i--) {
+      const ch = this.staticBatchGroup.children[i];
+      if (ch === this.staticOpaqueBundle) continue;
+      if ((ch as THREE.Mesh).geometry) (ch as THREE.Mesh).geometry.dispose();
       this.staticBatchGroup.remove(ch);
     }
   }
@@ -7859,24 +7872,42 @@ export class PlayerBuildingRuntime {
     };
 
     const getVisualMatSignature = (m: THREE.Material): string => {
-      if (m instanceof THREE.MeshStandardMaterial) {
-        const mapId = m.map?.uuid ?? '';
-        const normId = m.normalMap?.uuid ?? '';
-        const bumpId = m.bumpMap?.uuid ?? '';
-        const roughId = m.roughnessMap?.uuid ?? '';
-        const alphaId = m.alphaMap?.uuid ?? '';
-        const emMapId = m.emissiveMap?.uuid ?? '';
-        const rQ = Math.round(m.roughness * 10);
-        const mQ = Math.round(m.metalness * 10);
-        const eQ = Math.round(m.emissiveIntensity * 10);
-        const opQ = Math.round(m.opacity * 20);
-        const glowTag = m.userData?.isPooledNightGlow
-          ? `g${m.userData.glowPhaseBucket ?? 0}`
+      const stdLike = m as THREE.MeshStandardMaterial & {
+        isMeshStandardNodeMaterial?: boolean;
+        colorNode?: unknown;
+        positionNode?: unknown;
+        normalNode?: unknown;
+        roughnessNode?: unknown;
+        metalnessNode?: unknown;
+        opacityNode?: unknown;
+      };
+      const isPlainStandard =
+        m instanceof THREE.MeshStandardMaterial ||
+        (Boolean(stdLike.isMeshStandardNodeMaterial) &&
+          !stdLike.colorNode &&
+          !stdLike.positionNode &&
+          !stdLike.normalNode &&
+          !stdLike.roughnessNode &&
+          !stdLike.metalnessNode &&
+          !stdLike.opacityNode);
+      if (isPlainStandard && stdLike.color && stdLike.emissive) {
+        const mapId = stdLike.map?.uuid ?? '';
+        const normId = stdLike.normalMap?.uuid ?? '';
+        const bumpId = stdLike.bumpMap?.uuid ?? '';
+        const roughId = stdLike.roughnessMap?.uuid ?? '';
+        const alphaId = stdLike.alphaMap?.uuid ?? '';
+        const emMapId = stdLike.emissiveMap?.uuid ?? '';
+        const rQ = Math.round((stdLike.roughness ?? 1) * 10);
+        const mQ = Math.round((stdLike.metalness ?? 0) * 10);
+        const eQ = Math.round((stdLike.emissiveIntensity ?? 1) * 10);
+        const opQ = Math.round((stdLike.opacity ?? 1) * 20);
+        const glowTag = stdLike.userData?.isPooledNightGlow
+          ? `g${stdLike.userData.glowPhaseBucket ?? 0}`
           : '';
-        return `std|${mapId}|${normId}|${bumpId}|${roughId}|${alphaId}|${emMapId}|${m.color.getHexString()}|${
-          m.vertexColors ? 1 : 0
-        }|${rQ}|${mQ}|${m.emissive.getHexString()}|${eQ}|${m.side}|${m.transparent ? 1 : 0}|${opQ}|${
-          m.depthWrite ? 1 : 0
+        return `std|${mapId}|${normId}|${bumpId}|${roughId}|${alphaId}|${emMapId}|${stdLike.color.getHexString()}|${
+          stdLike.vertexColors ? 1 : 0
+        }|${rQ}|${mQ}|${stdLike.emissive.getHexString()}|${eQ}|${stdLike.side}|${stdLike.transparent ? 1 : 0}|${opQ}|${
+          stdLike.depthWrite ? 1 : 0
         }|${glowTag}`;
       }
       return `ref|${getMatId(m)}`;
@@ -7934,33 +7965,46 @@ export class PlayerBuildingRuntime {
         }
 
         const srcMat = mesh.material;
-        const canBakeUntexturedPbr =
-          srcMat instanceof THREE.MeshStandardMaterial &&
-          !srcMat.userData?.isPooledNightGlow &&
-          !srcMat.transparent &&
-          !srcMat.map &&
-          !srcMat.normalMap &&
-          !srcMat.bumpMap &&
-          !srcMat.roughnessMap &&
-          !srcMat.alphaMap &&
-          !srcMat.emissiveMap;
+        const stdLikeSrc = srcMat as THREE.MeshStandardMaterial & {
+          isMeshStandardNodeMaterial?: boolean;
+          colorNode?: unknown;
+          positionNode?: unknown;
+          normalNode?: unknown;
+          roughnessNode?: unknown;
+          metalnessNode?: unknown;
+          opacityNode?: unknown;
+        };
+        const isPlainStdNode =
+          Boolean(stdLikeSrc.isMeshStandardNodeMaterial) &&
+          !stdLikeSrc.colorNode &&
+          !stdLikeSrc.positionNode &&
+          !stdLikeSrc.normalNode &&
+          !stdLikeSrc.roughnessNode &&
+          !stdLikeSrc.metalnessNode &&
+          !stdLikeSrc.opacityNode;
+        const stdSrc =
+          srcMat.constructor === THREE.MeshStandardMaterial || isPlainStdNode
+            ? (srcMat as THREE.MeshStandardMaterial)
+            : null;
+        const canBakeStandardPbr =
+          stdSrc !== null &&
+          Boolean(stdSrc.color) &&
+          Boolean(stdSrc.emissive) &&
+          !stdSrc.userData?.isPooledNightGlow &&
+          !stdSrc.transparent &&
+          !stdSrc.alphaMap &&
+          !stdSrc.emissiveMap;
 
         let targetMat: THREE.Material = srcMat;
         const vCount = g.getAttribute('position').count;
-        if (canBakeUntexturedPbr) {
-          targetMat = getSharedVertexColorMaterialFor(
-            srcMat.roughness,
-            srcMat.metalness,
-            srcMat.emissive.getHex(),
-            srcMat.emissiveIntensity,
-            srcMat.side
-          );
+        if (canBakeStandardPbr && stdSrc) {
+          targetMat = getSharedTexturedVertexColorMaterialFor(stdSrc);
           const existingColor = g.getAttribute('color') as THREE.BufferAttribute | undefined;
           const colors = new Float32Array(vCount * 3);
-          const cr = srcMat.color.r;
-          const cg = srcMat.color.g;
-          const cb = srcMat.color.b;
-          if (existingColor && srcMat.vertexColors) {
+          const cr = stdSrc.color.r;
+          const cg = stdSrc.color.g;
+          const cb = stdSrc.color.b;
+          if (existingColor && stdSrc.vertexColors) {
             for (let vi = 0; vi < vCount; vi++) {
               colors[vi * 3] = existingColor.getX(vi) * cr;
               colors[vi * 3 + 1] = existingColor.getY(vi) * cg;
@@ -8025,8 +8069,13 @@ export class PlayerBuildingRuntime {
       batchMesh.renderOrder = bucket.renderOrder;
       batchMesh.matrixAutoUpdate = false;
       batchMesh.updateMatrix();
-      this.staticBatchGroup.add(batchMesh);
+      if (bucket.mat.transparent) {
+        this.staticBatchGroup.add(batchMesh);
+      } else {
+        this.staticOpaqueBundle.add(batchMesh);
+      }
     });
+    this.staticOpaqueBundle.needsUpdate = true;
   }
 
   /**
@@ -8635,6 +8684,28 @@ export class PlayerBuildingRuntime {
       const distHeroSq = dxHero * dxHero + dzHero * dzHero;
       const isFar = distHeroSq > 1156; // > 34m away: skip heavy collision/surface checks
 
+      // Distance-gate resident shadow casting (~38m near / ~42m hysteresis) to slash CSM rig draw calls
+      const prevShadowState = res.root.userData._shadowsEnabled as boolean | undefined;
+      const wantShadow = prevShadowState === false ? distHeroSq < 1444 : distHeroSq <= 1764;
+      if (prevShadowState !== wantShadow) {
+        res.root.userData._shadowsEnabled = wantShadow;
+        res.root.traverse((ch) => {
+          const m = ch as THREE.Mesh;
+          if (!m.isMesh) return;
+          if (wantShadow) {
+            if (m.userData._origCastShadow === undefined) {
+              m.userData._origCastShadow = m.castShadow;
+            }
+            m.castShadow = Boolean(m.userData._origCastShadow);
+          } else {
+            if (m.userData._origCastShadow === undefined) {
+              m.userData._origCastShadow = m.castShadow;
+            }
+            m.castShadow = false;
+          }
+        });
+      }
+
       let movedResident = false;
       if (distHeroSq < 11.56) {
         // Turn gently toward hero and wave warmly
@@ -8680,6 +8751,9 @@ export class PlayerBuildingRuntime {
       }
       res.root.position.set(res.x, res.y, res.z);
       res.root.rotation.y = res.yaw;
+
+      // Skip detailed limb/face rig updates beyond ~78m
+      if (distHeroSq > 6084) return;
 
       // Subtle living idle / stroll / wave animation
       const walking = res.pauseTimer <= 0 && res.waveFactor < 0.25;

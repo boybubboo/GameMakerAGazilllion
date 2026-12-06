@@ -1402,6 +1402,30 @@ export interface PostProcessingConfig {
   atmosphericDust?: number; // 0..1.0
   // Opt-In Temporal Reprojection Anti-Aliasing (r187 TRAANode, OFF by default)
   traaEnabled?: boolean;
+  // Resolution Upscaling (r187 FSR1Node / TAAUNode + PassNode.setResolutionScale)
+  upscaleMode?: 'off' | 'fsr1' | 'taau';
+  upscaleScale?: number; // 0.55..0.95
+  // Contrast-Adaptive Sharpening (r187 SharpenNode / RCAS)
+  sharpenEnabled?: boolean;
+  sharpenStrength?: number; // 0..1.0
+  // Screen-Space Global Illumination Bounce Lighting (r187 SSGINode, opt-in)
+  ssgiEnabled?: boolean;
+  ssgiIntensity?: number; // 0..3.0
+  ssgiRadius?: number; // 2..16m
+  // Screen-Space Contact Shadows (r187 SSSNode complementing CSM shadows)
+  contactShadowsEnabled?: boolean;
+  contactShadowIntensity?: number; // 0..1.0
+  // Bokeh Depth of Field (r187 DepthOfFieldNode)
+  dofEnabled?: boolean;
+  dofFocusDistance?: number; // 2..120m
+  dofFocalLength?: number; // 2..60m
+  dofBokehScale?: number; // 0.5..5.0
+  // Filmic 3D Lookup Table Color Grading (r187 Lut3DNode)
+  lutEnabled?: boolean;
+  lutIntensity?: number; // 0..1.0
+  // Subtle Lens Chromatic Aberration (r187 ChromaticAberrationNode)
+  chromaticAberrationEnabled?: boolean;
+  chromaticAberrationIntensity?: number; // 0..1.0
 }
 
 export interface GameProject {

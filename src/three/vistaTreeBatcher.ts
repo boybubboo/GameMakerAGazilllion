@@ -854,6 +854,9 @@ export function buildVistaTreeSpeciesInstancedGroup(opts: {
     foliageInst.castShadow = false;
     foliageInst.receiveShadow = false;
     foliageInst.frustumCulled = false;
+    if (speciesKey === 'oak' || speciesKey === 'birch') {
+      foliageInst.userData.isWinterDeciduousFoliage = true;
+    }
 
     for (let i = 0; i < nearPlacements.length; i++) {
       const p = nearPlacements[i];

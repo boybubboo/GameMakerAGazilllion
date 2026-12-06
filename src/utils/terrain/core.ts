@@ -2654,7 +2654,9 @@ export function sampleLevelHeight(level: GameLevel, x: number, z: number, actorY
     const along = dx * RiverCrossing.tx + dz * RiverCrossing.tz;
     const perp = -dx * RiverCrossing.tz + dz * RiverCrossing.tx;
     if (Math.abs(along) <= RiverCrossing.halfLength && Math.abs(perp) <= RiverCrossing.halfWidth) {
-      h = Math.max(h, RiverCrossing.deckY);
+      if (actorY === undefined || actorY >= RiverCrossing.deckY - 1.15) {
+        h = Math.max(h, RiverCrossing.deckY);
+      }
     }
   }
 
@@ -2678,7 +2680,9 @@ export function sampleLevelHeight(level: GameLevel, x: number, z: number, actorY
       const u = Math.min(1, Math.abs(lz) / Math.max(0.01, surf.halfL));
       const archCamber = (1 - u * u) * 0.28 * surf.s;
       const deckY = bankAnchorY + 0.14 * surf.s + archCamber;
-      h = Math.max(h, deckY);
+      if (actorY === undefined || actorY >= deckY - 1.15) {
+        h = Math.max(h, deckY);
+      }
     } else if (surf.kind === 'stoneArchBridge') {
       const southBankY = sampleTerrainHeight(level.terrain, surf.southEndX, surf.southEndZ);
       const northBankY = sampleTerrainHeight(level.terrain, surf.northEndX, surf.northEndZ);
@@ -2686,7 +2690,9 @@ export function sampleLevelHeight(level: GameLevel, x: number, z: number, actorY
       const u = Math.min(1, Math.abs(lz) / Math.max(0.01, surf.halfL));
       const archCamber = (1 - u * u) * 0.96 * surf.s;
       const deckY = bankAnchorY + 0.02 * surf.s + archCamber;
-      h = Math.max(h, deckY);
+      if (actorY === undefined || actorY >= deckY - 1.15) {
+        h = Math.max(h, deckY);
+      }
     } else {
       const buildingGroundY = sampleTerrainHeight(level.terrain, surf.wx, surf.wz) + surf.elevationY;
       h = Math.max(h, buildingGroundY + surf.floorOffset);
@@ -2731,9 +2737,10 @@ export function sampleFrozenWaterIceSurfaceY(
   level: GameLevel,
   x: number,
   z: number,
-  snowCoverage = 1
+  snowCoverage = 1,
+  isWinterActive = false
 ): number | null {
-  if (level.weather !== 'snow' || snowCoverage < 0.06) return null;
+  if ((level.weather !== 'snow' && !isWinterActive) || snowCoverage < 0.06) return null;
   if (getEnvironmentType(level) !== 'openWorld') return null;
   if (terrainHasMainMountainCave(level.terrain) && isInsideMountainCave(x, z)) return null;
 

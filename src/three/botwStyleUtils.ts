@@ -17,6 +17,7 @@ import {
   materialColor,
   materialEmissive,
   materialOpacity,
+  materialRoughness,
   max,
   min,
   mix,
@@ -218,8 +219,8 @@ export function syncBotwSceneFog(
     wind?: number;
   }
 ): number {
-  const baseFog = env === 'dungeon' ? 0.015 : skyId === 'golden' ? 0.00135 : 0.00072;
-  const fogDensity = baseFog + fogSlider * 0.0052;
+  const baseFog = env === 'dungeon' ? 0.015 : skyId === 'golden' ? 0.00075 : 0.00038;
+  const fogDensity = baseFog + fogSlider * 0.0022;
   if (scene.fog instanceof THREE.FogExp2) {
     scene.fog.color.copy(atmo.fogColor);
     scene.fog.density = fogDensity;
@@ -303,6 +304,7 @@ export function createDriftingCloudShadowNode(worldXZ: any) {
 export interface AttachBotwOptions {
   isFoliage?: boolean;
   isEvergreen?: boolean;
+  isSubsurface?: boolean;
   rimStrengthScale?: number;
   shadowLiftScale?: number;
   translucencyScale?: number;
@@ -335,8 +337,10 @@ export function attachBotwPainterlyShader(
   const shadowScale = opts.shadowLiftScale ?? 1.0;
   const sssScale = opts.translucencyScale ?? 1.0;
   const isFoliage = Boolean(opts.isFoliage);
+  const isBranch = Boolean(mat.userData?.isTreeBark);
+  const isSubsurface = Boolean(opts.isSubsurface);
   const skipWorldSnow = Boolean(opts.skipWorldSnow);
-  const cacheKey = `${isFoliage ? 1 : 0}|${rimScale}|${shadowScale}|${sssScale}|${skipWorldSnow ? 0 : 1}`;
+  const cacheKey = `${isFoliage ? 1 : 0}|${isBranch ? 1 : 0}|${isSubsurface ? 1 : 0}|${rimScale}|${shadowScale}|${sssScale}|${skipWorldSnow ? 0 : 1}`;
 
   let extraLight = _botwExtraLightCache.get(cacheKey);
   if (!extraLight) {
@@ -373,27 +377,32 @@ export function attachBotwPainterlyShader(
 
     let built = rimGlow.add(coolShadowLift);
 
-    if (isFoliage) {
-      const backLit = pow(max(0.0, dot(viewDir, sunN.negate())), 2.4);
-      const edgeGlow = pow(float(1.0).sub(clamp(abs(dot(nW, viewDir)), 0.0, 1.0)), 2.4);
-      const sss = diffuseColor.rgb
-        .mul(u.uSunColor)
-        .mul(backLit.mul(0.75).add(edgeGlow.mul(0.16)))
+    if (isFoliage || isSubsurface) {
+      // Physically motivated wrap + view-thickness Subsurface Scattering (SSS)
+      const wrapLight = clamp(ndl.add(0.45).div(1.45), 0.0, 1.0);
+      const backLit = pow(max(0.0, dot(viewDir, sunN.negate())), isFoliage ? 2.4 : 3.2);
+      const edgeGlow = pow(float(1.0).sub(clamp(abs(dot(nW, viewDir)), 0.0, 1.0)), 2.2);
+      const thicknessScatter = backLit.mul(0.72).add(edgeGlow.mul(0.2)).add(wrapLight.mul(0.18));
+      const sunRgb = vec3(u.uSunColor.r, u.uSunColor.g, u.uSunColor.b);
+      const sssTint = isFoliage ? sunRgb : mix(sunRgb, vec3(1.0, 0.56, 0.42), 0.48);
+      const sss = vec3(diffuseColor.rgb)
+        .mul(sssTint)
+        .mul(thicknessScatter)
         .mul(u.uTranslucencyStrength)
         .mul(sssScale);
-      built = min(built.add(sss), vec3(0.42));
+      built = min(built.add(sss), vec3(0.46));
     } else {
       built = min(built, vec3(0.48));
     }
 
     if (!skipWorldSnow) {
-      const snowCapDelta = Fn(() => {
+      const weatherSurfaceDelta = Fn(() => {
         const uSnow = getSharedSnowUniforms();
         const delta = vec3(0.0).toVar();
         If(uSnow.uSnowCoverage.greaterThan(0.002), () => {
-          const snowMask = computeWorldSnowMaskTsl({ isFoliage });
-          const snowSun = u.uSunColor.mul(clamp(ndl.mul(0.52).add(0.48), 0.14, 1.0)).mul(0.52);
-          const snowSky = mix(u.uSkyHorizon, u.uSkyZenith, clamp(nW.y.mul(0.5).add(0.5), 0.0, 1.0)).mul(0.38);
+          const snowMask = computeWorldSnowMaskTsl({ isFoliage, isBranch });
+          const snowSun = u.uSunColor.mul(clamp(ndl.mul(0.52).add(0.48), 0.14, 1.0)).mul(isBranch ? 0.62 : 0.52);
+          const snowSky = mix(u.uSkyHorizon, u.uSkyZenith, clamp(nW.y.mul(0.5).add(0.5), 0.0, 1.0)).mul(isBranch ? 0.46 : 0.38);
           const dayFactor = float(1.0).sub(u.uNightFactor.mul(0.76));
           const snowLit = snowSun.add(snowSky).mul(dayFactor);
           const albedoLift = max(vec3(0.0), vec3(uSnow.uSnowTint.r, uSnow.uSnowTint.g, uSnow.uSnowTint.b).sub(diffuseColor.rgb));
@@ -401,7 +410,7 @@ export function attachBotwPainterlyShader(
         });
         return delta;
       })();
-      built = built.add(snowCapDelta);
+      built = built.add(weatherSurfaceDelta);
     }
 
     extraLight = built as unknown as TslEmissiveNode;

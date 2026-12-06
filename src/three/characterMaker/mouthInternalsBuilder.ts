@@ -1003,7 +1003,7 @@ export function buildMouthCavityInternalsGroup(
     });
     const tongueMesh = new THREE.Mesh(tongueGeo, tongueMat);
     tongueMesh.name = 'Mouth3DTongue';
-    tongueMesh.castShadow = true;
+    tongueMesh.castShadow = false;
     tongueMesh.receiveShadow = true;
     tongueMesh.userData.noVertexPaint = true;
 
@@ -1064,7 +1064,7 @@ export function buildMouthCavityInternalsGroup(
         attachTeethSpeechMorphTargets(upperGeo, mouthMetrics, false);
         const upperMesh = new THREE.Mesh(upperGeo, teethMat);
         upperMesh.name = 'Mouth3DUpperTeeth';
-        upperMesh.castShadow = true;
+        upperMesh.castShadow = false;
         upperMesh.receiveShadow = true;
         upperMesh.userData.noVertexPaint = true;
         upperMesh.position.set(0, halfJawGap, 0);
@@ -1078,7 +1078,7 @@ export function buildMouthCavityInternalsGroup(
         attachTeethSpeechMorphTargets(lowerGeo, mouthMetrics, true);
         const lowerMesh = new THREE.Mesh(lowerGeo, teethMat);
         lowerMesh.name = 'Mouth3DLowerTeeth';
-        lowerMesh.castShadow = true;
+        lowerMesh.castShadow = false;
         lowerMesh.receiveShadow = true;
         lowerMesh.userData.noVertexPaint = true;
         lowerMesh.position.set(0, -halfJawGap, 0);

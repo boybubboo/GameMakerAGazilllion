@@ -253,6 +253,15 @@ export function upgradeToNodeMaterial(mat: THREE.Material): NodeMaterial {
     phys.iridescenceIOR = src.iridescenceIOR ?? 1.3;
     phys.iridescenceThicknessMinimum = src.iridescenceThicknessMinimum ?? 100;
     phys.iridescenceThicknessMaximum = src.iridescenceThicknessMaximum ?? 400;
+    phys.sheen = src.sheen ?? 0;
+    phys.sheenRoughness = src.sheenRoughness ?? 1;
+    if (src.sheenColor) phys.sheenColor.copy(src.sheenColor);
+    phys.anisotropy = src.anisotropy ?? 0;
+    phys.anisotropyRotation = src.anisotropyRotation ?? 0;
+    phys.transmission = src.transmission ?? 0;
+    phys.thickness = src.thickness ?? 0;
+    if (src.attenuationColor) phys.attenuationColor.copy(src.attenuationColor);
+    phys.attenuationDistance = src.attenuationDistance ?? Infinity;
     target = phys;
   } else if ((mat as THREE.MeshBasicMaterial).isMeshBasicMaterial) {
     const basic = new MeshBasicNodeMaterial();

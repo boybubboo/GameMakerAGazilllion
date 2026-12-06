@@ -1888,9 +1888,9 @@ export function createFloatingIslandTerrain(): TerrainData {
   }
 
   // G2) Monumental Truck-Sized Landscape Boulders (3.5m-6.3m) & Companion Rock Outcrops across the island
-  const rockShapes: NonNullable<ScatterItem['rockShape']>[] = ['crag', 'blocky', 'slab', 'cobble'];
+  const rockShapes: NonNullable<ScatterItem['rockShape']>[] = ['crag', 'cobble', 'slab', 'crag'];
   const rockPatterns: NonNullable<ScatterItem['rockPattern']>[] = ['stratified', 'mossyCracks', 'speckled'];
-  const rockPalettes = ['#7A828C', '#6E757E', '#8A8378', '#6B726D', '#837E77'];
+  const rockPalettes = ['#8B939D', '#7E8690', '#968F84', '#7C847E', '#908B84'];
   let placedBoulderFormations = 0;
   for (let i = 0; i < 420 && placedBoulderFormations < 118; i++) {
     const a = i * goldenAngle + 0.41;

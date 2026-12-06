@@ -434,7 +434,7 @@ export function buildMountainCaveInterior(
       { zSteps: ch.zSteps, archSegs: 14, seed: ch.seed, sculptAmp: ch.sculptAmp }
     );
     const shell = new THREE.Mesh(built.shellGeo, cavernWallMat);
-    shell.castShadow = true;
+    shell.castShadow = false;
     shell.receiveShadow = true;
     g.add(shell);
 
@@ -458,7 +458,7 @@ export function buildMountainCaveInterior(
     m.position.set(x, y, z);
     m.scale.set(sx, sy, sz);
     m.rotation.set(0.06, ry, 0.04);
-    m.castShadow = true;
+    m.castShadow = false;
     m.receiveShadow = true;
     g.add(m);
   };
@@ -510,7 +510,7 @@ export function buildMountainCaveInterior(
     const stepMesh = new THREE.Mesh(stepVariants[si % stepVariants.length], stepStoneMat);
     stepMesh.position.set(0, sy - 0.31, sz);
     stepMesh.receiveShadow = true;
-    stepMesh.castShadow = true;
+    stepMesh.castShadow = false;
     stepMesh.userData.isGround = true;
     g.add(stepMesh);
   }
@@ -522,7 +522,7 @@ export function buildMountainCaveInterior(
     const curb = new THREE.Mesh(curbGeo, stepStoneMat);
     curb.position.set(side * 4.55, (stairStartY + stairEndY) * 0.5 + 0.42, (stairZ0 + stairZ1) * 0.5);
     curb.rotation.x = stairPitch;
-    curb.castShadow = true;
+    curb.castShadow = false;
     curb.receiveShadow = true;
     g.add(curb);
   }
@@ -563,7 +563,7 @@ export function buildMountainCaveInterior(
       segM.position.set(x, floorY + u * (height - 0.4), z);
       segM.scale.set(radius * flare, (height / segs) * 0.85, radius * flare);
       segM.rotation.y = seedVal * 0.7 + s * 0.65;
-      segM.castShadow = true;
+      segM.castShadow = false;
       segM.receiveShadow = true;
       g.add(segM);
     }
@@ -642,7 +642,7 @@ export function buildMountainCaveInterior(
     ];
     const curve = new THREE.CatmullRomCurve3(pts);
     const rootMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.28, 7, false), barkRootMat);
-    rootMesh.castShadow = true;
+    rootMesh.castShadow = false;
     g.add(rootMesh);
   }
   // Cascading TSL Animated Waterfall Curtain + Plunge Foam down the western wall of Root-Bound Grotto
@@ -670,7 +670,7 @@ export function buildMountainCaveInterior(
   // 8. Forgotten Beast Tomb (West Deep Chamber): Elevated Mossy Tomb Plinth + Beast Carcass + Rune Monoliths
   const tombPlinth = new THREE.Mesh(new THREE.BoxGeometry(6.2, 0.72, 4.2), stepStoneMat);
   tombPlinth.position.set(-24.2, -19.05 + 0.26, -72.5);
-  tombPlinth.castShadow = true;
+  tombPlinth.castShadow = false;
   tombPlinth.receiveShadow = true;
   tombPlinth.userData.isGround = true;
   g.add(tombPlinth);
@@ -696,7 +696,7 @@ export function buildMountainCaveInterior(
     const slab = new THREE.Mesh(new THREE.BoxGeometry(1.15, 4.8, 0.65), stepStoneMat);
     slab.position.set(mx, -19.05 + 2.25, mz);
     slab.rotation.y = rot;
-    slab.castShadow = true;
+    slab.castShadow = false;
     g.add(slab);
     const rune = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.4, 0.7), monolithRuneMat);
     rune.position.set(mx, -19.05 + 2.4, mz);
@@ -713,7 +713,7 @@ export function buildMountainCaveInterior(
 
   const shrineSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.98, 4.2, 8), stepStoneMat);
   shrineSpire.position.set(25.2, -19.75 + 2.55, -72.5);
-  shrineSpire.castShadow = true;
+  shrineSpire.castShadow = false;
   g.add(shrineSpire);
 
   const shrineGem = new THREE.Mesh(
@@ -809,7 +809,7 @@ export function buildMountainCaveInterior(
     rock.position.set(x, y, z);
     rock.scale.set(r, h, r * 0.9);
     rock.rotation.set(i * 0.3, i * 1.1, i * 0.2);
-    rock.castShadow = true;
+    rock.castShadow = false;
     rock.receiveShadow = true;
     g.add(rock);
 
@@ -849,7 +849,7 @@ export function buildMountainCaveInterior(
     vert.position.set(vx, vy, vz);
     vert.rotation.x = Math.PI / 2;
     vert.rotation.z = -Math.cos(t * 2.1) * 0.35;
-    vert.castShadow = true;
+    vert.castShadow = false;
     carcass.add(vert);
   }
   for (let i = 0; i < 6; i++) {
@@ -872,7 +872,7 @@ export function buildMountainCaveInterior(
           createTaperedCurveGeometry(lowerCurve, 8, 0.052, 0.036, 6),
           boneMat
         );
-        lowerMesh.castShadow = true;
+        lowerMesh.castShadow = false;
         const snappedCurve = new THREE.CatmullRomCurve3([
           new THREE.Vector3(side * 0.54, 0.02, 0.12),
           new THREE.Vector3(side * 0.74, 0.05, 0.24),
@@ -882,7 +882,7 @@ export function buildMountainCaveInterior(
           createTaperedCurveGeometry(snappedCurve, 6, 0.038, 0.024, 6),
           agedBoneMat
         );
-        snappedMesh.castShadow = true;
+        snappedMesh.castShadow = false;
         ribGroup.add(lowerMesh, snappedMesh);
       } else {
         const ribCurve = new THREE.CatmullRomCurve3([
@@ -895,7 +895,7 @@ export function buildMountainCaveInterior(
           createTaperedCurveGeometry(ribCurve, 12, 0.055, 0.026, 6),
           i % 2 === 0 ? boneMat : agedBoneMat
         );
-        ribMesh.castShadow = true;
+        ribMesh.castShadow = false;
         ribGroup.add(ribMesh);
       }
       carcass.add(ribGroup);
@@ -904,7 +904,7 @@ export function buildMountainCaveInterior(
   const pelvis = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 7), agedBoneMat);
   pelvis.scale.set(1.55, 0.52, 0.92);
   pelvis.position.set(0.02, 0.18, -1.68);
-  pelvis.castShadow = true;
+  pelvis.castShadow = false;
   carcass.add(pelvis);
 
   const skull = new THREE.Group();
@@ -912,12 +912,12 @@ export function buildMountainCaveInterior(
   skull.rotation.set(0.08, 0.42, -0.22);
   const cranium = new THREE.Mesh(new THREE.SphereGeometry(0.36, 12, 9), boneMat);
   cranium.scale.set(0.92, 0.74, 1.18);
-  cranium.castShadow = true;
+  cranium.castShadow = false;
   const snout = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.25, 0.62, 8), boneMat);
   snout.rotation.x = Math.PI / 2 + 0.06;
   snout.scale.set(1.05, 1.0, 0.72);
   snout.position.set(0, -0.05, 0.44);
-  snout.castShadow = true;
+  snout.castShadow = false;
   const jawCurve = new THREE.CatmullRomCurve3([
     new THREE.Vector3(-0.16, -0.14, -0.04),
     new THREE.Vector3(-0.14, -0.21, 0.26),
@@ -927,7 +927,7 @@ export function buildMountainCaveInterior(
   ]);
   const jaw = new THREE.Mesh(createTaperedCurveGeometry(jawCurve, 12, 0.055, 0.055, 6), agedBoneMat);
   jaw.rotation.set(0.14, 0.1, 0);
-  jaw.castShadow = true;
+  jaw.castShadow = false;
   const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), socketMat);
   eyeL.position.set(-0.19, 0.04, 0.22);
   const eyeR = eyeL.clone();
@@ -939,14 +939,14 @@ export function buildMountainCaveInterior(
     new THREE.Vector3(-0.46, 0.74, -0.52),
   ]);
   const hornL = new THREE.Mesh(createTaperedCurveGeometry(hornCurveL, 12, 0.088, 0.014, 7), agedBoneMat);
-  hornL.castShadow = true;
+  hornL.castShadow = false;
   const hornCurveR = new THREE.CatmullRomCurve3([
     new THREE.Vector3(0.22, 0.12, -0.05),
     new THREE.Vector3(0.36, 0.27, -0.14),
     new THREE.Vector3(0.45, 0.36, -0.22),
   ]);
   const hornR = new THREE.Mesh(createTaperedCurveGeometry(hornCurveR, 7, 0.085, 0.046, 7), agedBoneMat);
-  hornR.castShadow = true;
+  hornR.castShadow = false;
   skull.add(cranium, snout, jaw, eyeL, eyeR, hornL, hornR);
   carcass.add(skull);
 
@@ -1014,48 +1014,60 @@ export function buildRiverFishGroup(
     });
   }
 
-  // Stylized BotW-inspired streamlined trout/koi silhouette (clearly readable from banks & bridges!)
-  const fishBodyGeo = new THREE.SphereGeometry(0.18, 9, 7);
-  fishBodyGeo.scale(0.48, 0.66, 2.05);
+  // Stylized BotW-inspired streamlined trout/koi silhouette (merged rigid body + articulated tail = 2 meshes per fish)
+  const fishBodyRaw = new THREE.SphereGeometry(0.18, 9, 7);
+  fishBodyRaw.scale(0.48, 0.66, 2.05);
+  const dorsalRaw = new THREE.ConeGeometry(0.075, 0.17, 4);
+  dorsalRaw.rotateX(Math.PI * 0.25);
+  dorsalRaw.translate(0, 0.13, -0.02);
+  const pectLRaw = new THREE.ConeGeometry(0.06, 0.14, 4);
+  pectLRaw.rotateZ(Math.PI * 0.42);
+  pectLRaw.translate(-0.1, -0.02, 0.08);
+  const pectRRaw = new THREE.ConeGeometry(0.06, 0.14, 4);
+  pectRRaw.rotateZ(-Math.PI * 0.42);
+  pectRRaw.translate(0.1, -0.02, 0.08);
+
+  const fishRigidParts = [
+    normalizeGeometryForMerge(fishBodyRaw),
+    normalizeGeometryForMerge(dorsalRaw),
+    normalizeGeometryForMerge(pectLRaw),
+    normalizeGeometryForMerge(pectRRaw),
+  ];
+  fishBodyRaw.dispose();
+  dorsalRaw.dispose();
+  pectLRaw.dispose();
+  pectRRaw.dispose();
+  const fishRigidBodyGeo = mergeGeometries(fishRigidParts, false) ?? new THREE.BufferGeometry();
+  fishRigidParts.forEach((p) => p.dispose());
+
   const tailGeo = new THREE.ConeGeometry(0.13, 0.26, 4);
   tailGeo.rotateX(-Math.PI / 2);
   tailGeo.scale(0.42, 1.05, 1.0);
-  const finGeo = new THREE.ConeGeometry(0.075, 0.17, 4);
-  finGeo.rotateX(Math.PI * 0.25);
-  const pectGeo = new THREE.ConeGeometry(0.06, 0.14, 4);
-  pectGeo.rotateZ(Math.PI * 0.42);
 
   const fishPalette = [
-    '#F27E32', // bright sunset koi orange
-    '#F2C14E', // golden river carp
-    '#D95338', // crimson-spotted trout
-    '#E89C45', // warm amber trout
-    '#6AA8A2', // sunlit silver-jade river dace
+    '#FF8433', // bright sunset koi orange
+    '#FFD057', // golden river carp
+    '#E8563A', // crimson-spotted trout
+    '#F0A248', // warm amber trout
+    '#70C0B8', // sunlit silver-jade river dace
   ];
   const fishMats = fishPalette.map(
     (hex) =>
       new THREE.MeshStandardMaterial({
         color: hex,
         emissive: new THREE.Color(hex),
-        emissiveIntensity: 0.12,
-        roughness: 0.28,
+        emissiveIntensity: 0.22,
+        roughness: 0.24,
         metalness: 0.08,
       })
   );
 
-  const totalCount = Math.min(24, Math.max(16, riverPaths.length * 8));
+  const totalCount = Math.min(44, Math.max(24, riverPaths.length * 10));
   for (let i = 0; i < totalCount; i++) {
     const path = riverPaths[i % riverPaths.length];
     const grp = new THREE.Group();
     const mat = fishMats[i % fishMats.length];
-    const body = new THREE.Mesh(fishBodyGeo, mat);
-    const dorsal = new THREE.Mesh(finGeo, mat);
-    dorsal.position.set(0, 0.13, -0.02);
-    const pectL = new THREE.Mesh(pectGeo, mat);
-    pectL.position.set(-0.1, -0.02, 0.08);
-    const pectR = new THREE.Mesh(pectGeo, mat);
-    pectR.scale.x = -1;
-    pectR.position.set(0.1, -0.02, 0.08);
+    const body = new THREE.Mesh(fishRigidBodyGeo, mat);
 
     const tailGroup = new THREE.Group();
     tailGroup.position.set(0, 0, -0.31);
@@ -1063,24 +1075,24 @@ export function buildRiverFishGroup(
     tail.position.z = -0.1;
     tailGroup.add(tail);
 
-    grp.add(body, dorsal, pectL, pectR, tailGroup);
-    grp.scale.setScalar(0.95 + (i % 4) * 0.16);
+    grp.add(body, tailGroup);
+    grp.scale.setScalar(1.12 + (i % 4) * 0.18);
     islandGroup.add(grp);
 
-    // Pair nearby fish into lively small schools along the clear shallow-mid channel
+    // Pair nearby fish into lively small schools cruising near the clear sunlit surface
     const schoolCluster = Math.floor(i / 2);
     const pairMember = i % 2;
-    const baseProg = ((schoolCluster * 0.19 + pairMember * 0.028) % 0.88) + 0.06;
-    const maxLat = Math.min(1.65, path.width * 0.32);
+    const baseProg = ((schoolCluster * 0.13 + pairMember * 0.022) % 0.88) + 0.06;
+    const maxLat = Math.min(1.85, path.width * 0.34);
 
     handles.push({
       group: grp,
       tailGroup,
       riverPoints: path.pts,
       baseProgress: baseProg,
-      speed: (schoolCluster % 2 === 0 ? 1 : -1) * (0.012 + (i % 4) * 0.0032),
+      speed: (schoolCluster % 2 === 0 ? 1 : -1) * (0.011 + (i % 4) * 0.003),
       lateralOffset: (((i % 5) - 2) / 2) * maxLat,
-      depthY: path.levelY - (0.24 + (i % 3) * 0.09),
+      depthY: path.levelY - (0.13 + (i % 3) * 0.075),
       phase: i * 1.37,
     });
   }
@@ -1393,8 +1405,15 @@ export function buildRiverbedEcosystemGroup(
   return group.children.length > 0 ? group : null;
 }
 
-export function updateRiverFishAnimations(fishList: RiverFishHandle[] | undefined, elapsedTime: number): void {
+export function updateRiverFishAnimations(
+  fishList: RiverFishHandle[] | undefined,
+  elapsedTime: number,
+  playerX?: number,
+  playerZ?: number
+): void {
   if (!fishList || fishList.length === 0) return;
+  const checkDist = playerX !== undefined && playerZ !== undefined;
+  const maxDistSq = 54 * 54;
   for (let i = 0; i < fishList.length; i++) {
     const f = fishList[i];
     const pts = f.riverPoints;
@@ -1422,6 +1441,13 @@ export function updateRiverFishAnimations(fishList: RiverFishHandle[] | undefine
     const latWave = Math.sin(elapsedTime * 1.4 + f.phase) * 0.55;
     const wx = p0[0] + dx * frac + nx * (f.lateralOffset + latWave);
     const wz = p0[1] + dz * frac + nz * (f.lateralOffset + latWave);
+    if (checkDist) {
+      const dpx = wx - playerX!;
+      const dpz = wz - playerZ!;
+      const vis = dpx * dpx + dpz * dpz <= maxDistSq;
+      f.group.visible = vis;
+      if (!vis) continue;
+    }
     const wy = f.depthY + Math.sin(elapsedTime * 2.2 + f.phase) * 0.045;
 
     f.group.position.set(wx, wy, wz);
@@ -1976,8 +2002,45 @@ export function buildCavesGroup(
   const dripRippleGeo = new THREE.RingGeometry(0.11, 0.24, 18);
   dripRippleGeo.rotateX(-Math.PI / 2);
 
-  const batBodyGeo = new THREE.CapsuleGeometry(0.11, 0.2, 5, 7);
-  const batEarGeo = new THREE.ConeGeometry(0.055, 0.14, 4);
+  const paintSolidVCol = (g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry => {
+    const c = new THREE.Color(hex);
+    const posAttr = g.attributes.position;
+    const cols = new Float32Array(posAttr.count * 3);
+    for (let k = 0; k < posAttr.count; k++) {
+      cols[k * 3] = c.r;
+      cols[k * 3 + 1] = c.g;
+      cols[k * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    return g;
+  };
+  const batBodyNorm = paintSolidVCol(normalizeGeometryForMerge(new THREE.CapsuleGeometry(0.11, 0.2, 5, 7)), '#26232B');
+  const batEarLNorm = paintSolidVCol(
+    normalizeGeometryForMerge(new THREE.ConeGeometry(0.055, 0.14, 4).rotateZ(0.25).translate(-0.06, 0.18, 0.03)),
+    '#26232B'
+  );
+  const batEarRNorm = paintSolidVCol(
+    normalizeGeometryForMerge(new THREE.ConeGeometry(0.055, 0.14, 4).rotateZ(-0.25).translate(0.06, 0.18, 0.03)),
+    '#26232B'
+  );
+  const batEyeLNorm = paintSolidVCol(
+    normalizeGeometryForMerge(new THREE.SphereGeometry(0.022, 5, 5).translate(-0.04, 0.1, 0.1)),
+    '#FBBF24'
+  );
+  const batEyeRNorm = paintSolidVCol(
+    normalizeGeometryForMerge(new THREE.SphereGeometry(0.022, 5, 5).translate(0.04, 0.1, 0.1)),
+    '#FBBF24'
+  );
+  const batStaticBodyGeo = mergeGeometries(
+    [batBodyNorm, batEarLNorm, batEarRNorm, batEyeLNorm, batEyeRNorm],
+    false
+  ) ?? batBodyNorm;
+  batEarLNorm.dispose();
+  batEarRNorm.dispose();
+  batEyeLNorm.dispose();
+  batEyeRNorm.dispose();
+  if (batStaticBodyGeo !== batBodyNorm) batBodyNorm.dispose();
+
   const batWingGeo = new THREE.BufferGeometry();
   batWingGeo.setAttribute(
     'position',
@@ -1995,7 +2058,8 @@ export function buildCavesGroup(
   );
   batWingGeo.computeVertexNormals();
   const batFurMat = new THREE.MeshStandardMaterial({
-    color: '#26232B',
+    color: '#FFFFFF',
+    vertexColors: true,
     roughness: 0.85,
   });
   const batWingMat = new THREE.MeshStandardMaterial({
@@ -2003,7 +2067,6 @@ export function buildCavesGroup(
     roughness: 0.78,
     side: THREE.DoubleSide,
   });
-  const batEyeMat = new THREE.MeshBasicMaterial({ color: '#FBBF24' });
 
   const spawnCeilingDrip = (
     parent: THREE.Group,
@@ -2060,18 +2123,7 @@ export function buildCavesGroup(
     // Hang upside-down by default
     batGroup.rotation.z = Math.PI;
 
-    const body = new THREE.Mesh(batBodyGeo, batFurMat);
-    const earL = new THREE.Mesh(batEarGeo, batFurMat);
-    earL.position.set(-0.06, 0.18, 0.03);
-    earL.rotation.z = 0.25;
-    const earR = new THREE.Mesh(batEarGeo, batFurMat);
-    earR.position.set(0.06, 0.18, 0.03);
-    earR.rotation.z = -0.25;
-
-    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.022, 5, 5), batEyeMat);
-    eyeL.position.set(-0.04, 0.1, 0.1);
-    const eyeR = eyeL.clone();
-    eyeR.position.x = 0.04;
+    const body = new THREE.Mesh(batStaticBodyGeo, batFurMat);
 
     const leftWing = new THREE.Group();
     leftWing.position.set(-0.08, 0.02, 0);
@@ -2088,7 +2140,7 @@ export function buildCavesGroup(
     leftWing.rotation.y = 0.85;
     rightWing.rotation.y = -0.85;
 
-    batGroup.add(body, earL, earR, eyeL, eyeR, leftWing, rightWing);
+    batGroup.add(body, leftWing, rightWing);
     parent.add(batGroup);
 
     caveInteractiveHandles?.bats.push({
@@ -2190,7 +2242,7 @@ export function buildCavesGroup(
     floorMat.side = THREE.DoubleSide;
 
     const rockWallMesh = new THREE.Mesh(tunnelGeo.rockWallGeo, wallMat);
-    rockWallMesh.castShadow = true;
+    rockWallMesh.castShadow = false;
     rockWallMesh.receiveShadow = true;
     tunnelGroup.add(rockWallMesh);
 
@@ -2726,7 +2778,7 @@ export function buildCavesGroup(
       const backWall = new THREE.Mesh(createFacetedRockGeometry(1.75, 1.0, 1.0, 1.0, 53), mats.dark);
       backWall.scale.set(1.45 * cw, 1.55 * eh, 0.9 * cd);
       backWall.position.set(0, 1.35 * eh, -1.9 * cd);
-      backWall.castShadow = true;
+      backWall.castShadow = false;
       g.add(backWall);
     }
 

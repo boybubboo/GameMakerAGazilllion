@@ -597,7 +597,7 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
         }
 
         if (isRopeBridgeEntity(ent)) {
-          // Walkable slat bridge deck: add left & right rope handrail colliders so player stays safely on the bridge
+          // Walkable slat bridge deck: add left & right rope handrail colliders at deck level so swimmers pass underneath
           const cos = Math.cos(yaw);
           const sin = Math.sin(yaw);
           const railX = 1.88 * s;
@@ -605,12 +605,13 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
           for (const side of [-1, 1]) {
             const rx = wx + side * railX * cos;
             const rz = wz - side * railX * sin;
-            addObbCollider(cells, rx, rz, yaw, 0.22 * s, halfLen, undefined, baseY - 2.5, baseY + 3.4 * s);
+            addObbCollider(cells, rx, rz, yaw, 0.22 * s, halfLen, undefined, baseY - 0.15, baseY + 3.4 * s);
           }
           continue;
         }
 
         if (isStoneArchBridgeEntity(ent)) {
+          // Stone parapets begin at deck height so the arched river opening underneath stays open for swimming & skating
           const cos = Math.cos(yaw);
           const sin = Math.sin(yaw);
           const railX = 2.08 * s;
@@ -618,7 +619,7 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
           for (const side of [-1, 1]) {
             const rx = wx + side * railX * cos;
             const rz = wz - side * railX * sin;
-            addObbCollider(cells, rx, rz, yaw, 0.28 * s, halfLen, undefined, baseY - 2.5, baseY + 3.8 * s);
+            addObbCollider(cells, rx, rz, yaw, 0.28 * s, halfLen, undefined, baseY - 0.15, baseY + 3.8 * s);
           }
           continue;
         }

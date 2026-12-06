@@ -338,6 +338,15 @@ export function getOrCreateRockPatternTexture(
 
   const c1 = new THREE.Color(primaryHex || '#7A828C');
   const c2 = new THREE.Color(secondaryHex || primaryHex || '#9D9384');
+  // Prevent near-black / pitch-dark rock albedo that reads as harsh dark blocks in shadow
+  const liftDarkStone = (c: THREE.Color) => {
+    const lum = c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+    if (lum < 0.24) {
+      c.lerp(new THREE.Color('#7C848E'), (0.24 - lum) / 0.24 * 0.78 + 0.15);
+    }
+  };
+  liftDarkStone(c1);
+  liftDarkStone(c2);
   const tmp = new THREE.Color();
   const mossCol = new THREE.Color('#4A7C43');
   const img = ctx.createImageData(size, size);
@@ -446,16 +455,14 @@ export function buildSculptedRockGeometry(
   const v = THREE.MathUtils.clamp(variation, 0, 1);
   const rng = createRockRng(seed);
   const detail = shape === 'cobble' ? 2 : 2;
-  const raw =
-    shape === 'blocky'
-      ? new THREE.BoxGeometry(baseRadius * 1.8, baseRadius * 1.32, baseRadius * 1.56, 3, 2, 3)
-      : new THREE.IcosahedronGeometry(baseRadius, detail);
+  // Never start from a cube/BoxGeometry — always sculpt organic boulders from subdivided icosahedra
+  const raw = new THREE.IcosahedronGeometry(baseRadius, detail);
   const geo = nonIndexed && raw.index ? raw.toNonIndexed() : raw;
   if (geo !== raw) raw.dispose();
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const axes: Array<[number, number, number, number, number]> = [];
-  const planeCount = shape === 'crag' ? 6 : shape === 'slab' ? 4 : 5;
+  const planeCount = shape === 'crag' ? 6 : shape === 'blocky' ? 5 : shape === 'slab' ? 4 : 5;
   for (let k = 0; k < planeCount; k++) {
     const theta = rng() * Math.PI * 2;
     const phi = Math.acos(2 * rng() - 1);
@@ -473,6 +480,8 @@ export function buildSculptedRockGeometry(
       ? 1.28 + rng() * 0.24
       : shape === 'cobble'
       ? 1.05 + rng() * 0.2
+      : shape === 'blocky'
+      ? 1.16 + rng() * 0.24
       : 0.94 + rng() * 0.3;
   const sy =
     shape === 'slab'
@@ -480,13 +489,15 @@ export function buildSculptedRockGeometry(
       : shape === 'cobble'
       ? 0.68 + rng() * 0.16
       : shape === 'blocky'
-      ? 0.85 + rng() * 0.18
+      ? 0.68 + rng() * 0.22
       : 0.82 + rng() * 0.26;
   const sz =
     shape === 'slab'
       ? 1.18 + rng() * 0.24
       : shape === 'cobble'
       ? 0.95 + rng() * 0.22
+      : shape === 'blocky'
+      ? 0.96 + rng() * 0.26
       : 0.92 + rng() * 0.3;
 
   for (let i = 0; i < pos.count; i++) {
@@ -521,9 +532,19 @@ export function buildSculptedRockGeometry(
         vy *= 0.64;
       }
     } else {
-      // blocky shelf
-      const bevel = Math.sin(nx * 4.2 + seed) * Math.cos(ny * 3.4 - seed) * 0.1 * (0.35 + v);
-      disp = 0.96 + bevel;
+      // Natural stratified granite boulder (asymmetrical sheared faces, zero cube corners)
+      for (const [ax, ay, az, amp, ph] of axes) {
+        const d = nx * ax + ny * ay + nz * az;
+        if (d > 0.42) {
+          disp -= (d - 0.42) * amp * (0.62 + v * 0.85);
+        }
+        disp += Math.sin(d * 3.7 + ph) * amp * 0.26 * (0.35 + v);
+      }
+      const strata = Math.sin(ny * 5.2 + nx * 1.9 + seed) * 0.075 * (0.35 + v);
+      disp += strata;
+      if (ny > 0.48) {
+        vy *= 0.78;
+      }
     }
 
     const bottomFlat = ny < -0.35 ? 0.78 : 1.0;
@@ -555,7 +576,9 @@ export function buildSculptedOverhangChunkGeometry(
   nonIndexed = true
 ): THREE.BufferGeometry {
   const rng = createRockRng(seed);
-  const raw = new THREE.BoxGeometry(baseRadius * 2.25, baseRadius * 1.42, baseRadius * 2.1, 4, 3, 4);
+  // Sculpt organic cliff overhang from a subdivided icosahedron instead of a rectangular BoxGeometry
+  const raw = new THREE.IcosahedronGeometry(baseRadius * 1.18, 2);
+  raw.scale(1.12, 0.74, 1.04);
   const geo = nonIndexed && raw.index ? raw.toNonIndexed() : raw;
   if (geo !== raw) raw.dispose();
 

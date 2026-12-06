@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { MeshStandardNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu';
 import {
   Fn,
   abs,
@@ -11,8 +11,10 @@ import {
   max,
   min,
   mix,
+  normalView,
   normalWorld,
   normalize,
+  positionLocal,
   positionWorld,
   pow,
   sin,
@@ -770,16 +772,8 @@ export function createScatterBuildPlan(
         const groundY = treeGroundAt(item.x, item.z, item.size);
         const rawOakCfg =
           canopyCfg.targetTrees === 'matching' && oakProfile ? oakProfile : canopyCfg;
-        const oakOrdinal = stylizedOakCount++;
-        const allowOrchardFruit = isOrchardOakIndex(oakOrdinal, item.x, item.z, scatter.length > 2500 ? 1000 : 100);
         const effectiveOakCfg = rawOakCfg.fruitEnabled
-          ? allowOrchardFruit
-            ? {
-                ...rawOakCfg,
-                fruitEnabled: true,
-                fruitSize: Math.min(rawOakCfg.fruitSize ?? 0.132, 0.132),
-              }
-            : { ...rawOakCfg, fruitEnabled: false }
+          ? { ...rawOakCfg, fruitEnabled: false }
           : rawOakCfg;
         stylizedCanopyTrees.push({
           item,
@@ -966,25 +960,31 @@ export function createScatterBuildPlan(
       }
 
       // Populate ~30% of default oak trees with crisp, slightly smaller apples nestled inside the raised canopy!
-      let attachedFruitHolder = rec.fruitHolder;
-      const naturalOrchard = !hasFruit && kind === 'oak' && isOrchardOakIndex(oakOrdinal, rec.item.x, rec.item.z, stylizedCanopyTrees.length);
-      if (naturalOrchard) {
-        ensureSharedOrchardAssets();
-        const appleCount = 5;
-        const orchardGrp = new THREE.Group();
-        orchardGrp.name = 'canopy-fruit-group';
-        const appleIm = new THREE.InstancedMesh(sharedAppleGeo!, sharedAppleMat!, appleCount);
-        const stemIm = new THREE.InstancedMesh(sharedStemGeo!, sharedStemMat!, appleCount);
-        appleIm.castShadow = false;
-        appleIm.userData.noVertexPaint = true;
-        stemIm.userData.noVertexPaint = true;
+      const attachedFruitHolder = rec.fruitHolder;
+      const naturalOrchard = false;
+      void oakOrdinal;
+      void isOrchardOakIndex;
+      let pendingAppleLocal: THREE.Matrix4[] | undefined;
+      let pendingStemLocal: THREE.Matrix4[] | undefined;
+      let pendingBaseMatrix: THREE.Matrix4 | undefined;
 
+      if (naturalOrchard) {
+        const appleCount = 5;
         const seedHash =
           ((oakOrdinal + 1) * 2654435761) ^ Math.round(rec.item.x * 13 + rec.item.z * 29);
         const pseudo = (n: number) => {
           const x = Math.sin(seedHash * 0.001 + n * 12.9898) * 43758.5453;
           return x - Math.floor(x);
         };
+
+        pendingAppleLocal = [];
+        pendingStemLocal = [];
+        const baseObj = new THREE.Object3D();
+        baseObj.position.set(rec.item.x, rec.y, rec.item.z);
+        baseObj.rotation.set(0, rec.item.rotation, 0);
+        baseObj.scale.setScalar(treeScale);
+        baseObj.updateMatrix();
+        pendingBaseMatrix = baseObj.matrix.clone();
 
         for (let ai = 0; ai < appleCount; ai++) {
           let ax = 0;
@@ -1014,34 +1014,14 @@ export function createScatterBuildPlan(
           dummyApple.rotation.set(0, ai * 1.15, 0);
           dummyApple.scale.setScalar(appleScale);
           dummyApple.updateMatrix();
-          appleIm.setMatrixAt(ai, dummyApple.matrix);
+          pendingAppleLocal.push(dummyApple.matrix.clone());
 
           dummyApple.position.set(ax, ay + 0.105 * appleScale, az);
           dummyApple.rotation.set(0, ai * 1.15, 0);
           dummyApple.scale.setScalar(appleScale);
           dummyApple.updateMatrix();
-          stemIm.setMatrixAt(ai, dummyApple.matrix);
+          pendingStemLocal.push(dummyApple.matrix.clone());
         }
-        appleIm.instanceMatrix.needsUpdate = true;
-        stemIm.instanceMatrix.needsUpdate = true;
-        appleIm.computeBoundingSphere();
-        stemIm.computeBoundingSphere();
-        orchardGrp.add(appleIm, stemIm);
-        if (rec.treeGroup) {
-          rec.treeGroup.add(orchardGrp);
-        } else {
-          if (!attachedFruitHolder) {
-            attachedFruitHolder = new THREE.Group();
-            attachedFruitHolder.name = 'canopy-fruit-holder';
-            attachedFruitHolder.position.set(rec.item.x, rec.y, rec.item.z);
-            attachedFruitHolder.rotation.set(0, rec.item.rotation, 0);
-            attachedFruitHolder.scale.setScalar(treeScale);
-            instancedGroup.add(attachedFruitHolder);
-          }
-          attachedFruitHolder.add(orchardGrp);
-        }
-        fruitMeshes = [appleIm];
-        fruitStemMesh = stemIm;
         fruitInstanceCount = appleCount;
       }
 
@@ -1049,7 +1029,7 @@ export function createScatterBuildPlan(
       const visibleFruitCount = bearsFruit
         ? Math.max(1, Math.min(8, fruitInstanceCount || 5))
         : 0;
-      choppableTrees.push({
+      const handle: ChoppableTreeHandle = {
         id: rec.item.id,
         kind,
         x: rec.item.x,
@@ -1079,7 +1059,59 @@ export function createScatterBuildPlan(
         fruitPickedCount: 0,
         canopyBottomOffsetY: localCanopyMinY * treeScale,
         canopyTopOffsetY: localCanopyMaxY * treeScale,
-      });
+      };
+      if (pendingAppleLocal && pendingStemLocal && pendingBaseMatrix) {
+        (handle as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat = pendingBaseMatrix;
+        handle.fruitInstanceRange = {
+          start: 0,
+          count: pendingAppleLocal.length,
+          localAppleMatrices: pendingAppleLocal,
+          localStemMatrices: pendingStemLocal,
+        };
+      }
+      choppableTrees.push(handle);
+    }
+
+    // Pool all naturalOrchard apples & stems from this forest batch into 2 shared InstancedMeshes
+    const pooledOrchardHandles = choppableTrees.filter(
+      (h) => Boolean((h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat)
+    );
+    if (pooledOrchardHandles.length > 0) {
+      ensureSharedOrchardAssets();
+      let totalApples = 0;
+      for (const h of pooledOrchardHandles) {
+        totalApples += h.fruitInstanceRange!.count;
+      }
+      const pooledAppleIm = new THREE.InstancedMesh(sharedAppleGeo!, sharedAppleMat!, totalApples);
+      const pooledStemIm = new THREE.InstancedMesh(sharedStemGeo!, sharedStemMat!, totalApples);
+      pooledAppleIm.name = 'CanopyForestOrchardApples';
+      pooledStemIm.name = 'CanopyForestOrchardAppleStems';
+      pooledAppleIm.castShadow = false;
+      pooledAppleIm.userData.noVertexPaint = true;
+      pooledStemIm.userData.noVertexPaint = true;
+
+      const tmpWorld = new THREE.Matrix4();
+      let cursor = 0;
+      for (const h of pooledOrchardHandles) {
+        const range = h.fruitInstanceRange!;
+        const baseMat = (h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat!;
+        delete (h as ChoppableTreeHandle & { __pendingBaseMat?: THREE.Matrix4 }).__pendingBaseMat;
+        range.start = cursor;
+        for (let ai = 0; ai < range.count; ai++) {
+          tmpWorld.multiplyMatrices(baseMat, range.localAppleMatrices[ai]);
+          pooledAppleIm.setMatrixAt(cursor + ai, tmpWorld);
+          tmpWorld.multiplyMatrices(baseMat, range.localStemMatrices[ai]);
+          pooledStemIm.setMatrixAt(cursor + ai, tmpWorld);
+        }
+        cursor += range.count;
+        h.fruitMeshes = [pooledAppleIm];
+        h.fruitStemMesh = pooledStemIm;
+      }
+      pooledAppleIm.instanceMatrix.needsUpdate = true;
+      pooledStemIm.instanceMatrix.needsUpdate = true;
+      pooledAppleIm.computeBoundingSphere();
+      pooledStemIm.computeBoundingSphere();
+      instancedGroup.add(pooledAppleIm, pooledStemIm);
     }
   };
   const batchSteps: DeferredStep[] = [];
@@ -1169,7 +1201,7 @@ export function createScatterBuildPlan(
       createOrganicTrunkGeometry({
         rTop: 0.06,
         rBottom: 0.44,
-        height: 9.35,
+        height: 7.35,
         yOffset: -1.05,
         radialSegs: 14,
         heightSegs: 10,
@@ -1184,19 +1216,19 @@ export function createScatterBuildPlan(
       0
     );
     const t1Raw = createDetailedPineTierGeometry(1.52, 1.48, 11, 1);
-    t1Raw.translate(0, 5.25, 0);
+    t1Raw.translate(0, 3.45, 0);
     const t2Raw = createDetailedPineTierGeometry(1.28, 1.38, 11, 2);
     t2Raw.rotateY(0.29);
-    t2Raw.translate(0, 6.05, 0);
+    t2Raw.translate(0, 4.25, 0);
     const t3Raw = createDetailedPineTierGeometry(1.04, 1.28, 10, 3);
     t3Raw.rotateY(0.61);
-    t3Raw.translate(0, 6.8, 0);
+    t3Raw.translate(0, 5.0, 0);
     const t4Raw = createDetailedPineTierGeometry(0.78, 1.14, 9, 4);
     t4Raw.rotateY(0.95);
-    t4Raw.translate(0, 7.45, 0);
+    t4Raw.translate(0, 5.65, 0);
     const t5Raw = createDetailedPineTierGeometry(0.48, 0.94, 7, 5);
     t5Raw.rotateY(0.42);
-    t5Raw.translate(0, 8.05, 0);
+    t5Raw.translate(0, 6.25, 0);
 
     const tierGeos = [t1Raw, t2Raw, t3Raw, t4Raw, t5Raw].map((g) =>
       normalizeGeometryForBatch(g, 0.045, 0)
@@ -1304,9 +1336,9 @@ export function createScatterBuildPlan(
       run: () => {
     const trunkGeo = normalizeGeometryForBatch(
       createOrganicTrunkGeometry({
-        rTop: 0.24,
+        rTop: 0.018,
         rBottom: 0.52,
-        height: 6.45,
+        height: 4.75,
         yOffset: -1.05,
         radialSegs: 14,
         heightSegs: 9,
@@ -1318,24 +1350,26 @@ export function createScatterBuildPlan(
         uvScaleU: 2.0,
         uvScaleV: 2.4,
         branches: [
-          { startY: 4.55, length: 1.28, rBottom: 0.16, rTop: 0.075, tilt: 0.56, yaw: 0.55, bend: 0.09 },
-          { startY: 4.7, length: 1.2, rBottom: 0.15, rTop: 0.07, tilt: 0.52, yaw: 2.65, bend: 0.08 },
-          { startY: 4.85, length: 1.1, rBottom: 0.14, rTop: 0.065, tilt: 0.48, yaw: -1.45, bend: 0.07 },
+          { startY: 3.1, length: 1.28, rBottom: 0.16, rTop: 0.012, tilt: 0.56, yaw: 0.55, bend: 0.09 },
+          { startY: 3.25, length: 1.2, rBottom: 0.15, rTop: 0.012, tilt: 0.52, yaw: 2.65, bend: 0.08 },
+          { startY: 3.4, length: 1.1, rBottom: 0.14, rTop: 0.012, tilt: 0.48, yaw: -1.45, bend: 0.07 },
+          { startY: 3.85, length: 0.88, rBottom: 0.09, rTop: 0.008, tilt: 0.42, yaw: 1.65, bend: 0.06 },
+          { startY: 4.12, length: 0.72, rBottom: 0.07, rTop: 0.006, tilt: 0.36, yaw: -0.45, bend: 0.05 },
         ],
       }),
       0
     );
 
     const crown1Geo = createSculptedCanopyLobeGeometry(1.24, 1.18, 0.88, 1.12, 1.2, 11, 8, 2.8, 1.9);
-    crown1Geo.translate(0.05, 6.28, 0.02);
+    crown1Geo.translate(0.05, 4.73, 0.02);
     const crown2Geo = createSculptedCanopyLobeGeometry(0.96, 1.08, 0.86, 1.02, 2.7, 10, 7, 2.4, 1.7);
-    crown2Geo.translate(0.84, 5.86, 0.5);
+    crown2Geo.translate(0.84, 4.31, 0.5);
     const crown3Geo = createSculptedCanopyLobeGeometry(0.92, 1.04, 0.88, 1.0, 4.1, 10, 7, 2.4, 1.7);
-    crown3Geo.translate(-0.8, 5.92, -0.42);
+    crown3Geo.translate(-0.8, 4.37, -0.42);
     const crown4Geo = createSculptedCanopyLobeGeometry(0.86, 1.04, 0.84, 1.02, 5.6, 9, 7, 2.3, 1.6);
-    crown4Geo.translate(-0.28, 5.78, 0.82);
+    crown4Geo.translate(-0.28, 4.23, 0.82);
     const crown5Geo = createSculptedCanopyLobeGeometry(0.82, 1.06, 0.88, 1.0, 7.3, 9, 7, 2.2, 1.6);
-    crown5Geo.translate(0.32, 6.78, -0.26);
+    crown5Geo.translate(0.32, 5.23, -0.26);
 
     const crownGeos = [crown1Geo, crown2Geo, crown3Geo, crown4Geo, crown5Geo].map((g) =>
       normalizeGeometryForBatch(g, 0.045, 0)
@@ -1417,6 +1451,7 @@ export function createScatterBuildPlan(
       castShadow: true,
       receiveShadow: true,
     });
+    crownBatch.batchedMesh.userData.isWinterDeciduousFoliage = true;
     addBatchMeshes(trunkBatch.batchedMesh, crownBatch.batchedMesh);
 
     // Populate ~30% of built-in default oak trees with slightly smaller apples nestled inside the raised crown lobes!
@@ -1443,20 +1478,30 @@ export function createScatterBuildPlan(
     const worldFruitMat = new THREE.Matrix4();
     const fruitDummy = new THREE.Object3D();
 
+    const orchardTreeIndices: number[] = [];
+    const countPerTree = batchedCanopyAppleOffsets.length;
+    const totalBatchedApples = orchardTreeIndices.length * countPerTree;
+    const pooledAppleIm = totalBatchedApples > 0 ? new THREE.InstancedMesh(batchedAppleGeo, batchedAppleMat, totalBatchedApples) : null;
+    const pooledStemIm = totalBatchedApples > 0 ? new THREE.InstancedMesh(batchedStemGeo, batchedStemMat, totalBatchedApples) : null;
+    if (pooledAppleIm && pooledStemIm) {
+      pooledAppleIm.castShadow = false;
+      pooledAppleIm.userData.noVertexPaint = true;
+      pooledStemIm.userData.noVertexPaint = true;
+    }
+
+    let appleCursor = 0;
     treeMeta.forEach((m, i) => {
-      const bearsFruit = isOrchardOakIndex(i, m.x, m.z, treeMeta.length);
+      const bearsFruit = false;
       let fruitMeshes: THREE.InstancedMesh[] | undefined;
       let fruitStemMesh: THREE.InstancedMesh | null = null;
       let fruitTotalInstances = 0;
+      let fruitInstanceRange: ChoppableTreeHandle['fruitInstanceRange'];
 
-      if (bearsFruit) {
-        const count = batchedCanopyAppleOffsets.length;
-        const appleIm = new THREE.InstancedMesh(batchedAppleGeo, batchedAppleMat, count);
-        const stemIm = new THREE.InstancedMesh(batchedStemGeo, batchedStemMat, count);
-        appleIm.castShadow = false;
-        appleIm.userData.noVertexPaint = true;
-        stemIm.userData.noVertexPaint = true;
-        for (let ai = 0; ai < count; ai++) {
+      if (bearsFruit && pooledAppleIm && pooledStemIm) {
+        const start = appleCursor;
+        const localAppleMatrices: THREE.Matrix4[] = [];
+        const localStemMatrices: THREE.Matrix4[] = [];
+        for (let ai = 0; ai < countPerTree; ai++) {
           const [ax, ay, az] = batchedCanopyAppleOffsets[ai];
           const s = 0.92 + ((i + ai) % 3) * 0.08;
           fruitDummy.position.set(ax, ay, az);
@@ -1464,23 +1509,27 @@ export function createScatterBuildPlan(
           fruitDummy.scale.setScalar(s);
           fruitDummy.updateMatrix();
           localFruitMat.copy(fruitDummy.matrix);
+          localAppleMatrices.push(localFruitMat.clone());
           worldFruitMat.multiplyMatrices(m.mat4, localFruitMat);
-          appleIm.setMatrixAt(ai, worldFruitMat);
+          pooledAppleIm.setMatrixAt(start + ai, worldFruitMat);
 
           fruitDummy.position.set(ax, ay + 0.105 * s, az);
           fruitDummy.updateMatrix();
           localFruitMat.copy(fruitDummy.matrix);
+          localStemMatrices.push(localFruitMat.clone());
           worldFruitMat.multiplyMatrices(m.mat4, localFruitMat);
-          stemIm.setMatrixAt(ai, worldFruitMat);
+          pooledStemIm.setMatrixAt(start + ai, worldFruitMat);
         }
-        appleIm.instanceMatrix.needsUpdate = true;
-        stemIm.instanceMatrix.needsUpdate = true;
-        appleIm.computeBoundingSphere();
-        stemIm.computeBoundingSphere();
-        addBatchMeshes(appleIm, stemIm);
-        fruitMeshes = [appleIm];
-        fruitStemMesh = stemIm;
-        fruitTotalInstances = count;
+        appleCursor += countPerTree;
+        fruitMeshes = [pooledAppleIm];
+        fruitStemMesh = pooledStemIm;
+        fruitTotalInstances = countPerTree;
+        fruitInstanceRange = {
+          start,
+          count: countPerTree,
+          localAppleMatrices,
+          localStemMatrices,
+        };
       }
 
       choppableTrees.push({
@@ -1513,12 +1562,20 @@ export function createScatterBuildPlan(
         fruitLabel: bearsFruit ? 'Oak Apple' : undefined,
         fruitMeshes,
         fruitStemMesh,
+        fruitInstanceRange,
         fruitTotalInstances,
         fruitPickedCount: 0,
         canopyBottomOffsetY: 4.95 * m.scale,
         canopyTopOffsetY: 7.45 * m.scale,
       });
     });
+    if (pooledAppleIm && pooledStemIm) {
+      pooledAppleIm.instanceMatrix.needsUpdate = true;
+      pooledStemIm.instanceMatrix.needsUpdate = true;
+      pooledAppleIm.computeBoundingSphere();
+      pooledStemIm.computeBoundingSphere();
+      addBatchMeshes(pooledAppleIm, pooledStemIm);
+    }
       },
     });
   }
@@ -1530,9 +1587,9 @@ export function createScatterBuildPlan(
       run: () => {
     const trunkGeo = normalizeGeometryForBatch(
       createOrganicTrunkGeometry({
-        rTop: 0.1,
+        rTop: 0.014,
         rBottom: 0.28,
-        height: 6.85,
+        height: 5.1,
         yOffset: -0.95,
         radialSegs: 12,
         heightSegs: 9,
@@ -1544,20 +1601,22 @@ export function createScatterBuildPlan(
         uvScaleU: 1.65,
         uvScaleV: 2.8,
         branches: [
-          { startY: 4.85, length: 1.18, rBottom: 0.085, rTop: 0.038, tilt: 0.44, yaw: 0.85, bend: 0.08 },
-          { startY: 5.08, length: 1.02, rBottom: 0.075, rTop: 0.035, tilt: 0.4, yaw: -2.1, bend: 0.07 },
+          { startY: 3.35, length: 1.18, rBottom: 0.085, rTop: 0.008, tilt: 0.44, yaw: 0.85, bend: 0.08 },
+          { startY: 3.58, length: 1.02, rBottom: 0.075, rTop: 0.008, tilt: 0.4, yaw: -2.1, bend: 0.07 },
+          { startY: 4.05, length: 0.82, rBottom: 0.058, rTop: 0.006, tilt: 0.35, yaw: 2.45, bend: 0.06 },
+          { startY: 4.38, length: 0.65, rBottom: 0.044, rTop: 0.005, tilt: 0.3, yaw: -0.55, bend: 0.05 },
         ],
       }),
       0
     );
     const leaf1Geo = createSculptedCanopyLobeGeometry(0.92, 0.94, 1.2, 0.92, 3.1, 18, 12, 2.8, 2.0);
-    leaf1Geo.translate(0.12, 6.42, -0.04);
+    leaf1Geo.translate(0.12, 4.87, -0.04);
     const leaf2Geo = createSculptedCanopyLobeGeometry(0.7, 0.96, 1.08, 0.94, 5.4, 16, 12, 2.4, 1.8);
-    leaf2Geo.translate(0.54, 5.9, -0.34);
+    leaf2Geo.translate(0.54, 4.35, -0.34);
     const leaf3Geo = createSculptedCanopyLobeGeometry(0.66, 0.93, 1.04, 0.92, 8.2, 16, 12, 2.3, 1.7);
-    leaf3Geo.translate(-0.46, 6.0, 0.36);
+    leaf3Geo.translate(-0.46, 4.45, 0.36);
     const leaf4Geo = createSculptedCanopyLobeGeometry(0.6, 0.9, 1.14, 0.9, 11.1, 14, 10, 2.2, 1.7);
-    leaf4Geo.translate(0.06, 7.12, 0.08);
+    leaf4Geo.translate(0.06, 5.57, 0.08);
 
     const leafGeos = [leaf1Geo, leaf2Geo, leaf3Geo, leaf4Geo].map((g) =>
       normalizeGeometryForBatch(g, 0.065, 0)
@@ -1630,6 +1689,7 @@ export function createScatterBuildPlan(
       castShadow: true,
       receiveShadow: true,
     });
+    leafBatch.batchedMesh.userData.isWinterDeciduousFoliage = true;
     addBatchMeshes(trunkBatch.batchedMesh, leafBatch.batchedMesh);
 
     treeMeta.forEach((m, i) => {
@@ -1849,6 +1909,8 @@ export function createScatterBuildPlan(
         pattern: RockPatternKind;
         primaryHex: string;
         secondaryHex: string;
+        isFlatColor: boolean;
+        castShadow: boolean;
         noise: number;
         shapeVar: number;
         items: ScatterItem[];
@@ -1860,16 +1922,23 @@ export function createScatterBuildPlan(
         legacyRocks.push(item);
         continue;
       }
-      const shape: Exclude<RockShapeKind, 'mixed'> = item.rockShape ?? 'crag';
+      const rawShape: Exclude<RockShapeKind, 'mixed'> = item.rockShape ?? 'crag';
+      const shape: Exclude<RockShapeKind, 'mixed'> = rawShape === 'blocky' ? 'crag' : rawShape;
       const pattern: RockPatternKind = item.rockPattern ?? 'speckled';
-      const primaryHex = item.rockPrimaryColor ?? item.rockColorHex ?? '#7A828C';
+      const primaryHex = item.rockPrimaryColor ?? item.rockColorHex ?? '#858D96';
       const secondaryHex = item.rockSecondaryColor ?? primaryHex;
+      const isFlatColor = primaryHex.toLowerCase() === secondaryHex.toLowerCase();
+      const rc = inferRockSizeClass(item.rockClass, item.size);
+      const castShadow = rc === 'largeBoulder' || (rc !== 'pebble' && item.size >= 0.85);
       const noise = typeof item.rockPatternNoise === 'number' ? item.rockPatternNoise : 0.5;
       const shapeVar =
         typeof item.rockShapeVariation === 'number' ? item.rockShapeVariation : 0.5;
       const noiseQ = Math.round(noise * 5);
       const varQ = Math.round(shapeVar * 4);
-      const key = `${shape}|${pattern}|${primaryHex.toLowerCase()}|${secondaryHex.toLowerCase()}|${noiseQ}|${varQ}`;
+      const colorKey = isFlatColor
+        ? 'flat'
+        : `${primaryHex.toLowerCase()}|${secondaryHex.toLowerCase()}`;
+      const key = `${shape}|${pattern}|${colorKey}|${castShadow ? 1 : 0}|${noiseQ}|${varQ}`;
       let bucket = styledBuckets.get(key);
       if (!bucket) {
         bucket = {
@@ -1877,6 +1946,8 @@ export function createScatterBuildPlan(
           pattern,
           primaryHex,
           secondaryHex,
+          isFlatColor,
+          castShadow,
           noise,
           shapeVar,
           items: [],
@@ -1969,8 +2040,8 @@ export function createScatterBuildPlan(
       const geoB = buildSculptedRockGeometry(bucket.shape, bucket.shapeVar, 43, 0.7, true);
       const patternTex = getOrCreateRockPatternTexture(
         bucket.pattern,
-        bucket.primaryHex,
-        bucket.secondaryHex,
+        bucket.isFlatColor ? '#F2F2F2' : bucket.primaryHex,
+        bucket.isFlatColor ? '#DCDCDC' : bucket.secondaryHex,
         bucket.noise
       );
       const bucketMat = makeBatchMat({
@@ -2001,10 +2072,14 @@ export function createScatterBuildPlan(
         dummy.rotation.set(0, item.rotation, 0);
         dummy.scale.setScalar(item.size);
         dummy.updateMatrix();
+        const itemPrimary = item.rockPrimaryColor ?? item.rockColorHex ?? '#7A828C';
         entries.push({
           geoIndex: idx % 2,
           matrix: dummy.matrix.clone(),
-          color: blendInstColor(col.set('#FFFFFF'), rockTintW),
+          color: blendInstColor(
+            col.set(bucket.isFlatColor ? itemPrimary : '#FFFFFF'),
+            rockTintW
+          ),
         });
         bMeta.push({
           id: item.id,
@@ -2023,7 +2098,7 @@ export function createScatterBuildPlan(
         ],
         material: bucketMat,
         entries,
-        castShadow: bucket.items.some((i) => i.rockClass !== 'pebble'),
+        castShadow: bucket.castShadow,
         receiveShadow: true,
       });
       addBatchMeshes(styledBatch.batchedMesh);
@@ -2940,7 +3015,7 @@ export function buildDistantVista(
           const slope = clamp(float(1.0).sub(abs(wn.y)), 0.0, 1.0);
           const elev = wp.y;
 
-          // Multi-frequency tectonic strata wave (warped slightly horizontally for authentic geology)
+          // Multi-frequency tectonic strata + carved vertical/diagonal couloir crevices for rich distance legibility
           const strataWarp = sin(wp.x.mul(0.018).add(wp.z.mul(0.015)))
             .mul(2.4)
             .add(cos(wp.z.mul(0.032).sub(wp.x.mul(0.024))).mul(1.2));
@@ -2948,39 +3023,59 @@ export function buildDistantVista(
           const band2 = sin(elev.mul(1.28).sub(strataWarp.mul(1.4))).mul(0.5).add(0.5);
           const strataShade = band1.mul(0.65).add(band2.mul(0.35));
 
-          // Layered grey rock palette: deep charcoal-slate strata, cool granite midtones, pale limestone/quartz veins
-          const darkSlate = isVolcanicVista ? vec3(0.2, 0.19, 0.23) : vec3(0.28, 0.31, 0.36);
-          const midGranite = isVolcanicVista ? vec3(0.34, 0.31, 0.35) : vec3(0.47, 0.5, 0.55);
-          const paleQuartz = isVolcanicVista ? vec3(0.48, 0.34, 0.28) : vec3(0.72, 0.75, 0.79);
+          // Sculpted rock crevices & steep erosion gullies (dark slate-indigo fissures cutting down mountain faces)
+          const gully1 = abs(sin(wp.x.mul(0.055).add(wp.z.mul(0.042)).add(sin(elev.mul(0.16)).mul(0.9))));
+          const gully2 = abs(sin(wp.x.mul(0.115).sub(wp.z.mul(0.092)).add(cos(elev.mul(0.28)).mul(0.65))));
+          const creviceMask = float(1.0)
+            .sub(smoothstep(0.04, 0.34, gully1))
+            .mul(0.65)
+            .add(float(1.0).sub(smoothstep(0.05, 0.28, gully2)).mul(0.45));
+          const creviceAO = clamp(creviceMask.mul(smoothstep(0.14, 0.45, slope)), 0.0, 0.85);
+
+          // Rich layered granite & slate palette: deep shadowed crevices, cool granite midtones, warm weathered ribs
+          const abyssCrevice = isVolcanicVista ? vec3(0.11, 0.1, 0.14) : vec3(0.14, 0.18, 0.24);
+          const darkSlate = isVolcanicVista ? vec3(0.18, 0.17, 0.21) : vec3(0.24, 0.28, 0.34);
+          const midGranite = isVolcanicVista ? vec3(0.32, 0.29, 0.33) : vec3(0.43, 0.47, 0.52);
+          const warmRib = isVolcanicVista ? vec3(0.46, 0.32, 0.25) : vec3(0.58, 0.57, 0.54);
 
           const rockCol = mix(darkSlate, midGranite, smoothstep(0.18, 0.72, strataShade)).toVar();
-          const paleLayer = smoothstep(0.76, 0.94, band1.mul(0.55).add(band2.mul(0.45)));
-          rockCol.assign(mix(rockCol, paleQuartz, paleLayer.mul(0.52)));
+          const ribLayer = smoothstep(0.74, 0.93, band1.mul(0.55).add(band2.mul(0.45)));
+          rockCol.assign(mix(rockCol, warmRib, ribLayer.mul(0.44)));
+          rockCol.assign(mix(rockCol, abyssCrevice, creviceAO.mul(0.68)));
 
-          // Expose stratified rock on cliffs (slope > 0.24) and upper mountain flanks (elev > 11m)
-          const cliffRockMask = smoothstep(0.2, 0.48, slope);
-          const elevRockMask = smoothstep(10.0, 22.0, elev).mul(0.76);
+          // Expose stratified rock on cliffs (slope > 0.22) and upper mountain flanks (elev > 11m)
+          const cliffRockMask = smoothstep(0.18, 0.46, slope);
+          const elevRockMask = smoothstep(11.0, 24.0, elev).mul(0.78);
           const rockMask = clamp(max(cliffRockMask, elevRockMask), 0.0, 1.0);
 
           const baseCol = mix(vColAttr, rockCol, rockMask).toVar();
 
-          // Dark alpine pine/moss shelves tucked onto flatter mid-elevation ledges
-          const ledgeFlat = float(1.0).sub(smoothstep(0.16, 0.38, slope));
+          // Lush dark alpine evergreen/pine forest bands tucked along mid-elevation shelves & ridges
+          const ledgeFlat = float(1.0).sub(smoothstep(0.18, 0.44, slope));
           const midLedgeMask = ledgeFlat
-            .mul(smoothstep(5.0, 12.0, elev))
-            .mul(float(1.0).sub(smoothstep(24.0, 34.0, elev)));
-          baseCol.assign(mix(baseCol, vec3(0.19, 0.34, 0.22), midLedgeMask.mul(0.55)));
+            .mul(smoothstep(3.5, 11.0, elev))
+            .mul(float(1.0).sub(smoothstep(26.0, 38.0, elev)));
+          const forestTex = sin(wp.x.mul(0.19).add(cos(wp.z.mul(0.17)).mul(1.8))).mul(0.5).add(0.5);
+          const alpinePineTone = mix(vec3(0.11, 0.24, 0.15), vec3(0.2, 0.36, 0.22), forestTex);
+          baseCol.assign(mix(baseCol, alpinePineTone, midLedgeMask.mul(0.72)));
 
-          // Crisp white alpine snow settling on horizontal rock ledges, high ridges & upper peaks (while sheer cliffs stay grey!)
+          // Refined alpine snow: frost-dusted high summits & delicate gully/ledge veins so rock & crevices stay bold
           if (!isVolcanicVista) {
-            const snowNoise = sin(wp.x.mul(0.035).add(wp.z.mul(0.028))).mul(2.8);
-            const highSnow = smoothstep(24.0, 36.0, elev.add(snowNoise));
+            const snowNoise = sin(wp.x.mul(0.035).add(wp.z.mul(0.028))).mul(3.4);
+            const highSnow = smoothstep(31.0, 46.0, elev.add(snowNoise));
             const ledgeSnow = ledgeFlat
-              .mul(smoothstep(15.5, 25.0, elev.add(snowNoise.mul(0.7))))
-              .mul(0.88);
-            const sheerShed = float(1.0).sub(smoothstep(0.44, 0.74, slope).mul(0.82));
-            const snowMask = clamp(max(highSnow.mul(sheerShed), ledgeSnow), 0.0, 0.95);
-            const snowTone = mix(vec3(0.84, 0.89, 0.96), vec3(0.97, 0.99, 1.0), smoothstep(0.25, 0.85, wn.y));
+              .mul(smoothstep(23.5, 34.0, elev.add(snowNoise.mul(0.7))))
+              .mul(0.62);
+            const gullySnowVein = creviceAO
+              .mul(smoothstep(21.0, 33.0, elev))
+              .mul(0.36);
+            const sheerShed = float(1.0).sub(smoothstep(0.34, 0.64, slope).mul(0.88));
+            const snowMask = clamp(
+              max(max(highSnow.mul(sheerShed), ledgeSnow), gullySnowVein),
+              0.0,
+              0.82
+            );
+            const snowTone = mix(vec3(0.74, 0.81, 0.9), vec3(0.92, 0.95, 0.98), smoothstep(0.28, 0.88, wn.y));
             baseCol.assign(mix(baseCol, snowTone, snowMask));
           }
 
@@ -2989,8 +3084,77 @@ export function buildDistantVista(
 
         const landMesh = new THREE.Mesh(landGeo, landMat);
         landMesh.receiveShadow = false;
-        applyBotwStyleToObject(landMesh, style, { rimStrengthScale: 0.82, shadowLiftScale: 0.85 });
+        applyBotwStyleToObject(landMesh, style, { rimStrengthScale: 0.72, shadowLiftScale: 0.82 });
         vistaGroup.add(landMesh);
+
+        // Light, wispy clouds drifting softly around the tallest distant mountain peaks (1 instanced draw call)
+        if (mountainScale > 0.15) {
+          const peakCloudPts: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number; rot: number }> = [];
+          const cloudSampleRings = 3;
+          for (let ci = 0; ci < 96 && peakCloudPts.length < 34; ci++) {
+            const theta = (ci * 2.399963 + 0.4) % (Math.PI * 2);
+            const ringIdx = ci % cloudSampleRings;
+            const dist = effectiveInnerRadius + 38 + ringIdx * (ringBandSpan * 0.24) + ((ci * 19.3) % 34);
+            const cx = Math.cos(theta) * dist;
+            const cz = Math.sin(theta) * dist;
+            const peakY = evaluateVistaHeight(cx, cz, effectiveInnerRadius, preset, mountainScale);
+            if (peakY < 24 * Math.max(0.7, Math.min(1.25, mountainScale))) continue;
+            // Tuck wisps slightly below and across the summit crest so the peaks pierce gracefully through
+            const cloudY = peakY - 1.5 + ((ci % 5) - 2) * 2.2;
+            const sx = 24 + (ci % 4) * 9;
+            const sy = 4.2 + (ci % 3) * 1.6;
+            const sz = 14 + ((ci + 2) % 4) * 6;
+            peakCloudPts.push({ x: cx, y: cloudY, z: cz, sx, sy, sz, rot: theta + Math.PI * 0.5 });
+          }
+
+          if (peakCloudPts.length > 0) {
+            const wispGeo = new THREE.IcosahedronGeometry(1, 2);
+            const wispMat = new MeshBasicNodeMaterial({
+              transparent: true,
+              depthWrite: false,
+              fog: false,
+            });
+            wispMat.positionNode = Fn(() => {
+              const p = positionLocal.toVar();
+              const drift = sin(vistaTimeUniform.mul(0.09).add(positionLocal.z.mul(1.6))).mul(0.14);
+              const bob = cos(vistaTimeUniform.mul(0.07).add(positionLocal.x.mul(1.4))).mul(0.06);
+              p.x.addAssign(drift);
+              p.y.addAssign(bob);
+              return p;
+            })();
+            wispMat.colorNode = Fn(() => {
+              const ly = clamp(positionLocal.y.mul(0.5).add(0.5), 0.0, 1.0);
+              const cloudCol = mix(vec3(0.74, 0.83, 0.94), vec3(0.97, 0.98, 1.0), ly);
+              return vec4(cloudCol, float(1.0));
+            })();
+            wispMat.opacityNode = Fn(() => {
+              // Soft volumetric puff falloff: opaque core fading smoothly to 0 at silhouette edges
+              const edgeSoft = pow(clamp(abs(normalize(normalView).z), 0.0, 1.0), float(1.85));
+              const wispNoise = sin(positionWorld.x.mul(0.065).add(vistaTimeUniform.mul(0.12)))
+                .mul(cos(positionWorld.z.mul(0.055).sub(vistaTimeUniform.mul(0.08))))
+                .mul(0.28)
+                .add(0.72);
+              return clamp(edgeSoft.mul(wispNoise).mul(0.46), 0.0, 0.48);
+            })();
+
+            const cloudInst = new THREE.InstancedMesh(wispGeo, wispMat, peakCloudPts.length);
+            cloudInst.name = 'VistaMountainSummitClouds';
+            cloudInst.castShadow = false;
+            cloudInst.receiveShadow = false;
+            cloudInst.renderOrder = 2;
+            const cDummy = new THREE.Object3D();
+            for (let i = 0; i < peakCloudPts.length; i++) {
+              const cp = peakCloudPts[i];
+              cDummy.position.set(cp.x, cp.y, cp.z);
+              cDummy.rotation.set(0, cp.rot, 0);
+              cDummy.scale.set(cp.sx, cp.sy, cp.sz);
+              cDummy.updateMatrix();
+              cloudInst.setMatrixAt(i, cDummy.matrix);
+            }
+            cloudInst.instanceMatrix.needsUpdate = true;
+            vistaGroup.add(cloudInst);
+          }
+        }
         if (targetContainer) {
           targetContainer.add(vistaGroup);
         }
@@ -3167,17 +3331,19 @@ export function buildDistantVista(
             color: tint.copy(oakBase).offsetHSL(0, 0, ((idx % 3) - 1) * 0.045).clone(),
           });
         });
+        const vistaOakCrownBatch = buildBatchedGeometryInstances({
+          geometries: [normalizeGeometryForBatch(oCrown, 0, 0)],
+          material: makeVistaBatchMat('#FFFFFF', atlas.oakLeaves, 0.84, 0.45),
+          entries: crownEntries,
+        }).batchedMesh;
+        vistaOakCrownBatch.userData.isWinterDeciduousFoliage = true;
         vistaGroup.add(
           buildBatchedGeometryInstances({
             geometries: [normalizeGeometryForBatch(oTrunk, 0, 0)],
             material: makeVistaBatchMat('#FFFFFF', atlas.oakBark, 0.88, 0.9),
             entries: trunkEntries,
           }).batchedMesh,
-          buildBatchedGeometryInstances({
-            geometries: [normalizeGeometryForBatch(oCrown, 0, 0)],
-            material: makeVistaBatchMat('#FFFFFF', atlas.oakLeaves, 0.84, 0.45),
-            entries: crownEntries,
-          }).batchedMesh
+          vistaOakCrownBatch
         );
       },
     });
@@ -3218,17 +3384,19 @@ export function buildDistantVista(
                 color: tint.copy(birchBase).offsetHSL(0, 0, ((idx % 3) - 1) * 0.05).clone(),
               });
             });
+            const vistaBirchCrownBatch = buildBatchedGeometryInstances({
+              geometries: [normalizeGeometryForBatch(bCrown, 0, 0)],
+              material: makeVistaBatchMat('#FFFFFF', atlas.birchLeaves, 0.82, 0.45),
+              entries: crownEntries,
+            }).batchedMesh;
+            vistaBirchCrownBatch.userData.isWinterDeciduousFoliage = true;
             vistaGroup.add(
               buildBatchedGeometryInstances({
                 geometries: [normalizeGeometryForBatch(bTrunk, 0, 0)],
                 material: makeVistaBatchMat('#FFFFFF', atlas.birchBark, 0.82, 0.86),
                 entries: trunkEntries,
               }).batchedMesh,
-              buildBatchedGeometryInstances({
-                geometries: [normalizeGeometryForBatch(bCrown, 0, 0)],
-                material: makeVistaBatchMat('#FFFFFF', atlas.birchLeaves, 0.82, 0.45),
-                entries: crownEntries,
-              }).batchedMesh
+              vistaBirchCrownBatch
             );
           }
         }
@@ -3301,9 +3469,9 @@ export function buildDistantVista(
               itemGroup.add(inst.group);
             }
           } else if (item.kind === 'mountain') {
-            const rockMat = makeVistaMat('#7E8EA6');
-            const shoulderMat = makeVistaMat('#677790');
-            const capMat = makeVistaMat('#D9EEFA');
+            const rockMat = makeVistaMat('#586880');
+            const shoulderMat = makeVistaMat('#44536A');
+            const capMat = makeVistaMat('#DCE9F5');
             const mainPeak = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 13.5, 34, 6), rockMat);
             mainPeak.position.y = 15.5;
             const cap = new THREE.Mesh(new THREE.ConeGeometry(4.5, 8.2, 6), capMat);

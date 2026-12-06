@@ -606,7 +606,6 @@ export class WorldInteractivitySystem {
       'crag',
       'cobble',
       'slab',
-      'blocky',
     ];
     const styledGeoCache = new Map<string, THREE.BufferGeometry>();
     const styledMatCache = new Map<string, THREE.MeshStandardMaterial>();

@@ -33,7 +33,7 @@ export function createRoundedCurveMesh(
   const r = Math.max(0.0035, radius);
   const curve = new THREE.CatmullRomCurve3(points);
   const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, tubularSegs, r, 10, false), mat);
-  tube.castShadow = true;
+  tube.castShadow = false;
   group.add(tube);
 
   const capGeo = new THREE.SphereGeometry(r * 1.02, 10, 8);
@@ -410,7 +410,7 @@ export function buildSculptedBrowRidgeMesh(opts: {
 
   const mesh = new THREE.Mesh(geo, material);
   mesh.name = `CharBrowRidge_${slotIndex}`;
-  mesh.castShadow = true;
+  mesh.castShadow = false;
   mesh.receiveShadow = true;
   return mesh;
 }
@@ -933,7 +933,7 @@ export function buildNoseGroup(ext: ResolvedCharacterExtras): THREE.Group {
     geo.center();
     const m = new THREE.Mesh(geo, mat);
     m.scale.set(s * sx * 0.92, s * sy * 0.85, s * sz * 0.88);
-    m.castShadow = true;
+    m.castShadow = false;
     g.add(m);
   } else if (ext.noseStyle === 'longHuman') {
     // Angled nasal bridge + soft bulb tip + subtle wing nostrils
@@ -942,7 +942,7 @@ export function buildNoseGroup(ext: ResolvedCharacterExtras): THREE.Group {
     bridge.rotation.x = -0.55;
     bridge.scale.set(s * sx * 0.82, s * sy * 0.95, s * sz * 0.95);
     bridge.position.set(0, s * sy * 0.25, s * sz * 0.25);
-    bridge.castShadow = true;
+    bridge.castShadow = false;
     g.add(bridge);
 
     const tip = new THREE.Mesh(new THREE.SphereGeometry(0.56, 16, 12), mat);
@@ -952,7 +952,7 @@ export function buildNoseGroup(ext: ResolvedCharacterExtras): THREE.Group {
   } else if (ext.noseStyle === 'wideSnoutNose') {
     const pad = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), mat);
     pad.scale.set(s * sx * 1.45, s * sy * 0.78, s * sz * 0.82);
-    pad.castShadow = true;
+    pad.castShadow = false;
     g.add(pad);
 
     const pitMat = new THREE.MeshBasicMaterial({ color: '#09090B' });
@@ -974,7 +974,7 @@ export function buildNoseGroup(ext: ResolvedCharacterExtras): THREE.Group {
       s * sy * bulbMult * ovalMultY,
       s * sz * bulbMult * flatMult
     );
-    sph.castShadow = true;
+    sph.castShadow = false;
     g.add(sph);
   }
 

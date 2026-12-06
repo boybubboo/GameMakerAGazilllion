@@ -838,9 +838,10 @@ function pickSeatedSubSlot(season: VillageSeason): { slot: CustomClipSlot; durat
 function tryBuildWinterIceSkateRoute(
   world: StrollWorldIndex,
   curX: number,
-  curZ: number
+  curZ: number,
+  isFrozenWater = false
 ): StrollWaypoint[] | null {
-  if (world.level.weather !== 'snow') return null;
+  if (world.level.weather !== 'snow' && !isFrozenWater) return null;
   let entryX = 0;
   let entryZ = 0;
   let foundEntry = false;
@@ -852,7 +853,7 @@ function tryBuildWinterIceSkateRoute(
       const px = curX + Math.sin(ang) * r;
       const pz = curZ + Math.cos(ang) * r;
       if (isPointInOrNearCave(world, px, pz)) continue;
-      const iceY = sampleFrozenWaterIceSurfaceY(world.level, px, pz);
+      const iceY = sampleFrozenWaterIceSurfaceY(world.level, px, pz, 1, isFrozenWater);
       if (iceY !== null && r < bestDist) {
         bestDist = r;
         entryX = px;
@@ -874,7 +875,7 @@ function tryBuildWinterIceSkateRoute(
       const nx = cx + Math.sin(candAng) * 2.8;
       const nz = cz + Math.cos(candAng) * 2.8;
       if (isPointInOrNearCave(world, nx, nz)) continue;
-      if (sampleFrozenWaterIceSurfaceY(world.level, nx, nz) !== null) {
+      if (sampleFrozenWaterIceSurfaceY(world.level, nx, nz, 1, isFrozenWater) !== null) {
         pts.push({ x: nx, z: nz });
         cx = nx;
         cz = nz;
@@ -892,9 +893,10 @@ function tryBuildWinterIceSkateRoute(
 function tryBuildSummerSwimRoute(
   world: StrollWorldIndex,
   curX: number,
-  curZ: number
+  curZ: number,
+  isFrozenWater = false
 ): StrollWaypoint[] | null {
-  if (world.level.weather === 'snow' || world.envType !== 'openWorld') return null;
+  if (world.level.weather === 'snow' || isFrozenWater || world.envType !== 'openWorld') return null;
   let entryX = 0;
   let entryZ = 0;
   let found = false;
@@ -1126,6 +1128,8 @@ export function stepStrollSkill(params: {
   dynamicStumps: DynamicStumpSample[];
   collisionCtx: CollisionFilterContext;
   homeArchetype?: VillagerHomeArchetype;
+  liveSeason?: 'spring' | 'summer' | 'fall' | 'winter';
+  isFrozenWater?: boolean;
 }): StrollStepResult {
   const { world, state, entityId, dt, actors, dynamicStumps, collisionCtx } = params;
   const safeDt = Math.min(0.08, Math.max(0.001, dt));
@@ -1134,7 +1138,11 @@ export function stepStrollSkill(params: {
   let curX = params.x;
   let curZ = params.z;
   let curYaw = params.yaw;
-  const activeSeason = resolveActiveVillageSeason(world.level, state.elapsed);
+  const activeSeason: VillageSeason =
+    params.liveSeason === 'fall'
+      ? 'autumn'
+      : params.liveSeason ?? resolveActiveVillageSeason(world.level, state.elapsed);
+  const isFrozenNow = Boolean(params.isFrozenWater) || world.level.weather === 'snow' || activeSeason === 'winter';
   const isNight = world.level.sky === 'night' || world.level.biome === 'night';
 
   if (!state.initialized) {
@@ -1368,7 +1376,7 @@ export function stepStrollSkill(params: {
 
   // --- STATE 3: RETURNING FROM GRASS / ICE / WATER BACK TO ROAD ---
   if (state.mode === 'returnToRoad') {
-    const onIceNow = sampleFrozenWaterIceSurfaceY(world.level, curX, curZ) !== null;
+    const onIceNow = sampleFrozenWaterIceSurfaceY(world.level, curX, curZ, 1, isFrozenNow) !== null;
     const mv = moveToward(
       state.returnRoadX,
       state.returnRoadZ,
@@ -1387,7 +1395,7 @@ export function stepStrollSkill(params: {
     }
     const surfY =
       onIceNow
-        ? (sampleFrozenWaterIceSurfaceY(world.level, curX, curZ) ??
+        ? (sampleFrozenWaterIceSurfaceY(world.level, curX, curZ, 1, isFrozenNow) ??
             sampleLevelHeight(world.level, curX, curZ))
         : sampleLevelHeight(world.level, curX, curZ);
     return {
@@ -1510,7 +1518,7 @@ export function stepStrollSkill(params: {
   // --- STATE 6: WINTER ICE SKATING ON FROZEN RIVER / STREAM ---
   if (state.mode === 'iceSkating') {
     state.seasonalTimer -= safeDt;
-    if (world.level.weather !== 'snow' || state.seasonalTimer <= 0 || state.seasonalWaypoints.length === 0) {
+    if (!isFrozenNow || state.seasonalTimer <= 0 || state.seasonalWaypoints.length === 0) {
       state.mode = 'returnToRoad';
       state.seasonalCooldown = randRange(38, 65);
       state.stuckTimer = 0;
@@ -1529,7 +1537,7 @@ export function stepStrollSkill(params: {
       }
     }
     const iceY =
-      sampleFrozenWaterIceSurfaceY(world.level, curX, curZ) ??
+      sampleFrozenWaterIceSurfaceY(world.level, curX, curZ, 1, isFrozenNow) ??
       sampleLevelHeight(world.level, curX, curZ);
     return {
       x: curX,
@@ -1548,7 +1556,7 @@ export function stepStrollSkill(params: {
   // --- STATE 7: SUMMER SWIMMING IN RIVER / STREAM ---
   if (state.mode === 'summerSwimming') {
     state.seasonalTimer -= safeDt;
-    if (world.level.weather === 'snow' || state.seasonalTimer <= 0 || state.seasonalWaypoints.length === 0) {
+    if (isFrozenNow || state.seasonalTimer <= 0 || state.seasonalWaypoints.length === 0) {
       state.mode = 'returnToRoad';
       state.seasonalCooldown = randRange(44, 75);
       state.stuckTimer = 0;
@@ -1659,8 +1667,8 @@ export function stepStrollSkill(params: {
 
     // 2. Check for seasonal Winter Ice Skating or Summer River Swimming when passing near water/ice
     if (state.seasonalCooldown <= 0) {
-      if (activeSeason === 'winter' && world.level.weather === 'snow') {
-        const skatePts = tryBuildWinterIceSkateRoute(world, curX, curZ);
+      if (activeSeason === 'winter' && isFrozenNow) {
+        const skatePts = tryBuildWinterIceSkateRoute(world, curX, curZ, isFrozenNow);
         if (skatePts) {
           state.returnRoadX = curX;
           state.returnRoadZ = curZ;
@@ -1672,8 +1680,8 @@ export function stepStrollSkill(params: {
         } else {
           state.seasonalCooldown = 8.0;
         }
-      } else if (activeSeason === 'summer' && Math.random() < 0.35) {
-        const swimPts = tryBuildSummerSwimRoute(world, curX, curZ);
+      } else if (activeSeason === 'summer' && !isFrozenNow && Math.random() < 0.35) {
+        const swimPts = tryBuildSummerSwimRoute(world, curX, curZ, isFrozenNow);
         if (swimPts) {
           state.returnRoadX = curX;
           state.returnRoadZ = curZ;

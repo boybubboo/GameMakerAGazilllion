@@ -85,10 +85,9 @@ export function attachSunCSM(
 
     // Per-cascade cache tracking state
     let frameCounter = 0;
-    let lastSunBakeFrame = -999;
     const cascadeForceDirty = new Array<boolean>(cascades).fill(true);
     let dynamicNearDirty = false;
-    const lastSunDir = new THREE.Vector3(NaN, NaN, NaN);
+    const cascadeLastSunDir = Array.from({ length: cascades }, () => new THREE.Vector3(NaN, NaN, NaN));
     const cascadeInitialized = new Array<boolean>(cascades).fill(false);
     const cascadeLastFrame = new Array<number>(cascades).fill(-999);
     const cascadeLastCamPos = Array.from({ length: cascades }, () => new THREE.Vector3(NaN, NaN, NaN));
@@ -130,20 +129,6 @@ export function attachSunCSM(
       }
 
       _lightDir.subVectors(light.target.position, light.position).normalize();
-      // Gentle sun-angle re-bake cadence: ~2.1 deg / 1.5s during daytime/night, ~3.4 deg / 2.5s
-      // during low-horizon dusk/dawn solar-to-lunar crossfade so sunset never spams shadow bakes.
-      const isLowHorizon = Math.abs(_lightDir.y) < 0.28;
-      const sunCooldownFrames = isLowHorizon ? 150 : 90;
-      const sunDirThresholdSq = isLowHorizon ? 3.6e-3 : 1.4e-3;
-      const sunMoved =
-        Number.isNaN(lastSunDir.x) ||
-        (frameCounter - lastSunBakeFrame >= sunCooldownFrames &&
-          _lightDir.distanceToSquared(lastSunDir) > sunDirThresholdSq);
-      if (sunMoved) {
-        lastSunDir.copy(_lightDir);
-        lastSunBakeFrame = frameCounter;
-        flagAllCascadesDirty();
-      }
 
       const camPos = camera.position;
       const camQuat = camera.quaternion;
@@ -162,20 +147,25 @@ export function attachSunCSM(
         const framesSince = frameCounter - cascadeLastFrame[i];
         const posDeltaSq = init ? camPos.distanceToSquared(cascadeLastCamPos[i]) : Infinity;
         const quatDot = init ? Math.abs(camQuat.dot(cascadeLastCamQuat[i])) : 0;
+        const sunDeltaSq = Number.isNaN(cascadeLastSunDir[i].x)
+          ? Infinity
+          : _lightDir.distanceToSquared(cascadeLastSunDir[i]);
 
         let shouldUpdate = !init || cascadeForceDirty[i] || shadow.needsUpdate;
         if (!shouldUpdate) {
           if (i === 0) {
-            // Near cascade (hero & near surroundings): smoothly update every frame while camera/hero
-            // moves or dynamic actor animates (zero frame lockout, preventing shadow stutter and jumping)
-            const camChanged0 = posDeltaSq > 0.0004 || quatDot < 0.99999;
-            if (camChanged0 || dynamicNearDirty) {
+            // Near cascade (hero & near trees): smooth 30Hz tracking when moving, and subtle micro-step
+            // sun updates (~0.25 deg / ~8 frames) when still so tree shadows glide without stop-start jumps
+            const camChanged0 = posDeltaSq > 0.0016 || quatDot < 0.99995;
+            const sunDrifted0 = sunDeltaSq > 1.8e-5 && framesSince >= 8;
+            if (((camChanged0 || dynamicNearDirty) && framesSince >= 2) || sunDrifted0) {
               shouldUpdate = true;
             }
           } else {
-            // Far cascade(s): update only on larger camera travel (>3.5m) or rotation (>8 deg), max every 12th frame
-            const camChangedFar = posDeltaSq > 12.25 || quatDot < 0.99;
-            if (camChangedFar && framesSince >= 12) {
+            // Far cascade(s): smooth updates on camera travel (>4m), rotation (>10 deg), or gentle sun drift (~0.75 deg)
+            const camChangedFar = (posDeltaSq > 16.0 || quatDot < 0.985) && framesSince >= 20;
+            const sunDriftedFar = sunDeltaSq > 1.6e-4 && framesSince >= 30;
+            if (camChangedFar || sunDriftedFar) {
               shouldUpdate = true;
             }
           }
@@ -222,6 +212,7 @@ export function attachSunCSM(
         cascadeLastFrame[i] = frameCounter;
         cascadeLastCamPos[i].copy(camPos);
         cascadeLastCamQuat[i].copy(camQuat);
+        cascadeLastSunDir[i].copy(_lightDir);
         if (i === 0) dynamicNearDirty = false;
         updatedThisFrame = true;
       }
@@ -249,7 +240,7 @@ export function attachSunCSM(
     };
 
     const setQualityTier = (tier: TerrainQualityTier) => {
-      const targetFar = tier === 'performance' ? 125 : tier === 'ultra' ? 210 : 155;
+      const targetFar = tier === 'performance' ? 92 : tier === 'ultra' ? 165 : 112;
       const targetSize = tier === 'performance' ? 512 : tier === 'ultra' ? 1024 : 768;
       const changedFar = Math.abs(csm.maxFar - targetFar) > 1;
       csm.maxFar = targetFar;

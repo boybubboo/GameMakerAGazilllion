@@ -37,6 +37,9 @@ function createSharedSnowUniforms() {
     uSnowShadowTint: uniform(new THREE.Color('#C8DCF2')),
     uSnowWindDir: uniform(new THREE.Vector2(0.84, 0.54)),
     uFallAmount: uniform(0),
+    uRainWetness: uniform(0),
+    uRainDropRate: uniform(0),
+    uWetTime: uniform(0),
   };
 }
 
@@ -45,8 +48,8 @@ export type SharedSnowUniforms = ReturnType<typeof createSharedSnowUniforms>;
 let _snowUniforms: SharedSnowUniforms | null = null;
 
 /**
- * Shared global TSL snow & seasonal foliage uniforms so terrain, mountains, roads, grass, trees,
- * rocks, bushes, roofs, and distant vista mountains all respond cohesively with zero shader recompiles.
+ * Shared global TSL snow, rain-wetness & seasonal foliage uniforms so terrain, mountains, roads,
+ * grass, trees, rocks, bushes, roofs, and distant vista mountains all respond cohesively with zero recompiles.
  */
 export function getSharedSnowUniforms(): SharedSnowUniforms {
   if (_snowUniforms) return _snowUniforms;
@@ -65,10 +68,18 @@ export function syncWorldFallFoliage(amount: number): void {
   u.uFallAmount.value = THREE.MathUtils.clamp(amount, 0, 1);
 }
 
+export function syncWorldRainWetness(wetness: number, rainDropRate: number, elapsedTime: number): void {
+  const u = getSharedSnowUniforms();
+  u.uRainWetness.value = THREE.MathUtils.clamp(wetness, 0, 1);
+  u.uRainDropRate.value = THREE.MathUtils.clamp(rainDropRate, 0, 1);
+  u.uWetTime.value = elapsedTime;
+}
+
 export interface WorldSnowMaskOptions {
   isFoliage?: boolean;
   isLeafCard?: boolean;
   isEvergreen?: boolean;
+  isBranch?: boolean;
   slopeStrength?: number;
   heightBoost?: number;
 }
@@ -76,11 +87,12 @@ export interface WorldSnowMaskOptions {
 /**
  * Computes a world-space top-down snow accumulation mask [0..1] using world normal + organic
  * multi-frequency snow drift patches so snow settles naturally on upward faces, ridges, leaves,
- * bushes, rocks, and roofs before deepening into a full winter blanket.
+ * bare winter branches, bushes, rocks, and roofs before deepening into a full winter blanket.
  */
 export function computeWorldSnowMaskTsl(opts: WorldSnowMaskOptions = {}) {
   const isFoliage = Boolean(opts.isFoliage);
-  const slopeStrength = opts.slopeStrength ?? (isFoliage ? 0.72 : 0.92);
+  const isBranch = Boolean(opts.isBranch);
+  const slopeStrength = opts.slopeStrength ?? (isFoliage ? 0.72 : isBranch ? 0.88 : 0.92);
   const heightBoost = opts.heightBoost ?? 0.08;
 
   return Fn(() => {
@@ -103,29 +115,106 @@ export function computeWorldSnowMaskTsl(opts: WorldSnowMaskOptions = {}) {
 
       // Subtle elevation bonus so mountains & upper boughs frost slightly earlier than lowlands
       const elevBonus = clamp(wp.y.sub(1.0).mul(0.032), -0.06, 0.24).mul(heightBoost > 0 ? 1.0 : 0.0);
-      const effCov = clamp(u.uSnowCoverage.add(elevBonus.mul(u.uSnowCoverage)), 0.0, 1.0);
+      const effCov = clamp(
+        u.uSnowCoverage.add(elevBonus.mul(u.uSnowCoverage)).add(isBranch ? u.uSnowCoverage.mul(0.14) : float(0.0)),
+        0.0,
+        1.0
+      );
 
-      // Foliage has varied normal angles, so bias upward catch slightly softer than solid rocks/roofs
-      const upLo = isFoliage ? float(-0.08) : float(0.26);
-      const upHi = isFoliage ? float(0.62) : float(0.78);
+      // Bare tree branches catch a crisp, generous ribbon of snow along their upward-facing tops
+      const upLo = isFoliage ? float(-0.08) : isBranch ? float(0.08) : float(0.26);
+      const upHi = isFoliage ? float(0.62) : isBranch ? float(0.54) : float(0.78);
       const upFacing = smoothstep(
-        mix(upLo, float(-0.22), effCov.mul(0.65)),
+        mix(upLo, isBranch ? float(-0.02) : float(-0.22), effCov.mul(0.65)),
         upHi,
-        nW.y.add(driftNoise.sub(0.5).mul(0.26))
+        nW.y.add(driftNoise.sub(0.5).mul(isBranch ? 0.18 : 0.26))
       );
 
       const threshold = float(1.0).sub(effCov);
       const patchMask = smoothstep(
-        threshold.sub(0.24),
+        threshold.sub(isBranch ? 0.34 : 0.24),
         threshold.add(0.16),
-        driftNoise.mul(0.58).add(upFacing.mul(0.56))
+        driftNoise.mul(isBranch ? 0.42 : 0.58).add(upFacing.mul(isBranch ? 0.78 : 0.56))
       );
 
       const slopeFactor = mix(float(1.0), upFacing, float(slopeStrength));
-      maskOut.assign(clamp(patchMask.mul(slopeFactor).mul(smoothstep(0.0, 0.14, u.uSnowCoverage)), 0.0, 0.94));
+      maskOut.assign(
+        clamp(patchMask.mul(slopeFactor).mul(smoothstep(0.0, 0.14, u.uSnowCoverage)), 0.0, isBranch ? 0.98 : 0.94)
+      );
     });
     return maskOut;
   })();
+}
+
+interface WinterDeciduousCache {
+  foliage: THREE.Object3D[];
+  proxies: THREE.Object3D[];
+  trunks: Array<{ mesh: THREE.Mesh; origCastShadow: boolean }>;
+  lastChildCount: number;
+  lastAppliedWinter: boolean | null;
+}
+
+const _winterDeciduousCache = new WeakMap<THREE.Object3D, WinterDeciduousCache>();
+
+/**
+ * Enforces winter dormancy on oak & birch trees across the island and distant vista:
+ * hides deciduous leaves & leafy shadow proxies while enabling crisp bare-branch shadows
+ * on oak/birch trunks so only snow-dusted branches remain in winter.
+ */
+export function syncWinterDeciduousTrees(
+  root: THREE.Object3D | null | undefined,
+  isWinter: boolean
+): void {
+  if (!root) return;
+  let cache = _winterDeciduousCache.get(root);
+  // Count direct + 2nd-level children so async vista/forest additions trigger a clean refresh
+  let sigCount = root.children.length;
+  for (let i = 0; i < root.children.length; i++) {
+    sigCount += root.children[i].children.length * 7;
+  }
+
+  if (!cache || cache.lastChildCount !== sigCount) {
+    const foliage: THREE.Object3D[] = [];
+    const proxies: THREE.Object3D[] = [];
+    const trunks: Array<{ mesh: THREE.Mesh; origCastShadow: boolean }> = [];
+    root.traverse((obj) => {
+      if (obj.userData?.isWinterDeciduousFoliage) {
+        foliage.push(obj);
+      } else if (obj.userData?.isWinterDeciduousShadowProxy) {
+        proxies.push(obj);
+      } else if (obj.userData?.isWinterDeciduousTrunk && (obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        const orig =
+          typeof m.userData.__origCastShadow === 'boolean'
+            ? (m.userData.__origCastShadow as boolean)
+            : m.castShadow;
+        m.userData.__origCastShadow = orig;
+        trunks.push({ mesh: m, origCastShadow: orig });
+      }
+    });
+    cache = {
+      foliage,
+      proxies,
+      trunks,
+      lastChildCount: sigCount,
+      lastAppliedWinter: null,
+    };
+    _winterDeciduousCache.set(root, cache);
+  }
+
+  if (cache.lastAppliedWinter === isWinter) return;
+  cache.lastAppliedWinter = isWinter;
+
+  for (let i = 0; i < cache.foliage.length; i++) {
+    cache.foliage[i].visible = !isWinter;
+  }
+  for (let i = 0; i < cache.proxies.length; i++) {
+    cache.proxies[i].visible = !isWinter;
+  }
+  for (let i = 0; i < cache.trunks.length; i++) {
+    const entry = cache.trunks[i];
+    entry.mesh.castShadow = isWinter ? true : entry.origCastShadow;
+  }
 }
 
 /**
@@ -290,11 +379,18 @@ export class SnowAccumulationController {
   }
 }
 
-let _cachedSnowflakeTex: THREE.CanvasTexture | null = null;
+let _cachedSnowflakeTex: THREE.Texture | null = null;
 let _cachedSnowWispTex: THREE.CanvasTexture | null = null;
 
-export function getSnowflakeSpriteTexture(): THREE.CanvasTexture {
+export function getSnowflakeSpriteTexture(): THREE.Texture {
   if (_cachedSnowflakeTex) return _cachedSnowflakeTex;
+  if (typeof document === 'undefined') {
+    const data = new Uint8Array([255, 255, 255, 255]);
+    const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+    tex.needsUpdate = true;
+    _cachedSnowflakeTex = tex;
+    return tex;
+  }
   const size = 64;
   const canvas = document.createElement('canvas');
   canvas.width = size;

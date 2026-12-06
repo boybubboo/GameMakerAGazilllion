@@ -1392,7 +1392,7 @@ export function buildVillagePieceMesh(
       chute.rotation.x = 0.52;
       const sackMat = new THREE.MeshStandardMaterial({ color: '#C8B088', roughness: 0.94 });
       for (const [sx, sz] of [[-0.85, 1.72], [-0.48, 1.85], [0.76, 1.78]]) {
-        const sack = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 1), sackMat);
+        const sack = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), sackMat);
         sack.scale.set(1, 1.32, 0.85);
         sack.position.set(sx, 0.34, sz);
         sack.userData.noUvNormalize = true;
@@ -1792,7 +1792,7 @@ export function buildVillagePieceMesh(
         emissiveIntensity: 2.3,
         roughness: 0.3,
       });
-      const coals = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 1), embersMat);
+      const coals = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), embersMat);
       coals.scale.set(1.25, 0.55, 0.9);
       coals.position.set(-0.28, 1.05, 0.14);
       coals.userData.noUvNormalize = true;
@@ -1958,7 +1958,7 @@ export function buildVillagePieceMesh(
         group.add(binBox);
         const itemMat = new THREE.MeshStandardMaterial({ color: spec.col, roughness: 0.58 });
         for (let k = 0; k < 6; k++) {
-          const fruit = new THREE.Mesh(new THREE.DodecahedronGeometry(spec.sz, 1), itemMat);
+          const fruit = new THREE.Mesh(new THREE.DodecahedronGeometry(spec.sz, 0), itemMat);
           fruit.position.set(
             spec.x + ((k % 2) - 0.5) * 0.12,
             0.94 - Math.floor(k / 2) * 0.04,

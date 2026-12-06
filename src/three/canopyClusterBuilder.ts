@@ -174,8 +174,8 @@ export function generateTreeCanopyLayout(
   const rolledPuffCount = minP + Math.floor(rand() * (maxP - minP + 1));
 
   const heightJitter = (rand() - 0.5) * 2 * config.heightVariation;
-  const minCrownBaseY = base ? Math.max(4.45, base.trunkTopY * 0.88) : 4.45;
-  const crownBaseY = Math.max(minCrownBaseY, config.canopyHeight + heightJitter);
+  const minCrownBaseY = base ? Math.max(2.6, base.trunkTopY * 0.76) : 2.6;
+  const crownBaseY = Math.max(minCrownBaseY, config.canopyHeight * 0.74 + heightJitter);
 
   const baseHueNorm = config.hueShift / 360;
   const treeHueOffset = (rand() - 0.5) * 2 * (config.hueVariation / 360);
@@ -731,7 +731,7 @@ export function extractNormalizedCanopyPrimitives(
   const canopyNoiseStrength = 0.38 + THREE.MathUtils.clamp(config.canopyNoise ?? 0.68, 0, 1) * 1.15;
   const geo =
     detail === 'forest'
-      ? createSculptedCanopyLobeGeometry(1.0, 1.0, 1.0, 1.0, 2.4, 14, 10, 2.4, 1.8, canopyNoiseStrength)
+      ? createSculptedCanopyLobeGeometry(1.0, 1.0, 1.0, 1.0, 2.4, 10, 7, 2.4, 1.8, canopyNoiseStrength)
       : createSculptedCanopyLobeGeometry(1.0, 1.0, 1.0, 1.0, 2.4, 22, 16, 2.4, 1.8, canopyNoiseStrength);
   const isFantasy = config.treeType === 'fantasy';
 
@@ -832,6 +832,7 @@ function createSculptedPineLobeGeometry(opts: {
   lengthSegs?: number;
   radialSegs?: number;
   fullUnderside?: boolean;
+  skipBaseCap?: boolean;
 }): THREE.BufferGeometry {
   const {
     length,
@@ -842,6 +843,7 @@ function createSculptedPineLobeGeometry(opts: {
     lengthSegs = 5,
     radialSegs = 6,
     fullUnderside = false,
+    skipBaseCap = false,
   } = opts;
 
   const positions: number[] = [];
@@ -912,13 +914,15 @@ function createSculptedPineLobeGeometry(opts: {
   }
 
   // Base cap (-Z outward, tucked cleanly inside trunk)
-  const baseIdx = positions.length / 3;
-  positions.push(0, 0, -thickness * 0.12);
-  uvs.push(0.5, 0);
-  colors.push(1, 1, 1);
+  if (!skipBaseCap) {
+    const baseIdx = positions.length / 3;
+    positions.push(0, 0, -thickness * 0.12);
+    uvs.push(0.5, 0);
+    colors.push(1, 1, 1);
 
-  for (let j = 0; j < radialSegs; j++) {
-    indices.push(baseIdx, j + 1, j);
+    for (let j = 0; j < radialSegs; j++) {
+      indices.push(baseIdx, j + 1, j);
+    }
   }
 
   const geo = new THREE.BufferGeometry();
@@ -965,10 +969,12 @@ function createSculptedPineFrondGeometry(opts: {
   rand: () => number;
   lengthSegs?: number;
   radialSegs?: number;
+  skipBaseCap?: boolean;
 }): THREE.BufferGeometry {
   const { length, width, thickness, droop, shape, lobeCount, rand } = opts;
   const lobeLengthSegs = opts.lengthSegs ?? 5;
   const lobeRadialSegs = opts.radialSegs ?? 6;
+  const skipBaseCap = Boolean(opts.skipBaseCap);
 
   // Shape modifies droop subtly while preserving full -1 (nearly vertical up) .. +1 (heavy downward droop) authority
   const shapeDroopOffset =
@@ -1035,6 +1041,7 @@ function createSculptedPineFrondGeometry(opts: {
       lengthSegs: lobeLengthSegs,
       radialSegs: lobeRadialSegs,
       fullUnderside,
+      skipBaseCap,
     });
 
     if (Math.abs(spec.pitchOff) > 0.001) {
@@ -1086,8 +1093,11 @@ function buildConiferCanopyGroup(
   const group = new THREE.Group();
   const isForest = detail === 'forest';
 
-  const tierCount = Math.max(3, Math.min(11, Math.round(config.coniferTiers ?? 8)));
-  const leavesPerTier = Math.max(3, Math.min(16, Math.round(config.coniferLeavesPerTier ?? 7)));
+  const rawTierCount = Math.max(3, Math.min(11, Math.round(config.coniferTiers ?? 8)));
+  const rawLeavesPerTier = Math.max(3, Math.min(16, Math.round(config.coniferLeavesPerTier ?? 7)));
+  const leavesPerTier = isForest
+    ? Math.max(3, Math.min(5, Math.round(rawLeavesPerTier * 0.56)))
+    : rawLeavesPerTier;
   const shape: ConiferShapeStyle = config.coniferShape ?? 'classic';
   const scarcity = THREE.MathUtils.clamp(config.coniferScarcity ?? 0.16, 0, 1);
   const droop = THREE.MathUtils.clamp(config.coniferDroop ?? 0.34, -1.0, 1.0);
@@ -1106,12 +1116,12 @@ function buildConiferCanopyGroup(
   const treeHueJitter = (rand() - 0.5) * 2 * (config.hueVariation / 360);
   const treeValJitter = (rand() - 0.5) * 2 * config.valueVariation;
 
-  // Allow boughs to sweep all the way down near the ground (~0.65m) or sit high on cathedral trunks
-  const minCrownStartY = Math.max(0.62, base.trunkTopY * 0.11);
+  // Allow boughs to sweep low near the forest floor (~0.52m) for lush, dense conifer groves
+  const minCrownStartY = Math.max(0.52, base.trunkTopY * 0.1);
   const rawCanopyStart = config.canopyHeight ?? 1.9;
-  const desiredCrownStartY = rawCanopyStart * 0.86;
+  const desiredCrownStartY = rawCanopyStart * 0.68;
   const crownStartY = Math.min(
-    base.trunkTopY * 0.72,
+    base.trunkTopY * 0.65,
     Math.max(minCrownStartY, desiredCrownStartY)
   );
   const crownTopY = Math.min(
@@ -1121,7 +1131,9 @@ function buildConiferCanopyGroup(
   const spanY = Math.max(1.8, crownTopY - crownStartY);
   // Automatically add extra bough whorls when foliage sweeps low so skirts stay lush and dense
   const autoTierBonus = spanY > 5.0 ? Math.min(3, Math.round((spanY - 4.6) * 0.75)) : 0;
-  const effectiveTierCount = Math.max(3, Math.min(12, tierCount + autoTierBonus));
+  const effectiveTierCount = isForest
+    ? Math.max(3, Math.min(7, Math.round((rawTierCount + autoTierBonus) * 0.68)))
+    : Math.max(3, Math.min(12, rawTierCount + autoTierBonus));
 
   // Bidirectional leaf pitch angle:
   // droop = -1.0 -> -1.34 rad (~77 deg upward, nearly vertical!)
@@ -1186,8 +1198,6 @@ function buildConiferCanopyGroup(
     const useFiveLobes: 3 | 5 =
       !isForest && frac < 0.74 && leavesPerTier <= 11
         ? 5
-        : isForest && frac < 0.35 && leavesPerTier <= 9
-        ? 5
         : 3;
     const tierTwist = baseAzimuth + i * 0.58 + (i % 2) * (Math.PI / frondsInRing);
 
@@ -1203,14 +1213,15 @@ function buildConiferCanopyGroup(
 
       const frondGeo = createSculptedPineFrondGeometry({
         length: boughLen * lenVar,
-        width: frondWidth * widVar * (isForest ? 1.06 : 1.0),
+        width: frondWidth * widVar * (isForest ? 1.26 : 1.0),
         thickness: frondThick,
         droop,
         shape,
         lobeCount: useFiveLobes,
         rand,
-        lengthSegs: isForest ? 3 : 5,
-        radialSegs: isForest ? 4 : 6,
+        lengthSegs: isForest ? 2 : 5,
+        radialSegs: isForest ? 3 : 6,
+        skipBaseCap: isForest,
       });
 
       // Slight organic pitch/roll variation (tighter when near-vertical so leaves stay cleanly upright)
@@ -1243,24 +1254,52 @@ function buildConiferCanopyGroup(
   const apexY = crownTopY + 0.08;
 
   // Extend central wood leader spire from trunk top through the apex crown so needles never float
+  let trunkMesh: THREE.Mesh | undefined;
   let trunkMat: THREE.Material | undefined;
   base.group.traverse((obj) => {
-    if (!trunkMat && (obj as THREE.Mesh).isMesh && (obj as THREE.Mesh).material) {
-      trunkMat = (obj as THREE.Mesh).material as THREE.Material;
+    const m = obj as THREE.Mesh;
+    if (m.isMesh && m.material) {
+      if (!trunkMat) trunkMat = m.material as THREE.Material;
+      if (!trunkMesh && m.userData?.paintPart === 'branches') {
+        trunkMesh = m;
+      }
     }
   });
   if (trunkMat) {
     const leaderH = Math.max(0.48, (apexY + 0.12) - (base.trunkTopY - 0.28));
-    const leaderCyl = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.032, 0.075, leaderH, isForest ? 4 : 6),
-      trunkMat
-    );
-    leaderCyl.position.set(apexPt.x, base.trunkTopY - 0.24 + leaderH * 0.5, apexPt.z);
-    base.group.add(leaderCyl);
+    const leaderGeo = new THREE.CylinderGeometry(0.032, 0.075, leaderH, isForest ? 4 : 6);
+    const leaderCenterY = base.trunkTopY - 0.24 + leaderH * 0.5;
+    if (isForest && trunkMesh && trunkMesh.geometry) {
+      leaderGeo.translate(apexPt.x, leaderCenterY, apexPt.z);
+      const barkGeo = trunkMesh.geometry;
+      const a0 = barkGeo.index ? barkGeo : barkGeo.toNonIndexed();
+      const a1 = barkGeo.index ? (leaderGeo.index ? leaderGeo : leaderGeo.toNonIndexed()) : (leaderGeo.index ? leaderGeo.toNonIndexed() : leaderGeo);
+      const combinedBark = mergeGeometries([a0, a1], false);
+      if (combinedBark) {
+        combinedBark.computeBoundingSphere();
+        combinedBark.computeBoundingBox();
+        if (a0 !== barkGeo) a0.dispose();
+        if (a1 !== leaderGeo) a1.dispose();
+        barkGeo.dispose();
+        leaderGeo.dispose();
+        trunkMesh.geometry = combinedBark;
+      } else {
+        if (a0 !== barkGeo) a0.dispose();
+        if (a1 !== leaderGeo) a1.dispose();
+        const leaderCyl = new THREE.Mesh(leaderGeo, trunkMat);
+        base.group.add(leaderCyl);
+      }
+    } else {
+      const leaderCyl = new THREE.Mesh(leaderGeo, trunkMat);
+      leaderCyl.position.set(apexPt.x, leaderCenterY, apexPt.z);
+      base.group.add(leaderCyl);
+    }
   }
 
   const apexGeos: THREE.BufferGeometry[] = [];
-  const budCount = Math.max(3, Math.min(7, Math.round(leavesPerTier * 0.65)));
+  const budCount = isForest
+    ? Math.max(3, Math.min(4, Math.round(leavesPerTier * 0.5)))
+    : Math.max(3, Math.min(7, Math.round(leavesPerTier * 0.65)));
   for (let b = 0; b < budCount; b++) {
     const az = baseAzimuth + (b / budCount) * Math.PI * 2;
     const budGeo = createSculptedPineLobeGeometry({
@@ -1269,9 +1308,10 @@ function buildConiferCanopyGroup(
       thickness: 0.15,
       droopDrop: 0.04,
       archLift: 0.06,
-      lengthSegs: isForest ? 3 : 4,
-      radialSegs: isForest ? 4 : 6,
+      lengthSegs: isForest ? 2 : 4,
+      radialSegs: isForest ? 3 : 6,
       fullUnderside: true,
+      skipBaseCap: isForest,
     });
     budGeo.rotateX(-0.78);
     budGeo.rotateY(az);
@@ -1289,9 +1329,10 @@ function buildConiferCanopyGroup(
     thickness: 0.24,
     droopDrop: 0,
     archLift: 0,
-    lengthSegs: isForest ? 3 : 4,
-    radialSegs: isForest ? 4 : 6,
+    lengthSegs: isForest ? 2 : 4,
+    radialSegs: isForest ? 3 : 6,
     fullUnderside: true,
+    skipBaseCap: isForest,
   });
   finialGeo.rotateX(-Math.PI / 2);
   finialGeo.translate(apexPt.x, apexY + 0.04, apexPt.z);
@@ -1458,10 +1499,53 @@ function buildConiferCanopyGroup(
     });
 
     const mesh = new THREE.Mesh(merged, patchedMat);
-    mesh.castShadow = true;
+    mesh.castShadow = !isForest && !instancedMaterial;
     mesh.receiveShadow = true;
     mesh.userData.paintPart = 'leaves';
     group.add(mesh);
+
+    if (isForest || instancedMaterial) {
+      // Lightweight stacked cone proxy (~30 tris vs ~2,500+ frond tris) for directional CSM shadow map
+      const proxyParts: THREE.BufferGeometry[] = [];
+      const coneFracs = [0.12, 0.45, 0.78];
+      for (let ci = 0; ci < coneFracs.length; ci++) {
+        const cf = coneFracs[ci];
+        let env = Math.pow(1 - cf * 0.84, 0.82);
+        if (shape === 'spire') env = Math.pow(1 - cf * 0.88, 1.12) * 0.74;
+        if (shape === 'flatBough') env = (0.34 + (1 - cf) * 0.76) * 1.14;
+        if (shape === 'weeping') env = Math.pow(1 - cf * 0.8, 0.76) * 1.04;
+        if (shape === 'snowDroop') env = Math.pow(1 - cf * 0.83, 0.86) * 0.98;
+        const coneR = Math.max(0.32, widthScale * env * 0.96);
+        const coneH = Math.max(0.95, spanY * (ci === 2 ? 0.46 : 0.5));
+        const rawCone = new THREE.ConeGeometry(coneR, coneH, 5, 1, false);
+        const nonIdxCone = rawCone.index ? rawCone.toNonIndexed() : rawCone;
+        if (nonIdxCone !== rawCone) rawCone.dispose();
+        const cy = crownStartY + cf * spanY + coneH * 0.34;
+        const tf = THREE.MathUtils.clamp((crownStartY + cf * spanY) / Math.max(0.5, base.trunkTopY), 0, 1);
+        const cPt = base.trunkCurve.getPointAt(tf);
+        nonIdxCone.rotateY(ci * 0.42);
+        nonIdxCone.translate(cPt.x, cy, cPt.z);
+        proxyParts.push(nonIdxCone);
+      }
+      const mergedProxy = mergeGeometries(proxyParts, false);
+      proxyParts.forEach((p) => p.dispose());
+      if (mergedProxy) {
+        mergedProxy.computeBoundingSphere();
+        const shadowOnlyMat = new THREE.MeshBasicMaterial({
+          colorWrite: false,
+          depthWrite: false,
+          side: THREE.FrontSide,
+        });
+        const proxyMesh = new THREE.Mesh(mergedProxy, shadowOnlyMat);
+        proxyMesh.name = 'ConiferShadowProxy';
+        proxyMesh.castShadow = true;
+        proxyMesh.receiveShadow = false;
+        proxyMesh.raycast = () => {};
+        proxyMesh.userData.noVertexPaint = true;
+        proxyMesh.userData.isShadowProxy = true;
+        group.add(proxyMesh);
+      }
+    }
   }
 
   const repTier = lerpColorSRGB(tierTopCol, tierBottomCol, 0.45, new THREE.Color());
@@ -1533,7 +1617,7 @@ function buildBirchLeafCanopyGroup(
 
   const density = THREE.MathUtils.clamp(config.birchLeafDensity ?? 1.45, 0.3, 3.2);
   const rawLeafSize = THREE.MathUtils.clamp(config.birchLeafSize ?? 0.68, 0.25, 1.9);
-  const leafSize = THREE.MathUtils.clamp(rawLeafSize * 0.6, 0.11, 0.95) * (isForest ? 1.12 : 1.0);
+  const leafSize = THREE.MathUtils.clamp(rawLeafSize * 0.6, 0.11, 0.95) * (isForest ? 1.5 : 1.0);
   const smallLeafDensityBoost = rawLeafSize < 0.65 ? 1 + (0.65 - rawLeafSize) * 1.45 : 1;
   const baseLeafColor = new THREE.Color(config.birchLeafColor ?? '#98D14A');
 
@@ -1548,7 +1632,7 @@ function buildBirchLeafCanopyGroup(
     : base.branchTips.map((pos) => ({ pos, dir: new THREE.Vector3(0, 1, 0), scale: 1 }));
 
   const leavesPerSprig = isForest
-    ? Math.max(5, Math.min(28, Math.round(8.2 * density * smallLeafDensityBoost)))
+    ? Math.max(2, Math.min(8, Math.round(2.5 * density * smallLeafDensityBoost)))
     : Math.max(7, Math.min(44, Math.round(13 * density * smallLeafDensityBoost)));
   const leafParts: THREE.BufferGeometry[] = [];
   const tmpColor = new THREE.Color();
@@ -1671,10 +1755,46 @@ function buildBirchLeafCanopyGroup(
     });
 
     const mesh = new THREE.Mesh(merged, patchedMat);
-    mesh.castShadow = true;
+    mesh.castShadow = !isForest && !instancedMaterial;
     mesh.receiveShadow = true;
     mesh.userData.paintPart = 'leaves';
     group.add(mesh);
+
+    if ((isForest || instancedMaterial) && attachments.length > 0) {
+      // Lightweight cluster shadow proxy (~140 tris vs thousands of double-sided birch leaf cards)
+      const unitProxy = new THREE.IcosahedronGeometry(1, 0);
+      const nonIdxProxy = unitProxy.index ? unitProxy.toNonIndexed() : unitProxy;
+      if (nonIdxProxy !== unitProxy) unitProxy.dispose();
+      const proxyParts: THREE.BufferGeometry[] = [];
+      const stride = Math.max(1, Math.floor(attachments.length / 7));
+      for (let ai = 0; ai < attachments.length && proxyParts.length < 8; ai += stride) {
+        const att = attachments[ai];
+        const part = nonIdxProxy.clone();
+        const rad = Math.max(0.35, (0.44 + leafSize * 0.28) * att.scale);
+        part.scale(rad, rad * 0.85, rad);
+        part.translate(att.pos.x, Math.max(minLeafFloorY, att.pos.y), att.pos.z);
+        proxyParts.push(part);
+      }
+      nonIdxProxy.dispose();
+      const mergedProxy = mergeGeometries(proxyParts, false);
+      proxyParts.forEach((p) => p.dispose());
+      if (mergedProxy) {
+        mergedProxy.computeBoundingSphere();
+        const shadowOnlyMat = new THREE.MeshBasicMaterial({
+          colorWrite: false,
+          depthWrite: false,
+          side: THREE.FrontSide,
+        });
+        const proxyMesh = new THREE.Mesh(mergedProxy, shadowOnlyMat);
+        proxyMesh.name = 'BirchLeafShadowProxy';
+        proxyMesh.castShadow = true;
+        proxyMesh.receiveShadow = false;
+        proxyMesh.raycast = () => {};
+        proxyMesh.userData.noVertexPaint = true;
+        proxyMesh.userData.isShadowProxy = true;
+        group.add(proxyMesh);
+      }
+    }
   }
 
   const rep = baseLeafColor.clone().offsetHSL(hueShiftNorm + treeHueBase, 0, 0);
@@ -3162,10 +3282,10 @@ function buildBotwLeafShellGroup(opts: {
   const rawCount = Math.round(THREE.MathUtils.clamp(config.botwLeafCount ?? 540, 80, 1200));
   const cardCount =
     detail === 'forest'
-      ? Math.max(140, Math.min(440, Math.round(rawCount * 0.56)))
+      ? Math.max(95, Math.min(300, Math.round(rawCount * 0.38)))
       : rawCount;
   const rawSize = THREE.MathUtils.clamp(config.botwLeafSize ?? 1.28, 0.25, 2.25);
-  const baseCardSize = detail === 'forest' ? rawSize * 1.24 : rawSize;
+  const baseCardSize = detail === 'forest' ? rawSize * 1.36 : rawSize;
   const perpendicular = THREE.MathUtils.clamp(config.botwLeafPerpendicular ?? 0.34, 0, 1);
   const randomness = THREE.MathUtils.clamp(config.botwLeafRandomness ?? 0.5, 0, 1);
   const normalBlend = THREE.MathUtils.clamp(config.botwLeafNormalBlend ?? 0.9, 0, 1);
@@ -3243,7 +3363,7 @@ function buildBotwLeafShellGroup(opts: {
   const innerCoreEnabled = config.botwInnerCoreEnabled === true;
   if (innerCoreEnabled) {
     const coreScale = THREE.MathUtils.clamp(config.botwInnerCoreScale ?? 0.6, 0.4, 0.84);
-    const unitSphere = new THREE.IcosahedronGeometry(1, 1);
+    const unitSphere = new THREE.IcosahedronGeometry(1, detail === 'forest' ? 0 : 1);
     const nonIdxSphere = unitSphere.index ? unitSphere.toNonIndexed() : unitSphere;
     if (nonIdxSphere !== unitSphere) unitSphere.dispose();
 
@@ -3310,7 +3430,7 @@ function buildBotwLeafShellGroup(opts: {
       });
       const coreMesh = new THREE.Mesh(mergedCore, patchedCoreMat);
       coreMesh.name = 'BotwLeafShellInnerCore';
-      coreMesh.castShadow = true;
+      coreMesh.castShadow = detail !== 'forest' && !instancedMaterial;
       coreMesh.receiveShadow = true;
       coreMesh.userData.paintPart = 'leaves';
       group.add(coreMesh);
@@ -3617,8 +3737,8 @@ function buildBotwLeafShellGroup(opts: {
 
   // Ultra-lightweight invisible solid shadow proxy (~20 tris per oval puff, ~120 tris/tree vs ~2,000+ alpha-tested leaf tris).
   // Renders zero color/depth in the main pass while casting lush canopy shadows with ~95% less GPU shadow cost!
-  if (!innerCoreEnabled) {
-    const unitProxy = new THREE.IcosahedronGeometry(1, 0);
+  if (!innerCoreEnabled || detail === 'forest' || instancedMaterial) {
+    const unitProxy = new THREE.OctahedronGeometry(1, 0);
     const nonIdxProxy = unitProxy.index ? unitProxy.toNonIndexed() : unitProxy;
     if (nonIdxProxy !== unitProxy) unitProxy.dispose();
 
@@ -3675,6 +3795,7 @@ function buildMergedCanopyPuffMeshes(opts: {
   weatherWindUniform: { value: number };
   vpActive: boolean;
   instancedMaterial: boolean;
+  detail?: 'studio' | 'forest';
   targetParent: THREE.Group;
   isEvergreen?: boolean;
 }): void {
@@ -3689,6 +3810,7 @@ function buildMergedCanopyPuffMeshes(opts: {
     weatherWindUniform,
     vpActive,
     instancedMaterial,
+    detail = 'studio',
     targetParent,
     isEvergreen = false,
   } = opts;
@@ -3785,11 +3907,48 @@ function buildMergedCanopyPuffMeshes(opts: {
       enableVertexPaintHsv: vpActive,
       isEvergreen,
     });
+    const useShadowProxy = detail === 'forest' || instancedMaterial;
     const mesh = new THREE.Mesh(merged, patchedMat);
-    mesh.castShadow = true;
+    mesh.castShadow = !useShadowProxy;
     mesh.receiveShadow = true;
     mesh.userData.paintPart = 'leaves';
     targetParent.add(mesh);
+  }
+
+  if (detail === 'forest' || instancedMaterial) {
+    const unitProxy = new THREE.OctahedronGeometry(1, 0);
+    const nonIdxProxy = unitProxy.index ? unitProxy.toNonIndexed() : unitProxy;
+    if (nonIdxProxy !== unitProxy) unitProxy.dispose();
+    const proxyParts: THREE.BufferGeometry[] = [];
+    for (const puff of puffs) {
+      puffEuler.set(puff.rotX, puff.rotY, puff.rotZ);
+      puffQuat.setFromEuler(puffEuler);
+      puffPos.set(puff.x, puff.y, puff.z);
+      puffScale.set(puff.scaleX * 0.9, puff.scaleY * 0.9, puff.scaleZ * 0.9);
+      puffMat4.compose(puffPos, puffQuat, puffScale);
+      const part = nonIdxProxy.clone();
+      part.applyMatrix4(puffMat4);
+      proxyParts.push(part);
+    }
+    nonIdxProxy.dispose();
+    const mergedProxy = mergeGeometries(proxyParts, false);
+    proxyParts.forEach((p) => p.dispose());
+    if (mergedProxy) {
+      mergedProxy.computeBoundingSphere();
+      const shadowOnlyMat = new THREE.MeshBasicMaterial({
+        colorWrite: false,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      });
+      const proxyMesh = new THREE.Mesh(mergedProxy, shadowOnlyMat);
+      proxyMesh.name = 'CanopyPuffShadowProxy';
+      proxyMesh.castShadow = true;
+      proxyMesh.receiveShadow = false;
+      proxyMesh.raycast = () => {};
+      proxyMesh.userData.noVertexPaint = true;
+      proxyMesh.userData.isShadowProxy = true;
+      targetParent.add(proxyMesh);
+    }
   }
 }
 
@@ -3882,6 +4041,7 @@ export function buildSingleCanopyTreeGroup(
           weatherWindUniform,
           vpActive,
           instancedMaterial,
+          detail,
           targetParent: root,
           isEvergreen: species === 'conifer' || ezRes.isEvergreen,
         });
@@ -4100,6 +4260,7 @@ export function buildSingleCanopyTreeGroup(
         weatherWindUniform,
         vpActive,
         instancedMaterial,
+        detail,
         targetParent: contentRoot,
       });
 
@@ -4405,11 +4566,11 @@ export function buildProceduralCanopyForest(
       if (isConiferBucket) {
         const prof = coniferArchetypeProfiles[v % coniferArchetypeProfiles.length];
         const baseTrunkH = repConfig.trunkHeight ?? 6.4;
-        const variedTrunkH = THREE.MathUtils.clamp(baseTrunkH * prof.heightMul, 4.0, 9.6);
+        const variedTrunkH = THREE.MathUtils.clamp(baseTrunkH * prof.heightMul, 3.2, 8.6);
         const variedCanopyH = THREE.MathUtils.clamp(
-          variedTrunkH * prof.skirtFrac + ((repConfig.canopyHeight ?? 1.9) - 1.9) * 0.45,
-          0.72,
-          variedTrunkH * 0.68
+          variedTrunkH * prof.skirtFrac * 0.85 + ((repConfig.canopyHeight ?? 1.9) - 1.9) * 0.4,
+          0.55,
+          variedTrunkH * 0.62
         );
         variantConfig = {
           ...variantConfig,
@@ -4422,14 +4583,14 @@ export function buildProceduralCanopyForest(
       } else if (isOakBucket) {
         const prof = oakArchetypeProfiles[v % oakArchetypeProfiles.length];
         const baseTrunkH = repConfig.trunkHeight ?? 5.6;
-        const variedTrunkH = THREE.MathUtils.clamp(baseTrunkH * prof.heightMul, 3.8, 8.2);
+        const variedTrunkH = THREE.MathUtils.clamp(baseTrunkH * prof.heightMul, 3.0, 7.2);
         const baseCanopyH = repConfig.canopyHeight ?? 5.8;
         variantConfig = {
           ...variantConfig,
           trunkHeight: variedTrunkH,
           trunkThickness: THREE.MathUtils.clamp((repConfig.trunkThickness ?? 1.0) * prof.thickMul, 0.55, 1.85),
           trunkLean: THREE.MathUtils.clamp((repConfig.trunkLean ?? 0.24) + prof.leanDelta, 0, 0.85),
-          canopyHeight: THREE.MathUtils.clamp(baseCanopyH + prof.canopyHDelta, 3.6, 8.6),
+          canopyHeight: THREE.MathUtils.clamp(baseCanopyH + prof.canopyHDelta, 2.4, 7.0),
           clusterSpread: THREE.MathUtils.clamp((repConfig.clusterSpread ?? 1.02) * prof.spreadMul, 0.65, 1.75),
           basePuffSize: THREE.MathUtils.clamp((repConfig.basePuffSize ?? 1.04) * prof.puffScaleMul, 0.72, 1.6),
           majorBranchSpread: THREE.MathUtils.clamp((repConfig.majorBranchSpread ?? 0.88) * prof.spreadMul, 0.45, 1.4),
@@ -4559,6 +4720,7 @@ export function buildProceduralCanopyForest(
         return { entry, s, scaleY, scaleXZ, placedY, hHash, wHash };
       });
 
+      const hasShadowProxyPart = parts.some((p) => p.isShadowProxy);
       for (const part of parts) {
         const instMesh = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
         instMesh.name = part.isShadowProxy
@@ -4568,13 +4730,22 @@ export function buildProceduralCanopyForest(
           : part.paintPart === 'moss'
           ? 'CanopyForestMoss'
           : 'CanopyForestTrunks';
-        instMesh.castShadow = part.castShadow;
+        instMesh.castShadow = hasShadowProxyPart ? Boolean(part.isShadowProxy) : part.castShadow;
         instMesh.receiveShadow = part.receiveShadow;
         if (part.isShadowProxy) {
           instMesh.raycast = () => {};
           instMesh.userData.isShadowProxy = true;
         }
         if (part.paintPart) instMesh.userData.paintPart = part.paintPart;
+        if (isOakBucket || isBirchBucket) {
+          if (part.isFoliage) {
+            instMesh.userData.isWinterDeciduousFoliage = true;
+          } else if (part.isShadowProxy) {
+            instMesh.userData.isWinterDeciduousShadowProxy = true;
+          } else if (part.paintPart !== 'moss') {
+            instMesh.userData.isWinterDeciduousTrunk = true;
+          }
+        }
 
         for (let i = 0; i < placedMeta.length; i++) {
           const { entry, scaleY, scaleXZ, placedY, hHash, wHash } = placedMeta[i];
@@ -4630,7 +4801,7 @@ export function buildProceduralCanopyForest(
 
         let fruitGroup: THREE.Group | undefined;
         let fruitHolder: THREE.Group | undefined;
-        if (config.fruitEnabled && archPuffs && archPuffs.length > 0) {
+        if (!isOakBucket && config.fruitEnabled && archPuffs && archPuffs.length > 0) {
           const builtFruit = buildTreeFruitGroup(
             config,
             archPuffs,

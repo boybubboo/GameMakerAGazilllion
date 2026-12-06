@@ -1,4 +1,20 @@
 import * as THREE from 'three';
+import { MeshPhysicalNodeMaterial } from 'three/webgpu';
+import {
+  abs,
+  cameraPosition,
+  clamp,
+  dot,
+  float,
+  materialEmissive,
+  max,
+  normalWorld,
+  normalize,
+  positionWorld,
+  pow,
+  uniform,
+  vec3,
+} from 'three/tsl';
 
 export interface ActiveHeroEffectTimers {
   burn: number;
@@ -6,6 +22,56 @@ export interface ActiveHeroEffectTimers {
   shock: number;
   poison: number;
   soak: number;
+}
+
+export interface CombatHitRimController {
+  setFlash: (intensity: number) => void;
+  dispose: () => void;
+}
+
+/**
+ * Attaches an additive TSL Fresnel impact-rim uniform node onto NodeMaterials in a character/enemy
+ * hierarchy so hits produce a responsive stylized rim flash without swapping materials.
+ */
+export function attachCombatHitRimTsl(
+  root: THREE.Object3D,
+  rimColorHex = '#FACC15'
+): CombatHitRimController {
+  const uFlash = uniform(0);
+  const uRimCol = uniform(new THREE.Color(rimColorHex));
+  const patched: { mat: MeshPhysicalNodeMaterial; prev: unknown }[] = [];
+
+  const viewDir = normalize(cameraPosition.sub(positionWorld).add(vec3(0.0001)));
+  const nW = normalize(normalWorld);
+  const fresnel = pow(max(float(0.0001), float(1.0).sub(clamp(abs(dot(nW, viewDir)), 0.0, 1.0))), 2.2);
+  const rimAdd = vec3(uRimCol.r, uRimCol.g, uRimCol.b).mul(fresnel.mul(0.85).add(0.25)).mul(uFlash);
+
+  root.traverse((obj) => {
+    const m = (obj as THREE.Mesh).material as MeshPhysicalNodeMaterial | undefined;
+    if (!m || !(m as unknown as { isNodeMaterial?: boolean }).isNodeMaterial) return;
+    if (m.userData?.combatRimPatched) return;
+    const prev = m.emissiveNode ?? null;
+    m.emissiveNode = prev
+      ? vec3(prev as unknown as ReturnType<typeof vec3>).add(rimAdd)
+      : materialEmissive.add(rimAdd);
+    m.userData.combatRimPatched = true;
+    m.needsUpdate = true;
+    patched.push({ mat: m, prev });
+  });
+
+  return {
+    setFlash: (intensity: number) => {
+      uFlash.value = THREE.MathUtils.clamp(intensity, 0, 1.5);
+    },
+    dispose: () => {
+      uFlash.value = 0;
+      for (const entry of patched) {
+        entry.mat.emissiveNode = (entry.prev as typeof entry.mat.emissiveNode) ?? null;
+        delete entry.mat.userData.combatRimPatched;
+        entry.mat.needsUpdate = true;
+      }
+    },
+  };
 }
 
 interface PooledMote {

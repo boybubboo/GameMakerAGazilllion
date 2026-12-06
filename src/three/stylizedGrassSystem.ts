@@ -212,14 +212,14 @@ export function getBiomeGrassPalette(
 }
 
 /**
- * Builds a smooth, continuously curved grass blade geometry with 7 vertical segments
- * (15 vertices, 13 triangles) so wind and natural arch bends flow in a seamless arc
+ * Builds a smooth, continuously curved grass blade geometry with 5 vertical segments
+ * (11 vertices, 9 triangles) so wind and natural arch bends flow in a seamless arc
  * with zero visible corners or segment kinks.
  */
 export function createNearBladeGeometry(widthScale = 1.0): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   const hw = 0.5 * widthScale;
-  const segs = 7;
+  const segs = 5;
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -257,13 +257,13 @@ export function createNearBladeGeometry(widthScale = 1.0): THREE.BufferGeometry 
 }
 
 /**
- * Builds a 3-blade fanned grass tuft card (4 smooth vertical segments per sub-blade, zero alpha overdraw)
+ * Builds a 3-blade fanned grass tuft card (3 smooth vertical segments per sub-blade, zero alpha overdraw)
  * for the camera-facing far LOD tier, eliminating mid-blade corners while keeping 3x distant meadow density.
  */
 function createFarTuftCardGeometry(widthScale = 1.0): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   const hw = 0.55 * widthScale;
-  const segs = 4;
+  const segs = 3;
 
   // 3 fanned sub-blades: left lean, tall center, right lean
   const specs: { baseOffX: number; leanX: number; heightScale: number; bladeW: number; archZ: number }[] = [
@@ -1399,12 +1399,12 @@ export function getLodTierSpec(quality: GrassQuality): LodTierSpec {
       };
     case 'ultra':
       return {
-        nearCellsPerSide: 36,
-        nearSpacing: GRASS_CHUNK_SIZE / 36, // 0.50m
-        nearBladesPerCell: 5,
-        farCellsPerSide: 18,
-        farSpacing: GRASS_CHUNK_SIZE / 18, // 1.00m
-        farBladesPerCell: 3,
+        nearCellsPerSide: 30,
+        nearSpacing: GRASS_CHUNK_SIZE / 30, // 0.60m
+        nearBladesPerCell: 4,
+        farCellsPerSide: 16,
+        farSpacing: GRASS_CHUNK_SIZE / 16, // 1.125m
+        farBladesPerCell: 2,
       };
     case 'lush':
     default:
@@ -1738,13 +1738,13 @@ export class StylizedGrassSystem {
     this.nearEnd = nearEnd;
     this.farStart = farStart;
 
-    this.nearBaseBlade = createNearBladeGeometry(0.92);
-    this.farBaseBlade = createFarTuftCardGeometry(0.88);
+    this.nearBaseBlade = createNearBladeGeometry(0.98);
+    this.farBaseBlade = createFarTuftCardGeometry(0.94);
 
     const grassCoverage = THREE.MathUtils.clamp(resolved.grassCoverage ?? 1.95, 0.25, 2.2);
     const boostedNearBladesPerCell =
       !opts.isSoftwareGl && !isIOSDevice() && grassCoverage >= 1.4
-        ? Math.min(6, spec.nearBladesPerCell + 1)
+        ? Math.min(5, spec.nearBladesPerCell + 1)
         : spec.nearBladesPerCell;
 
     const nearInst = buildChunkInstancedGeometry(

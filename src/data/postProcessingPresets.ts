@@ -233,6 +233,23 @@ export function createDefaultPostProcessingConfig(): PostProcessingConfig {
     volumetricFogSpeed: 0.78,
     atmosphericDust: 0.72,
     traaEnabled: false,
+    upscaleMode: 'off',
+    upscaleScale: 0.8,
+    sharpenEnabled: false,
+    sharpenStrength: 0.35,
+    ssgiEnabled: false,
+    ssgiIntensity: 1.25,
+    ssgiRadius: 6.0,
+    contactShadowsEnabled: false,
+    contactShadowIntensity: 0.55,
+    dofEnabled: false,
+    dofFocusDistance: 16,
+    dofFocalLength: 22,
+    dofBokehScale: 2.0,
+    lutEnabled: false,
+    lutIntensity: 0.36,
+    chromaticAberrationEnabled: false,
+    chromaticAberrationIntensity: 0.2,
   };
 }
 
@@ -307,6 +324,57 @@ export function resolvePostProcessingConfig(
   }
   if (cfg.traaEnabled === undefined) {
     merged.traaEnabled = false;
+  }
+  if (cfg.upscaleMode === undefined) {
+    merged.upscaleMode = 'off';
+  }
+  if (cfg.upscaleScale === undefined) {
+    merged.upscaleScale = 0.8;
+  }
+  if (cfg.sharpenEnabled === undefined) {
+    merged.sharpenEnabled = false;
+  }
+  if (cfg.sharpenStrength === undefined) {
+    merged.sharpenStrength = 0.35;
+  }
+  if (cfg.ssgiEnabled === undefined) {
+    merged.ssgiEnabled = false;
+  }
+  if (cfg.ssgiIntensity === undefined) {
+    merged.ssgiIntensity = 1.25;
+  }
+  if (cfg.ssgiRadius === undefined) {
+    merged.ssgiRadius = 6.0;
+  }
+  if (cfg.contactShadowsEnabled === undefined) {
+    merged.contactShadowsEnabled = false;
+  }
+  if (cfg.contactShadowIntensity === undefined) {
+    merged.contactShadowIntensity = 0.55;
+  }
+  if (cfg.dofEnabled === undefined) {
+    merged.dofEnabled = false;
+  }
+  if (cfg.dofFocusDistance === undefined) {
+    merged.dofFocusDistance = 16;
+  }
+  if (cfg.dofFocalLength === undefined) {
+    merged.dofFocalLength = 22;
+  }
+  if (cfg.dofBokehScale === undefined) {
+    merged.dofBokehScale = 2.0;
+  }
+  if (cfg.lutEnabled === undefined) {
+    merged.lutEnabled = false;
+  }
+  if (cfg.lutIntensity === undefined) {
+    merged.lutIntensity = 0.36;
+  }
+  if (cfg.chromaticAberrationEnabled === undefined) {
+    merged.chromaticAberrationEnabled = false;
+  }
+  if (cfg.chromaticAberrationIntensity === undefined) {
+    merged.chromaticAberrationIntensity = 0.2;
   }
   return merged;
 }

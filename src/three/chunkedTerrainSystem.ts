@@ -27,23 +27,23 @@ export interface TerrainLodThresholds {
 
 export function resolveTerrainQualityThresholds(tier: TerrainQualityTier = 'balanced'): TerrainLodThresholds {
   if (tier === 'performance') {
-    return { lod0Dist: 64, lod1Dist: 126, detailLevel: 0.42 };
+    return { lod0Dist: 58, lod1Dist: 120, detailLevel: 0.42 };
   }
   if (tier === 'ultra') {
-    return { lod0Dist: 140, lod1Dist: 245, detailLevel: 1.0 };
+    return { lod0Dist: 132, lod1Dist: 240, detailLevel: 1.0 };
   }
-  return { lod0Dist: 92, lod1Dist: 175, detailLevel: 0.76 };
+  return { lod0Dist: 88, lod1Dist: 170, detailLevel: 0.76 };
 }
 
 export const TERRAIN_CHUNK_GRID = 8; // 8x8 = 64 chunks
-export const TERRAIN_CHUNK_CELLS = 48; // divisible cleanly by 1 (LOD0), 2 (LOD1), and 4 (LOD2)
-export const TERRAIN_RENDER_SIZE = TERRAIN_CHUNK_GRID * TERRAIN_CHUNK_CELLS; // 384
+export const TERRAIN_CHUNK_CELLS = 72; // divisible cleanly by 1 (LOD0), 2 (LOD1), and 4 (LOD2) for smooth riverbanks & hollows
+export const TERRAIN_RENDER_SIZE = TERRAIN_CHUNK_GRID * TERRAIN_CHUNK_CELLS; // 576
 
-const CHUNK_STRIDE = TERRAIN_CHUNK_CELLS + 1; // 41
-const SURFACE_VERT_COUNT = CHUNK_STRIDE * CHUNK_STRIDE; // 1681
-const SKIRT_EDGE_LEN = CHUNK_STRIDE; // 41 per edge
+const CHUNK_STRIDE = TERRAIN_CHUNK_CELLS + 1; // 73
+const SURFACE_VERT_COUNT = CHUNK_STRIDE * CHUNK_STRIDE; // 5329
+const SKIRT_EDGE_LEN = CHUNK_STRIDE; // 73 per edge
 const SKIRT_DROP_METERS = 1.65;
-const TOTAL_CHUNK_VERTS = SURFACE_VERT_COUNT + SKIRT_EDGE_LEN * 4; // 1845
+const TOTAL_CHUNK_VERTS = SURFACE_VERT_COUNT + SKIRT_EDGE_LEN * 4; // 5621 (fits cleanly in Uint16Array)
 
 interface LodRange {
   start: number;

@@ -102,6 +102,7 @@ let _pooledAlcoveBackMat: THREE.MeshStandardMaterial | null = null;
 let _pooledVertexColorMat: THREE.MeshStandardMaterial | null = null;
 
 const _pooledVertexColorMats = new Map<string, THREE.MeshStandardMaterial>();
+const _pooledTexturedVertexColorMats = new Map<string, THREE.MeshStandardMaterial>();
 
 function markSharedPooled<T extends THREE.Material>(mat: T): T {
   mat.userData.isSharedPooledMaterial = true;
@@ -148,6 +149,49 @@ export function getSharedVertexColorMaterialFor(
       })
     );
     _pooledVertexColorMats.set(key, mat);
+  }
+  return mat;
+}
+
+export function getSharedTexturedVertexColorMaterialFor(
+  src: THREE.MeshStandardMaterial
+): THREE.MeshStandardMaterial {
+  if (!src.map && !src.bumpMap && !src.normalMap && !src.roughnessMap) {
+    return getSharedVertexColorMaterialFor(
+      src.roughness,
+      src.metalness,
+      src.emissive.getHex(),
+      src.emissiveIntensity,
+      src.side
+    );
+  }
+  const rQ = Math.round(THREE.MathUtils.clamp(src.roughness, 0, 1) * 5) / 5;
+  const mQ = Math.round(THREE.MathUtils.clamp(src.metalness, 0, 1) * 5) / 5;
+  const eQ = src.emissiveIntensity > 0.02 ? Math.round(src.emissiveIntensity * 4) / 4 : 0;
+  const eHex = eQ > 0 ? src.emissive.getHex() : 0;
+  const bumpQ = src.bumpMap ? Math.round((src.bumpScale ?? 1) * 20) / 20 : 0;
+  const key = `${src.map?.uuid ?? ''}|${src.bumpMap?.uuid ?? ''}|${bumpQ}|${
+    src.normalMap?.uuid ?? ''
+  }|${src.roughnessMap?.uuid ?? ''}|${rQ}|${mQ}|${eHex}|${eQ}|${src.side}`;
+  let mat = _pooledTexturedVertexColorMats.get(key);
+  if (!mat) {
+    mat = markSharedPooled(
+      new THREE.MeshStandardMaterial({
+        color: '#FFFFFF',
+        vertexColors: true,
+        map: src.map ?? null,
+        bumpMap: src.bumpMap ?? null,
+        bumpScale: bumpQ,
+        normalMap: src.normalMap ?? null,
+        roughnessMap: src.roughnessMap ?? null,
+        roughness: rQ,
+        metalness: mQ,
+        emissive: eHex,
+        emissiveIntensity: eQ,
+        side: src.side,
+      })
+    );
+    _pooledTexturedVertexColorMats.set(key, mat);
   }
   return mat;
 }
@@ -318,7 +362,7 @@ function addMossPillows(
   count: number,
   placer: (idx: number) => [number, number, number, number, number, number]
 ): void {
-  const baseGeo = new THREE.DodecahedronGeometry(0.18, 1);
+  const baseGeo = new THREE.DodecahedronGeometry(0.18, 0);
   for (let i = 0; i < count; i++) {
     const [x, y, z, sx, sy, sz] = placer(i);
     const clump = new THREE.Mesh(baseGeo, mossMat);
@@ -360,7 +404,7 @@ function buildFlowerBoxAssembly(
 
   // Trailing foliage mounds & varied woodland blossoms
   const foliCount = Math.max(6, Math.round(width * 8));
-  const foliageGeo = new THREE.DodecahedronGeometry(0.11, 1);
+  const foliageGeo = new THREE.DodecahedronGeometry(0.11, 0);
   const bloomGeo = new THREE.DodecahedronGeometry(0.058, 0);
   const swayGroup = new THREE.Group();
   swayGroup.userData.breezeSway = true;
@@ -1129,8 +1173,8 @@ export function buildCottagePieceMesh(piece: PlayerBuiltPiece): THREE.Group {
       const slopeLen = Math.hypot(eaveX, peakY - eaveY) + 0.16;
       const deckThick = isThatch ? 0.24 : 0.15;
 
-      const segX = Math.max(6, Math.min(18, Math.round(slopeLen * 3.5)));
-      const segZ = Math.max(6, Math.min(20, Math.round(roofL * 3.0)));
+      const segX = Math.max(4, Math.min(9, Math.round(slopeLen * 2.0)));
+      const segZ = Math.max(4, Math.min(10, Math.round(roofL * 1.8)));
       const sagAmt = Math.min(0.11, 0.045 + roofL * 0.008);
 
       // Gently sagged, hand-crafted pitched roof slopes
@@ -1199,10 +1243,10 @@ export function buildCottagePieceMesh(piece: PlayerBuiltPiece): THREE.Group {
         });
       } else {
         // Layered wavy scalloped shingle tiers & sculpted blue-slate/cedar ridge crest (Screenshot #1!)
-        const tierCount = Math.max(4, Math.min(11, Math.round(slopeLen / 0.46)));
+        const tierCount = Math.max(3, Math.min(7, Math.round(slopeLen / 0.62)));
         for (let tier = 0; tier < tierCount; tier++) {
           const frac = 0.12 + (tier / Math.max(1, tierCount - 1)) * 0.78;
-          const tierGeo = sculptHandCraftedBox(0.42, 0.065, roofL, 3, 1, Math.max(6, Math.min(16, Math.round(roofL * 2.5))), seed + 20 + tier, 0.018, 0.03);
+          const tierGeo = sculptHandCraftedBox(0.42, 0.065, roofL, 2, 1, Math.max(4, Math.min(8, Math.round(roofL * 1.4))), seed + 20 + tier, 0.018, 0.03);
           const tL = new THREE.Mesh(tierGeo, mat);
           tL.position.set(-eaveX * (1 - frac), eaveY + (peakY - eaveY) * frac + 0.075, 0);
           tL.rotation.z = pitch;
@@ -1313,8 +1357,8 @@ export function buildCottagePieceMesh(piece: PlayerBuiltPiece): THREE.Group {
         const totalRoofZ = wingLen + 0.24;
         const wingCenterZ = 0.2 - totalRoofZ * 0.5;
         const deckThick = wingIsThatch ? 0.22 : 0.15;
-        const segX = Math.max(5, Math.min(16, Math.round(slopeLen * 3.2)));
-        const segZ = Math.max(5, Math.min(18, Math.round(totalRoofZ * 2.8)));
+        const segX = Math.max(4, Math.min(9, Math.round(slopeLen * 1.9)));
+        const segZ = Math.max(4, Math.min(9, Math.round(totalRoofZ * 1.6)));
         const sagAmt = Math.min(0.09, 0.03 + totalRoofZ * 0.006);
 
         const slopeGeoL = sculptHandCraftedBox(slopeLen, deckThick, totalRoofZ, segX, 2, segZ, seed + 11, wingIsThatch ? 0.03 : 0.018, sagAmt);
@@ -1786,7 +1830,7 @@ export function buildCottagePieceMesh(piece: PlayerBuiltPiece): THREE.Group {
       const vineWoodMat = new THREE.MeshStandardMaterial({ color: '#3E4A29', roughness: 0.92 });
       const leafPalette = ['#2F5E2E', '#3E7334', '#4E863C', '#2A4E29'];
       const rosePalette = ['#E47EA6', '#F2A2BF', '#F7D06B', '#FFFFFF'];
-      const leafGeo = new THREE.DodecahedronGeometry(0.11, 1);
+      const leafGeo = new THREE.DodecahedronGeometry(0.11, 0);
       const roseGeo = new THREE.DodecahedronGeometry(0.055, 0);
 
       const swayGrp = new THREE.Group();
@@ -1930,7 +1974,7 @@ export function buildCottagePieceMesh(piece: PlayerBuiltPiece): THREE.Group {
 
       const foliageColors = ['#3B6D34', '#4B823D', '#2F592C', '#628E45'];
       const flowerColors = ['#DF86B8', '#B792EB', '#F6D365', '#F9F6EE', '#EC8D67', '#9BBDF5'];
-      const tuftGeo = new THREE.DodecahedronGeometry(0.18, 1);
+      const tuftGeo = new THREE.DodecahedronGeometry(0.18, 0);
       const stalkGeo = new THREE.ConeGeometry(0.065, 0.42, 6);
       const daisyGeo = new THREE.DodecahedronGeometry(0.065, 0);
 
@@ -1976,7 +2020,7 @@ export function buildCottagePieceMesh(piece: PlayerBuiltPiece): THREE.Group {
 
     case 'woodlandHedge': {
       const bushColors = ['#2E5B2D', '#3D6E35', '#4D803E'];
-      const lobeGeo = new THREE.DodecahedronGeometry(0.44, 1);
+      const lobeGeo = new THREE.DodecahedronGeometry(0.44, 0);
       for (let i = 0; i < 7; i++) {
         const bx = -0.82 + (i / 6) * 1.64 + (rand() - 0.5) * 0.14;
         const lobe = new THREE.Mesh(
@@ -2098,7 +2142,7 @@ export function buildCottagePieceMesh(piece: PlayerBuiltPiece): THREE.Group {
         emissiveIntensity: 1.9,
         roughness: 0.35,
       });
-      const embers = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 1), embersMat);
+      const embers = new THREE.Mesh(new THREE.DodecahedronGeometry(0.28, 0), embersMat);
       embers.scale.set(1.2, 0.52, 0.88);
       embers.position.set(0, 0.18, 0.34);
       embers.userData.noUvNormalize = true;
@@ -2273,23 +2317,50 @@ const NO_CAST_SHADOW_PIECES = new Set<string>([
   'wovenRug',
   'wildflowerBed',
   'climbingIvy',
+  'climbingIvyDrape',
   'meadowHedge',
+  'woodlandHedge',
+  'windowFlowerBox',
+  'cottageLantern',
+  'streetLampPost',
+  'gardenBench',
+  'cottageTable',
+  'quiltBed',
+  'bookshelf',
+  'signBlacksmith',
+  'signBakery',
+  'signMercantile',
+  'signBank',
+  'signButcher',
+  'signGreengrocer',
+  'signApothecary',
+  'signTavern',
+  'hangingHerbBundles',
+  'bakeryDisplayRack',
+  'apothecaryPotionShelf',
+  'butcherCounterBlock',
+  'weaponToolRack',
+  'mercantileCounter',
+  'bankTellerCounter',
+  'tavernBarCounter',
+  'riverDock',
+  'woodenRowboat',
 ]);
 
 function isBakeableToVertexColor(mat: THREE.Material): mat is THREE.MeshStandardMaterial {
-  if (!(mat instanceof THREE.MeshStandardMaterial)) return false;
-  if (mat.userData?.isPooledNightGlow) return false;
-  if (mat.transparent) return false;
-  if (mat.map || mat.bumpMap || mat.normalMap || mat.roughnessMap || mat.alphaMap || mat.emissiveMap) {
-    return false;
-  }
+  if (mat.constructor !== THREE.MeshStandardMaterial) return false;
+  const std = mat as THREE.MeshStandardMaterial;
+  if (std.userData?.isPooledNightGlow) return false;
+  if (std.transparent) return false;
+  if (std.alphaMap || std.emissiveMap) return false;
   return true;
 }
 
 function prepareGeoForMerge(
   srcGeo: THREE.BufferGeometry,
   matrix: THREE.Matrix4,
-  vertexColor: THREE.Color | null
+  vertexColor: THREE.Color | null,
+  hadVertexColors = false
 ): THREE.BufferGeometry | null {
   const posAttr = srcGeo.getAttribute('position');
   if (!posAttr || posAttr.count === 0) return null;
@@ -2320,15 +2391,24 @@ function prepareGeoForMerge(
   if (!g.getAttribute('uv')) {
     g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vCount * 2), 2));
   }
-  if (vertexColor && !g.getAttribute('color')) {
+  if (vertexColor) {
+    const existingColor = g.getAttribute('color') as THREE.BufferAttribute | undefined;
     const colors = new Float32Array(vCount * 3);
     const r = vertexColor.r;
     const gr = vertexColor.g;
     const b = vertexColor.b;
-    for (let i = 0; i < vCount; i++) {
-      colors[i * 3] = r;
-      colors[i * 3 + 1] = gr;
-      colors[i * 3 + 2] = b;
+    if (existingColor && hadVertexColors) {
+      for (let i = 0; i < vCount; i++) {
+        colors[i * 3] = existingColor.getX(i) * r;
+        colors[i * 3 + 1] = existingColor.getY(i) * gr;
+        colors[i * 3 + 2] = existingColor.getZ(i) * b;
+      }
+    } else {
+      for (let i = 0; i < vCount; i++) {
+        colors[i * 3] = r;
+        colors[i * 3 + 1] = gr;
+        colors[i * 3 + 2] = b;
+      }
     }
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   }
@@ -2382,20 +2462,19 @@ function mergeStaticChildrenIntoContainer(
     const isVfxMat = Boolean(mesh.userData?.isLanternHalo || srcMat.userData?.isStylizedVfxMaterial);
     const bakeVC = !isGlass && !isLanternGlow && !isVfxMat && isBakeableToVertexColor(srcMat);
     const targetMat: THREE.Material = bakeVC
-      ? getSharedVertexColorMaterialFor(
-          srcMat.roughness,
-          srcMat.metalness,
-          srcMat.emissive.getHex(),
-          srcMat.emissiveIntensity,
-          srcMat.side
-        )
+      ? getSharedTexturedVertexColorMaterialFor(srcMat)
       : srcMat;
     const castShadow = pieceCastsShadow && !isGlass && !isLanternGlow && !isVfxMat && !srcMat.transparent;
     const receiveShadow = !isGlass && !isLanternGlow && !isVfxMat;
     const renderOrder = isGlass ? 4 : mesh.renderOrder || 0;
 
     relMatrix.multiplyMatrices(invContainer, mesh.matrixWorld);
-    const prepared = prepareGeoForMerge(mesh.geometry, relMatrix, bakeVC ? srcMat.color : null);
+    const prepared = prepareGeoForMerge(
+      mesh.geometry,
+      relMatrix,
+      bakeVC ? srcMat.color : null,
+      bakeVC ? srcMat.vertexColors : false
+    );
     if (!prepared) continue;
 
     const bKey = `${getMatId(targetMat)}|${castShadow ? 1 : 0}|${receiveShadow ? 1 : 0}|${renderOrder}`;
@@ -2524,6 +2603,39 @@ function optimizeBuiltPieceGroup(group: THREE.Group, piece: PlayerBuiltPiece): v
     }
   }
 
+  // 3b. Merge static sub-meshes inside rigid animated pivots (shutters, doors, gates, waterwheels, bellows)
+  // while keeping each pivot's rotation origin intact (slashing PlayerVillageDynamic draw/shadow calls 4x-6x!)
+  const isShutterPiece = Boolean(group.userData?.isWindowShutter);
+  const rigidPivots: { root: THREE.Object3D; castShadow: boolean }[] = [];
+  if (dc?.pivotLeft) rigidPivots.push({ root: dc.pivotLeft, castShadow: pieceCastsShadow && !isShutterPiece });
+  if (dc?.pivotRight) rigidPivots.push({ root: dc.pivotRight, castShadow: pieceCastsShadow && !isShutterPiece });
+  if (dc?.slidingLeaf) rigidPivots.push({ root: dc.slidingLeaf, castShadow: pieceCastsShadow && !isShutterPiece });
+  if (group.userData.spinningWaterwheel) {
+    rigidPivots.push({ root: group.userData.spinningWaterwheel as THREE.Object3D, castShadow: pieceCastsShadow });
+  }
+  if (group.userData.bellowsPivot) {
+    rigidPivots.push({ root: group.userData.bellowsPivot as THREE.Object3D, castShadow: false });
+  }
+  for (let pi = 0; pi < rigidPivots.length; pi++) {
+    const { root: pRoot, castShadow: pShadow } = rigidPivots[pi];
+    const pMeshes: THREE.Mesh[] = [];
+    pRoot.traverse((c) => {
+      const m = c as THREE.Mesh;
+      if (m.isMesh && !Array.isArray(m.material)) {
+        pMeshes.push(m);
+      }
+    });
+    if (pMeshes.length > 0) {
+      mergeStaticChildrenIntoContainer(pRoot, pMeshes, pShadow);
+      for (let ci = pRoot.children.length - 1; ci >= 0; ci--) {
+        const ch = pRoot.children[ci];
+        if (!(ch as THREE.Mesh).isMesh && ch.children.length === 0) {
+          pRoot.remove(ch);
+        }
+      }
+    }
+  }
+
   // 4. Collect all static (non-protected) meshes in the piece and merge by material
   const staticMeshes: THREE.Mesh[] = [];
   const protectedGeos = new Set<THREE.BufferGeometry>();
@@ -2534,12 +2646,29 @@ function optimizeBuiltPieceGroup(group: THREE.Group, piece: PlayerBuiltPiece): v
     if (isInsideProtected(m)) {
       protectedGeos.add(m.geometry);
       protectedMats.add(m.material);
-      // Configure smart shadow flags on protected animated meshes
-      const mat = m.material;
-      const isGlass = Boolean(m.userData?.isTransparentGlass || mat?.userData?.isTransparentWindowMat);
-      const isGlow = Boolean(m.userData?.cottageGlowMesh || m.userData?.isLanternSource || m.userData?.isStylizedVfx || mat?.userData?.isStylizedVfxMaterial);
-      m.castShadow = pieceCastsShadow && !isGlass && !isGlow && !mat.transparent;
-      m.receiveShadow = !isGlass && !isGlow;
+      const isRigidPivot = rigidPivots.some((rp) => {
+        let cur: THREE.Object3D | null = m;
+        while (cur && cur !== group) {
+          if (cur === rp.root) return true;
+          cur = cur.parent;
+        }
+        return false;
+      });
+      if (!isRigidPivot) {
+        const mat = m.material;
+        const isGlass = Boolean(m.userData?.isTransparentGlass || mat?.userData?.isTransparentWindowMat);
+        const isGlow = Boolean(m.userData?.cottageGlowMesh || m.userData?.isLanternSource || m.userData?.isStylizedVfx || mat?.userData?.isStylizedVfxMaterial);
+        const isSwayChild = swayRoots.some((sr) => {
+          let cur: THREE.Object3D | null = m;
+          while (cur && cur !== group) {
+            if (cur === sr) return true;
+            cur = cur.parent;
+          }
+          return false;
+        });
+        m.castShadow = pieceCastsShadow && !isSwayChild && !isGlass && !isGlow && !mat.transparent;
+        m.receiveShadow = !isGlass && !isGlow;
+      }
       return;
     }
     staticMeshes.push(m);
@@ -2619,7 +2748,7 @@ export function samplePlayerPieceSurfaceY(
     const tNorm = THREE.MathUtils.clamp(lz / Math.max(0.1, effD * 0.5 * s), -1, 1);
     const camberY = Math.cos(tNorm * Math.PI * 0.5) * 0.44;
     const bridgeTopY = wy + (def.walkableHeight + camberY) * s;
-    return bridgeTopY <= actorY + 1.15 ? bridgeTopY : null;
+    return bridgeTopY <= actorY + 0.72 ? bridgeTopY : null;
   }
 
   if (piece.pieceId === 'stonePorchSteps') {
@@ -2722,6 +2851,11 @@ export function resolvePlayerPiecesCollision(
     }
 
     if (p.pieceId === 'coveredWoodBridge') {
+      // Allow swimming or skating underneath the covered bridge deck unimpeded by side rails/walls
+      const deckY = wy + (def.walkableHeight ?? 1.05) * s;
+      if (y < deckY - 0.55) {
+        continue;
+      }
       const bridgeW = (p.customDimensions?.width ?? def.footprint[0]) * s;
       const bridgeL = (p.customDimensions?.length ?? def.footprint[2]) * s;
       const postX = bridgeW * 0.5 - 0.22 * s;

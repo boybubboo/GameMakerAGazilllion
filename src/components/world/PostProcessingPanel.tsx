@@ -571,6 +571,226 @@ export const PostProcessingPanel: React.FC<{ store: MakerStore }> = ({ store }) 
                 ariaLabel="Toggle Temporal Anti-Aliasing (TRAA)"
               />
             </div>
+
+            {/* Resolution Upscaling (FSR1 / TAAU) */}
+            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-[#949BB0]">
+                  Upscaler (FSR1 / TAAU)
+                </span>
+                <div className="inline-flex rounded-lg bg-slate-100 dark:bg-[#12151E] p-0.5">
+                  {(['off', 'fsr1', 'taau'] as const).map((mode) => {
+                    const active = (cfg.upscaleMode ?? 'off') === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => patchPost({ upscaleMode: mode }, true)}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase transition-colors ${
+                          active
+                            ? 'bg-[#10B981] text-white'
+                            : 'text-slate-600 dark:text-[#949BB0] hover:text-slate-900 dark:hover:text-white'
+                        }`}
+                      >
+                        {mode === 'off' ? 'Native' : mode.toUpperCase()}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {(cfg.upscaleMode ?? 'off') !== 'off' && (
+                <SliderControl
+                  label="Render Scale"
+                  value={cfg.upscaleScale ?? 0.78}
+                  min={0.55}
+                  max={0.95}
+                  step={0.02}
+                  display={`${Math.round((cfg.upscaleScale ?? 0.78) * 100)}%`}
+                  accent="#10B981"
+                  onChange={(v) => patchPost({ upscaleScale: v })}
+                />
+              )}
+            </div>
+
+            {/* Contrast-Adaptive Sharpening (RCAS) */}
+            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-[#949BB0]">
+                  Crisp Detail (RCAS)
+                </span>
+                <ToggleSwitch
+                  checked={Boolean(cfg.sharpenEnabled)}
+                  onChange={(next) => patchPost({ sharpenEnabled: next }, true)}
+                  accent="#10B981"
+                  ariaLabel="Toggle RCAS Sharpening"
+                />
+              </div>
+              {Boolean(cfg.sharpenEnabled) && (
+                <SliderControl
+                  label="Sharpness"
+                  value={cfg.sharpenStrength ?? 0.35}
+                  min={0.05}
+                  max={1.0}
+                  step={0.05}
+                  display={`${Math.round((cfg.sharpenStrength ?? 0.35) * 100)}%`}
+                  accent="#10B981"
+                  onChange={(v) => patchPost({ sharpenStrength: v })}
+                />
+              )}
+            </div>
+
+            {/* Contact Shadows (SSSNode) */}
+            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-[#949BB0]">
+                  Contact Shadows (SSS)
+                </span>
+                <ToggleSwitch
+                  checked={cfg.contactShadowsEnabled ?? true}
+                  onChange={(next) => patchPost({ contactShadowsEnabled: next }, true)}
+                  accent="#8B5CF6"
+                  ariaLabel="Toggle Screen-Space Contact Shadows"
+                />
+              </div>
+              {(cfg.contactShadowsEnabled ?? true) && (
+                <SliderControl
+                  label="Contact Strength"
+                  value={cfg.contactShadowIntensity ?? 0.55}
+                  min={0.1}
+                  max={1.0}
+                  step={0.05}
+                  display={`${Math.round((cfg.contactShadowIntensity ?? 0.55) * 100)}%`}
+                  accent="#8B5CF6"
+                  onChange={(v) => patchPost({ contactShadowIntensity: v })}
+                />
+              )}
+            </div>
+
+            {/* Global Illumination Bounce (SSGINode) */}
+            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-[#949BB0]">
+                  Indirect GI (SSGI)
+                </span>
+                <ToggleSwitch
+                  checked={Boolean(cfg.ssgiEnabled)}
+                  onChange={(next) => patchPost({ ssgiEnabled: next }, true)}
+                  accent="#38BDF8"
+                  ariaLabel="Toggle Screen-Space Global Illumination"
+                />
+              </div>
+              {Boolean(cfg.ssgiEnabled) && (
+                <div className="space-y-1.5">
+                  <SliderControl
+                    label="Bounce Light"
+                    value={cfg.ssgiIntensity ?? 1.25}
+                    min={0.2}
+                    max={3.0}
+                    step={0.05}
+                    display={`${Math.round((cfg.ssgiIntensity ?? 1.25) * 100)}%`}
+                    accent="#38BDF8"
+                    onChange={(v) => patchPost({ ssgiIntensity: v })}
+                  />
+                  <SliderControl
+                    label="Bounce Radius"
+                    value={cfg.ssgiRadius ?? 6.0}
+                    min={2.0}
+                    max={14.0}
+                    step={0.5}
+                    display={`${(cfg.ssgiRadius ?? 6.0).toFixed(1)}m`}
+                    accent="#38BDF8"
+                    onChange={(v) => patchPost({ ssgiRadius: v })}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Bokeh Depth of Field (DepthOfFieldNode) */}
+            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-[#949BB0]">
+                  Bokeh Depth of Field
+                </span>
+                <ToggleSwitch
+                  checked={Boolean(cfg.dofEnabled)}
+                  onChange={(next) => patchPost({ dofEnabled: next }, true)}
+                  accent="#EC4899"
+                  ariaLabel="Toggle Bokeh Depth of Field"
+                />
+              </div>
+              {Boolean(cfg.dofEnabled) && (
+                <div className="space-y-1.5">
+                  <SliderControl
+                    label="Focus Distance"
+                    value={cfg.dofFocusDistance ?? 16}
+                    min={3}
+                    max={80}
+                    step={1}
+                    display={`${Math.round(cfg.dofFocusDistance ?? 16)}m`}
+                    accent="#EC4899"
+                    onChange={(v) => patchPost({ dofFocusDistance: v })}
+                  />
+                  <SliderControl
+                    label="Focal Range"
+                    value={cfg.dofFocalLength ?? 22}
+                    min={4}
+                    max={60}
+                    step={1}
+                    display={`${Math.round(cfg.dofFocalLength ?? 22)}m`}
+                    accent="#EC4899"
+                    onChange={(v) => patchPost({ dofFocalLength: v })}
+                  />
+                  <SliderControl
+                    label="Bokeh Scale"
+                    value={cfg.dofBokehScale ?? 2.0}
+                    min={0.5}
+                    max={4.5}
+                    step={0.1}
+                    display={`${(cfg.dofBokehScale ?? 2.0).toFixed(1)}×`}
+                    accent="#EC4899"
+                    onChange={(v) => patchPost({ dofBokehScale: v })}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* 3D Filmic LUT & Chromatic Aberration */}
+            <div className="pt-2 border-t border-slate-200/60 dark:border-white/[0.06] space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-[#949BB0]">
+                  Filmic 3D LUT
+                </span>
+                <ToggleSwitch
+                  checked={cfg.lutEnabled ?? true}
+                  onChange={(next) => patchPost({ lutEnabled: next }, true)}
+                  accent="#F59E0B"
+                  ariaLabel="Toggle 3D LUT Color Transform"
+                />
+              </div>
+              {(cfg.lutEnabled ?? true) && (
+                <SliderControl
+                  label="LUT Blend"
+                  value={cfg.lutIntensity ?? 0.36}
+                  min={0.05}
+                  max={1.0}
+                  step={0.05}
+                  display={`${Math.round((cfg.lutIntensity ?? 0.36) * 100)}%`}
+                  accent="#F59E0B"
+                  onChange={(v) => patchPost({ lutIntensity: v })}
+                />
+              )}
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-[11px] font-bold text-slate-600 dark:text-[#949BB0]">
+                  Lens Fringe (Chromatic)
+                </span>
+                <ToggleSwitch
+                  checked={Boolean(cfg.chromaticAberrationEnabled)}
+                  onChange={(next) => patchPost({ chromaticAberrationEnabled: next }, true)}
+                  accent="#F59E0B"
+                  ariaLabel="Toggle Chromatic Aberration"
+                />
+              </div>
+            </div>
           </div>
 
           {/* 3. Color Grading Section */}

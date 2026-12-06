@@ -653,6 +653,7 @@ export function createTreeBarkMaterial(
         customMat.emissive = new THREE.Color('#3B2A6E');
         customMat.emissiveIntensity = 0.22;
       }
+      customMat.userData.isTreeBark = true;
       return customMat;
     }
     customMat.dispose();
@@ -681,13 +682,15 @@ export function createTreeBarkMaterial(
 
   if (style === 'celToon' || barkStyle === 'cartoony') {
     const atlas = getTerrainTextureAtlas();
-    return new THREE.MeshToonMaterial({
+    const toonBark = new THREE.MeshToonMaterial({
       color: '#FFFFFF',
       map,
       normalMap: bumpStrength > 0.01 ? normalMap : null,
       normalScale: new THREE.Vector2(normScale * 0.85, normScale * 0.85),
       gradientMap: atlas.toonGradient,
     });
+    toonBark.userData.isTreeBark = true;
+    return toonBark;
   }
 
   const mat = new THREE.MeshStandardMaterial({
@@ -704,6 +707,7 @@ export function createTreeBarkMaterial(
     mat.emissiveIntensity = 0.22;
   }
 
+  mat.userData.isTreeBark = true;
   return mat;
 }
 
@@ -728,8 +732,8 @@ export function buildProceduralTreeBase(
   const hMult = 1 + (rand() - 0.5) * 2 * variety * 0.28;
   const tMult = 1 + (rand() - 0.5) * 2 * variety * 0.24;
 
-  const minTrunkH = species === 'conifer' ? 5.8 : 4.8;
-  const trunkHeight = Math.max(minTrunkH, config.trunkHeight) * hMult;
+  const minTrunkH = species === 'conifer' ? 3.8 : 3.0;
+  const trunkHeight = Math.max(minTrunkH, config.trunkHeight * 0.74) * hMult;
   const thick = Math.max(0.35, config.trunkThickness * tMult);
   const taper = THREE.MathUtils.clamp(config.trunkTaper ?? 0.45, 0.14, 0.88);
   const leanAmt = config.trunkLean ?? 0.28;
@@ -860,8 +864,8 @@ export function buildProceduralTreeBase(
       ? 24
       : isForest
       ? gnarl > 0.45 || trunkNoise > 0.45
-        ? 9
-        : 7
+        ? 5
+        : 6
       : gnarl > 0.45 || trunkNoise > 0.45
       ? 18
       : 13,
@@ -869,13 +873,13 @@ export function buildProceduralTreeBase(
       ? 22
       : isForest
       ? gnarl > 0.45 || trunkNoise > 0.45
-        ? 10
-        : 8
+        ? 6
+        : 5
       : gnarl > 0.45 || trunkNoise > 0.45
       ? 16
       : 12,
     rStart: rBottom,
-    rEnd: rTop,
+    rEnd: isEnterableHollow ? rTop : Math.min(rTop, 0.008),
     uvScaleU: 2.0,
     uvScaleV: 0.72,
     capEnd: true,
@@ -934,7 +938,11 @@ export function buildProceduralTreeBase(
         if (d2 < 3.5) burl += Math.exp(-d2 * 1.4) * burlAmt * 0.3;
       }
 
-      return Math.max(0.55, flare * flute + dentNoise + burl);
+      // Preserve sturdy trunk girth up through the main fork, then taper smoothly into a fine leader tip
+      const baseMod = Math.max(0.55, flare * flute + dentNoise + burl);
+      if (isEnterableHollow) return baseMod;
+      const leaderHold = t < 0.7 ? 1 + t * 0.24 : 1 + 0.7 * 0.24 * Math.max(0, 1 - (t - 0.7) / 0.3);
+      return baseMod * leaderHold;
     },
   });
   barkParts.push(trunkGeo);
@@ -950,7 +958,7 @@ export function buildProceduralTreeBase(
       buildTaperedCurveTube({
         curve: skirtCurve,
         tubularSegs: 2,
-        radialSegs: 6,
+        radialSegs: 4,
         rStart: rBottom * 1.48,
         rEnd: rBottom * 1.24,
         uvScaleU: 2.0,
@@ -985,32 +993,41 @@ export function buildProceduralTreeBase(
   const trunkLength = trunkCurve.getLength();
   const branchBaseAngle = rand() * Math.PI * 2;
 
-  const minBranchY = Math.max(3.25, trunkHeight * 0.62);
+  const minBranchY = Math.max(2.0, trunkHeight * 0.54);
+  const upperCrownCount = species !== 'conifer' && majorCount > 0 ? 2 : 0;
+  const totalBranchCount = majorCount + upperCrownCount;
 
-  for (let b = 0; b < majorCount; b++) {
-    const startFrac = THREE.MathUtils.clamp(
-      (species === 'birch' ? 0.66 : 0.68) + (b / Math.max(1, majorCount)) * 0.24 + (rand() - 0.5) * 0.06,
-      0.64,
-      0.94
-    );
+  for (let b = 0; b < totalBranchCount; b++) {
+    const isUpperCrown = b >= majorCount;
+    const upperIdx = b - majorCount;
+    const startFrac = isUpperCrown
+      ? THREE.MathUtils.clamp(0.77 + upperIdx * 0.08 + (rand() - 0.5) * 0.04, 0.74, 0.9)
+      : THREE.MathUtils.clamp(
+          (species === 'birch' ? 0.58 : 0.6) + (b / Math.max(1, majorCount)) * 0.22 + (rand() - 0.5) * 0.05,
+          0.54,
+          0.84
+        );
     const origin = trunkCurve.getPointAt(startFrac);
-    const yaw = branchBaseAngle + (b / majorCount) * Math.PI * 2 + (rand() - 0.5) * 0.42;
+    const yaw = isUpperCrown
+      ? branchBaseAngle + Math.PI * 0.45 + upperIdx * Math.PI * 0.92 + (rand() - 0.5) * 0.55
+      : branchBaseAngle + (b / majorCount) * Math.PI * 2 + (rand() - 0.5) * 0.42;
     const dirX = Math.cos(yaw);
     const dirZ = Math.sin(yaw);
 
-    const len = majorLen * (0.82 + rand() * 0.38) * (1 - (startFrac - 0.6) * 0.25);
-    const outDist = len * THREE.MathUtils.clamp(0.45 + majorSpread * 0.58, 0.25, 1.42);
-    const upDist = len * THREE.MathUtils.clamp(0.22 + majorUpward * 0.72, -0.25, 1.25);
+    const upperLenScale = isUpperCrown ? 0.64 - upperIdx * 0.1 : 1.0;
+    const len = majorLen * upperLenScale * (0.82 + rand() * 0.36) * (1 - (startFrac - 0.6) * 0.22);
+    const outDist = len * THREE.MathUtils.clamp((isUpperCrown ? 0.38 : 0.45) + majorSpread * 0.54, 0.22, 1.38);
+    const upDist = len * THREE.MathUtils.clamp((isUpperCrown ? 0.44 : 0.22) + majorUpward * 0.72, -0.25, 1.35);
     // Negative majorDroop lifts tips upward; positive majorDroop arches them downward!
     const effDroop = species === 'birch' ? majorDroop + birchDroop * 0.32 : majorDroop;
-    const droopMag = len * effDroop * 0.78;
+    const droopMag = len * effDroop * (isUpperCrown ? 0.45 : 0.78);
 
     const midBow = (rand() - 0.5) * len * (0.14 + gnarl * 0.26 + trunkNoise * 0.2);
     const sideX = -dirZ;
     const sideZ = dirX;
     const branchKinkY = (rand() - 0.5) * len * 0.22 * (gnarl * 0.5 + trunkNoise * 0.8);
 
-    const trunkRAtAnchor = THREE.MathUtils.lerp(rBottom, rTop, Math.pow(startFrac, 0.88));
+    const trunkRAtAnchor = THREE.MathUtils.lerp(rBottom, Math.min(rTop, 0.014), Math.pow(startFrac, 0.95));
     // Start slightly embedded inside trunk core so junction has zero cracks/seams
     const bp0 = origin.clone().add(new THREE.Vector3(-dirX * trunkRAtAnchor * 0.12, -0.04, -dirZ * trunkRAtAnchor * 0.12));
     const bp1 = origin.clone().add(
@@ -1035,8 +1052,11 @@ export function buildProceduralTreeBase(
     bp3.y = Math.max(minBranchY, bp3.y);
 
     const branchCurve = new THREE.CatmullRomCurve3([bp0, bp1, bp2, bp3]);
-    const brStart = Math.min(trunkRAtAnchor * 0.78, 0.155 * thick * majorThick);
-    const endRatio = THREE.MathUtils.lerp(0.86, 0.006, majorTaper);
+    const brStart = Math.min(
+      trunkRAtAnchor * (isUpperCrown ? 0.72 : 0.78),
+      (isUpperCrown ? 0.105 : 0.155) * thick * majorThick
+    );
+    const endRatio = THREE.MathUtils.lerp(0.86, 0.006, Math.max(majorTaper, isUpperCrown ? 0.88 : 0.78));
     const brEnd = Math.max(0.0018, brStart * endRatio);
 
     // Match bark texel scale & V-continuity with the trunk where the limb emerges!
@@ -1047,8 +1067,8 @@ export function buildProceduralTreeBase(
     barkParts.push(
       buildTaperedCurveTube({
         curve: branchCurve,
-        tubularSegs: isForest ? 5 : 11,
-        radialSegs: isForest ? 5 : 8,
+        tubularSegs: isForest ? 3 : 11,
+        radialSegs: isForest ? 4 : 8,
         rStart: brStart,
         rEnd: brEnd,
         uvScaleU: branchUvU,
@@ -1083,7 +1103,9 @@ export function buildProceduralTreeBase(
     // Forked fine tapered sub-branches / twigs (inheriting branch taper so twigs can taper to a point too!)
     const subCount =
       species === 'birch'
-        ? Math.max(2, Math.round(3.5 * birchTwigDensity))
+        ? Math.max(1, Math.round((isForest ? 2.0 : 3.5) * birchTwigDensity))
+        : isForest
+        ? 0
         : species === 'fantasy'
         ? 2
         : gnarl > 0.35 || majorCount >= 3
@@ -1129,8 +1151,8 @@ export function buildProceduralTreeBase(
       barkParts.push(
         buildTaperedCurveTube({
           curve: subCurve,
-          tubularSegs: isForest ? 4 : 6,
-          radialSegs: isForest ? 4 : 5,
+          tubularSegs: isForest ? 3 : 6,
+          radialSegs: isForest ? 3 : 5,
           rStart: srStart,
           rEnd: srEnd,
           uvScaleU: Math.max(0.45, branchUvU * 0.6),
@@ -1180,8 +1202,8 @@ export function buildProceduralTreeBase(
       barkParts.push(
         buildTaperedCurveTube({
           curve: new THREE.CatmullRomCurve3([cOrigin, cp1, cp2]),
-          tubularSegs: isForest ? 4 : 5,
-          radialSegs: isForest ? 4 : 5,
+          tubularSegs: isForest ? 3 : 5,
+          radialSegs: isForest ? 3 : 5,
           rStart: Math.max(0.018, rTop * 0.6),
           rEnd: Math.max(0.0018, rTop * THREE.MathUtils.lerp(0.35, 0.008, majorTaper)),
           uvScaleU: 0.65,
@@ -1271,8 +1293,8 @@ export function buildProceduralTreeBase(
       barkParts.push(
         buildTaperedCurveTube({
           curve: rootCurve,
-          tubularSegs: isForest ? 5 : 11,
-          radialSegs: isForest ? 5 : 8,
+          tubularSegs: isForest ? 3 : 11,
+          radialSegs: isForest ? 4 : 8,
           rStart: rrStart,
           rEnd: rrEnd,
           uvScaleU: rootUvU,
@@ -1292,8 +1314,8 @@ export function buildProceduralTreeBase(
         })
       );
 
-      // Occasional secondary root fork on gnarly/random trees
-      if (rootRand > 0.45 && rand() < 0.42) {
+      // Occasional secondary root fork on gnarly/random trees (skip in forest LOD to save bark tris)
+      if (!isForest && rootRand > 0.45 && rand() < 0.42) {
         const forkStart = rootCurve.getPointAt(0.45);
         const fAngle = angle + (rand() > 0.5 ? 0.52 : -0.52);
         const fReach = reach * 0.48;
@@ -1328,6 +1350,35 @@ export function buildProceduralTreeBase(
       rootSinkLocal = THREE.MathUtils.clamp(Math.min(desiredSink, maxSafeSink), 0, 0.48);
     }
     group.userData._rootCurves = builtRootCurves;
+  }
+
+  // Build sculpted decorative owl-hollow bark rim in-place and merge directly into barkParts in forest mode
+  // so regular forest trees emit 1 single merged bark mesh instead of splitting hollow rims into extra batches.
+  let bakedHollowRimIntoBark = false;
+  if (hasHollow && hollowCenterPt && isForest && !isEnterableHollow) {
+    const rimGeo = new THREE.TorusGeometry(enterCavityW, enterCavityW * 0.36, 5, 9);
+    const rimPos = rimGeo.attributes.position as THREE.BufferAttribute;
+    for (let vi = 0; vi < rimPos.count; vi++) {
+      const rx = rimPos.getX(vi);
+      const ry = rimPos.getY(vi);
+      const rz = rimPos.getZ(vi);
+      const ang = Math.atan2(ry, rx);
+      const knot =
+        1 +
+        Math.sin(ang * 5 + 0.6) * (0.06 + trunkNoise * 0.08) +
+        Math.cos(ang * 3 - 0.9) * (0.05 + gnarl * 0.07);
+      rimPos.setXYZ(vi, rx * knot, ry * 1.38 * knot, rz * 0.72);
+    }
+    rimGeo.computeVertexNormals();
+    stitchCoincidentSeamNormals(rimGeo, 0.25);
+    rimGeo.rotateY(hollowYawAngle);
+    rimGeo.translate(
+      hollowCenterPt.x + Math.sin(hollowYawAngle) * hollowTrunkR * 0.84,
+      hollowCenterPt.y,
+      hollowCenterPt.z + Math.cos(hollowYawAngle) * hollowTrunkR * 0.84
+    );
+    barkParts.push(rimGeo);
+    bakedHollowRimIntoBark = true;
   }
 
   // Merge all bark geometry (trunk + major branches + twigs + roots) into 1 crisp mesh,
@@ -1387,33 +1438,35 @@ export function buildProceduralTreeBase(
     );
     hollowGroup.rotation.y = hAngle;
 
-    // Raised knotty healed bark lip framing the owl hollow doorway
-    const rimGeo = new THREE.TorusGeometry(
-      cavityW,
-      cavityW * (isEnterableHollow ? 0.32 : 0.36),
-      isForest ? 6 : isEnterableHollow ? 12 : 9,
-      isForest ? 12 : isEnterableHollow ? 24 : 18
-    );
-    // Sculpt organic gnarly knot waves around the doorway arch lip!
-    const rimPos = rimGeo.attributes.position as THREE.BufferAttribute;
-    for (let vi = 0; vi < rimPos.count; vi++) {
-      const rx = rimPos.getX(vi);
-      const ry = rimPos.getY(vi);
-      const rz = rimPos.getZ(vi);
-      const ang = Math.atan2(ry, rx);
-      const knot =
-        1 +
-        Math.sin(ang * 5 + 0.6) * (0.06 + trunkNoise * 0.08) +
-        Math.cos(ang * 3 - 0.9) * (0.05 + gnarl * 0.07);
-      rimPos.setXYZ(vi, rx * knot, ry * 1.38 * knot, rz * (isEnterableHollow ? 1.12 : 0.72));
+    if (!bakedHollowRimIntoBark) {
+      // Raised knotty healed bark lip framing the owl hollow doorway
+      const rimGeo = new THREE.TorusGeometry(
+        cavityW,
+        cavityW * (isEnterableHollow ? 0.32 : 0.36),
+        isForest ? 5 : isEnterableHollow ? 12 : 9,
+        isForest ? 9 : isEnterableHollow ? 24 : 18
+      );
+      // Sculpt organic gnarly knot waves around the doorway arch lip!
+      const rimPos = rimGeo.attributes.position as THREE.BufferAttribute;
+      for (let vi = 0; vi < rimPos.count; vi++) {
+        const rx = rimPos.getX(vi);
+        const ry = rimPos.getY(vi);
+        const rz = rimPos.getZ(vi);
+        const ang = Math.atan2(ry, rx);
+        const knot =
+          1 +
+          Math.sin(ang * 5 + 0.6) * (0.06 + trunkNoise * 0.08) +
+          Math.cos(ang * 3 - 0.9) * (0.05 + gnarl * 0.07);
+        rimPos.setXYZ(vi, rx * knot, ry * 1.38 * knot, rz * (isEnterableHollow ? 1.12 : 0.72));
+      }
+      rimGeo.computeVertexNormals();
+      stitchCoincidentSeamNormals(rimGeo, 0.25);
+      const rimMesh = new THREE.Mesh(rimGeo, barkMat);
+      rimMesh.castShadow = !isForest;
+      rimMesh.receiveShadow = true;
+      rimMesh.userData.paintPart = 'branches';
+      hollowGroup.add(rimMesh);
     }
-    rimGeo.computeVertexNormals();
-    stitchCoincidentSeamNormals(rimGeo, 0.25);
-    const rimMesh = new THREE.Mesh(rimGeo, barkMat);
-    rimMesh.castShadow = !isForest;
-    rimMesh.receiveShadow = true;
-    rimMesh.userData.paintPart = 'branches';
-    hollowGroup.add(rimMesh);
 
     if (isEnterableHollow) {
       // SPECIAL OPT-IN ENTERABLE OWL DEN CHAMBER:
@@ -1526,7 +1579,7 @@ export function buildProceduralTreeBase(
       };
     } else {
       // Standard lightweight decorative owl hollow for regular forest trees
-      const innerGeo = new THREE.SphereGeometry(cavityW * 0.92, isForest ? 8 : 12, isForest ? 6 : 10);
+      const innerGeo = new THREE.SphereGeometry(cavityW * 0.92, isForest ? 6 : 12, isForest ? 4 : 10);
       innerGeo.scale(0.95, 1.32, 0.38);
       const innerMat = new THREE.MeshStandardMaterial({
         color: '#120B07',

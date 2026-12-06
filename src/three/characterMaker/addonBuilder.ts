@@ -168,13 +168,13 @@ export function buildClassicGlassesGroup(
     bevelEnabled: true,
     bevelThickness: Math.min(0.0014, frameDepth * 0.36),
     bevelSize: Math.min(0.0011, rimT * 0.2),
-    bevelSegments: 3,
-    curveSegments: 16,
+    bevelSegments: 1,
+    curveSegments: 5,
   });
   frameGeo.translate(0, 0, -frameDepth * 0.5);
   const frameMesh = new THREE.Mesh(frameGeo, frameMat);
   frameMesh.name = 'ClassicGlasses_Frame';
-  frameMesh.castShadow = true;
+  frameMesh.castShadow = false;
   frameMesh.receiveShadow = true;
   ew.add(frameMesh);
 
@@ -200,7 +200,7 @@ export function buildClassicGlassesGroup(
   const pinW = rimT * 1.15;
   const pinH = Math.max(0.0014, rimT * 0.26);
   const pinD = 0.0016;
-  const nosePadGeo = new THREE.CapsuleGeometry(rimT * 0.26, rimT * 0.95, 4, 8);
+  const nosePadGeo = new THREE.CapsuleGeometry(rimT * 0.26, rimT * 0.95, 2, 5);
   const padY = lensTopY * 0.20;
   const padX = Math.max(0.006, keyholePinchX - rimT * 0.12);
 
@@ -236,10 +236,10 @@ export function buildClassicGlassesGroup(
       new THREE.Vector3(s * (templeFlareX - 0.006), lugMidY - 0.012, -0.145),
       new THREE.Vector3(s * (templeFlareX - 0.014), lugMidY - 0.038, -0.168),
     ]);
-    const armGeo = new THREE.TubeGeometry(armCurve, 20, armR, 8, false);
+    const armGeo = new THREE.TubeGeometry(armCurve, 10, armR, 5, false);
     const armMesh = new THREE.Mesh(armGeo, frameMat);
     armMesh.name = s > 0 ? 'ClassicGlasses_TempleArmL' : 'ClassicGlasses_TempleArmR';
-    armMesh.castShadow = true;
+    armMesh.castShadow = false;
     ew.add(armMesh);
 
     // Matte ear-tip sleeve hugging the rear downward curve behind the ear
@@ -248,8 +248,9 @@ export function buildClassicGlassesGroup(
       new THREE.Vector3(s * (templeFlareX - 0.006), lugMidY - 0.013, -0.147),
       new THREE.Vector3(s * (templeFlareX - 0.015), lugMidY - 0.040, -0.170),
     ]);
-    const tipMesh = new THREE.Mesh(new THREE.TubeGeometry(tipCurve, 10, armR * 1.18, 8, false), gripMat);
+    const tipMesh = new THREE.Mesh(new THREE.TubeGeometry(tipCurve, 6, armR * 1.18, 5, false), gripMat);
     tipMesh.name = s > 0 ? 'ClassicGlasses_EarTipL' : 'ClassicGlasses_EarTipR';
+    tipMesh.castShadow = false;
     ew.add(tipMesh);
   });
 
@@ -308,29 +309,29 @@ export function buildLayeredAddons(
     if (addons.eyewear === 'roundGlasses' || addons.eyewear === 'goggles') {
       const tubeR = addons.eyewear === 'goggles' ? rad * 0.28 : 0.0055;
       ([-1, 1] as const).forEach((s) => {
-        const ring = new THREE.Mesh(new THREE.TorusGeometry(rad, tubeR, 10, 22), frameMat);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(rad, tubeR, 6, 14), frameMat);
         ring.position.x = s * sp;
-        const lens = new THREE.Mesh(new THREE.CircleGeometry(rad * 0.94, 18), lensMat);
+        const lens = new THREE.Mesh(new THREE.CircleGeometry(rad * 0.94, 12), lensMat);
         lens.position.set(s * sp, 0, 0.002);
         ew.add(ring, lens);
       });
-      const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, Math.max(0.01, (sp - rad) * 2.1), 8), frameMat);
+      const bridge = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, Math.max(0.01, (sp - rad) * 2.1), 6), frameMat);
       bridge.rotation.z = Math.PI * 0.5;
       ew.add(bridge);
     } else if (addons.eyewear === 'cyberVisor') {
-      const visorGeo = new THREE.CylinderGeometry(sp * 1.65, sp * 1.65, rad * 1.45, 24, 1, true, -0.78, 1.56);
+      const visorGeo = new THREE.CylinderGeometry(sp * 1.65, sp * 1.65, rad * 1.45, 14, 1, true, -0.78, 1.56);
       const visor = new THREE.Mesh(visorGeo, lensMat);
       visor.position.z = -sp * 1.52;
       const topTrim = new THREE.Mesh(
-        new THREE.CylinderGeometry(sp * 1.68, sp * 1.68, 0.012, 24, 1, true, -0.82, 1.64),
+        new THREE.CylinderGeometry(sp * 1.68, sp * 1.68, 0.012, 14, 1, true, -0.82, 1.64),
         frameMat
       );
       topTrim.position.set(0, rad * 0.72, -sp * 1.52);
       ew.add(visor, topTrim);
     } else if (addons.eyewear === 'monocle') {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(rad * 1.05, 0.0055, 10, 22), frameMat);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(rad * 1.05, 0.0055, 6, 14), frameMat);
       ring.position.x = sp;
-      const lens = new THREE.Mesh(new THREE.CircleGeometry(rad * 0.98, 18), lensMat);
+      const lens = new THREE.Mesh(new THREE.CircleGeometry(rad * 0.98, 12), lensMat);
       lens.position.set(sp, 0, 0.002);
       ew.add(ring, lens);
     }

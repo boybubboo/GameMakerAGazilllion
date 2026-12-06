@@ -902,6 +902,59 @@ class MakerAudioEngine {
     }, config.tempoMs);
   }
 
+  public playThunderclap(intensity = 0.85) {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      const clamped = Math.max(0.2, Math.min(1.25, intensity));
+      const dur = 2.9 + Math.random() * 1.4;
+      const sampleCount = Math.floor(ctx.sampleRate * dur);
+      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      // Brown/pink low-rumble noise with rolling thunder secondary peaks
+      let last = 0;
+      const p1 = 0.08 + Math.random() * 0.08;
+      const p2 = 0.32 + Math.random() * 0.16;
+      const p3 = 0.58 + Math.random() * 0.15;
+      for (let i = 0; i < sampleCount; i++) {
+        const t = i / sampleCount;
+        const white = Math.random() * 2 - 1;
+        last = (last + 0.035 * white) / 1.035;
+        const crack = Math.exp(-Math.pow((t - 0.025) / 0.035, 2)) * 1.45;
+        const roll1 = Math.exp(-Math.pow((t - p1) / 0.12, 2)) * 1.0;
+        const roll2 = Math.exp(-Math.pow((t - p2) / 0.17, 2)) * 0.72;
+        const roll3 = Math.exp(-Math.pow((t - p3) / 0.22, 2)) * 0.42;
+        const fade = Math.pow(Math.max(0, 1 - t), 1.35);
+        data[i] = (last * 3.4 + white * 0.14 * crack) * (crack + roll1 + roll2 + roll3) * fade;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(520, now);
+      lowpass.frequency.exponentialRampToValueAtTime(115, now + dur * 0.78);
+      lowpass.Q.value = 1.2;
+
+      const gain = ctx.createGain();
+      const peak = 0.22 * clamped;
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.055);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + dur);
+
+      src.connect(lowpass);
+      lowpass.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + dur + 0.05);
+    } catch {
+      // Ignore Web Audio errors when autoplay is blocked
+    }
+  }
+
   public unlock() {
     this.ensureContext();
   }

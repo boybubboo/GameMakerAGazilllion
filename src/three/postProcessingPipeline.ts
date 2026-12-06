@@ -8,6 +8,8 @@ import {
   atan,
   clamp,
   cos,
+  compute,
+  convertToTexture,
   dot,
   exp,
   float,
@@ -33,8 +35,10 @@ import {
   screenCoordinate,
   screenUV,
   select,
+  sin,
   smoothstep,
   step,
+  texture3D,
   uniform,
   vec2,
   vec3,
@@ -45,6 +49,16 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ssr } from 'three/addons/tsl/display/SSRNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { traa } from 'three/addons/tsl/display/TRAANode.js';
+import { taau } from 'three/addons/tsl/display/TAAUNode.js';
+import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
+import { sss } from 'three/addons/tsl/display/SSSNode.js';
+import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
+import { lut3D } from 'three/addons/tsl/display/Lut3DNode.js';
+import { sharpen } from 'three/addons/tsl/display/SharpenNode.js';
+import { chromaticAberration } from 'three/addons/tsl/display/ChromaticAberrationNode.js';
+import { bilateralBlur } from 'three/addons/tsl/display/BilateralBlurNode.js';
+import { boxBlur } from 'three/addons/tsl/display/boxBlur.js';
 import { resolvePostProcessingConfig } from '../data/postProcessingPresets';
 import type { PostProcessingConfig } from '../types/maker';
 import { isIOSDevice } from './webglUtils';
@@ -66,12 +80,59 @@ export interface VolumetricFogRenderConfig {
 export interface PostProcessingRenderContext {
   config?: PostProcessingConfig;
   volumetricFog?: VolumetricFogRenderConfig;
+  sunLight?: THREE.DirectionalLight;
+  waterLevel?: number;
+  dofFocusOverride?: number;
   sunPosition: THREE.Vector3;
   sunColor: THREE.Color;
   sunIntensity?: number;
   isDungeon?: boolean;
   dt: number;
   elapsedTime: number;
+}
+
+function createProceduralLut3DTexture(size = 16): THREE.Data3DTexture {
+  const data = new Uint8Array(size * size * size * 4);
+  let idx = 0;
+  for (let b = 0; b < size; b++) {
+    const fb = b / (size - 1);
+    for (let g = 0; g < size; g++) {
+      const fg = g / (size - 1);
+      for (let r = 0; r < size; r++) {
+        const fr = r / (size - 1);
+        const luma = 0.2126 * fr + 0.7152 * fg + 0.0722 * fb;
+        // Filmic S-curve contrast + warm sunlit highlights + cool cerulean shadows
+        const sR = fr * fr * (3 - 2 * fr);
+        const sG = fg * fg * (3 - 2 * fg);
+        const sB = fb * fb * (3 - 2 * fb);
+        let nr = fr * 0.72 + sR * 0.28;
+        let ng = fg * 0.75 + sG * 0.25;
+        let nb = fb * 0.72 + sB * 0.28;
+
+        const shadowW = Math.max(0, 1 - luma * 1.9);
+        const highW = Math.max(0, (luma - 0.45) * 1.65);
+        nr = Math.min(1, Math.max(0, nr - 0.025 * shadowW + 0.045 * highW));
+        ng = Math.min(1, Math.max(0, ng + 0.01 * shadowW + 0.02 * highW));
+        nb = Math.min(1, Math.max(0, nb + 0.048 * shadowW - 0.032 * highW));
+
+        data[idx++] = Math.round(nr * 255);
+        data[idx++] = Math.round(ng * 255);
+        data[idx++] = Math.round(nb * 255);
+        data[idx++] = 255;
+      }
+    }
+  }
+  const tex = new THREE.Data3DTexture(data, size, size, size);
+  tex.format = THREE.RGBAFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.wrapR = THREE.ClampToEdgeWrapping;
+  tex.unpackAlignment = 1;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**
@@ -88,10 +149,41 @@ type TraaPassLike = ReturnType<typeof traa> & {
   dispose: () => void;
 };
 
+type ResizablePassLike = {
+  setSize: (width: number, height: number) => void;
+  dispose: () => void;
+  getTextureNode?: () => unknown;
+};
+
+type PipelineBuiltFlags = {
+  enableBloom: boolean;
+  enableSsr: boolean;
+  enableGtao: boolean;
+  enableTraa: boolean;
+  enableTaau: boolean;
+  enableFsr1: boolean;
+  renderScale: number;
+  enableSsgi: boolean;
+  enableSss: boolean;
+  enableDof: boolean;
+  enableLut: boolean;
+  enableSharpen: boolean;
+  enableCa: boolean;
+  sunLight: THREE.DirectionalLight | null;
+};
+
 export class PostProcessingPipeline {
   private static ssrGloballyUnsupported = false;
   private static gtaoGloballyUnsupported = false;
   private static traaGloballyUnsupported = false;
+  private static taauGloballyUnsupported = false;
+  private static fsr1GloballyUnsupported = false;
+  private static ssgiGloballyUnsupported = false;
+  private static sssGloballyUnsupported = false;
+  private static dofGloballyUnsupported = false;
+  private static lutGloballyUnsupported = false;
+  private static sharpenGloballyUnsupported = false;
+  private static caGloballyUnsupported = false;
 
   private readonly renderer: WebGPURenderer;
   private readonly scene: THREE.Scene;
@@ -104,13 +196,43 @@ export class PostProcessingPipeline {
   private ssrPass: ReturnType<typeof ssr> | null = null;
   private gtaoPass: ReturnType<typeof ao> | null = null;
   private traaPass: TraaPassLike | null = null;
+  private taauPass: ReturnType<typeof taau> | null = null;
+  private fsr1Pass: ResizablePassLike | null = null;
+  private ssgiPass: (ReturnType<typeof ssgi> & ResizablePassLike) | null = null;
+  private giBlurPass: ResizablePassLike | null = null;
+  private sssPass: ResizablePassLike | null = null;
+  private dofPass: ResizablePassLike | null = null;
+  private sharpenPass: ReturnType<typeof sharpen> | null = null;
+  private lutDataTexture: THREE.Data3DTexture;
+
   private bloomBuilt = false;
   private ssrBuilt = false;
   private gtaoBuilt = false;
   private traaBuilt = false;
+  private taauBuilt = false;
+  private fsr1Built = false;
+  private ssgiBuilt = false;
+  private sssBuilt = false;
+  private dofBuilt = false;
+  private lutBuilt = false;
+  private sharpenBuilt = false;
+  private caBuilt = false;
+  private builtRenderScale = 1.0;
+  private builtSunLight: THREE.DirectionalLight | null = null;
+
   private ssrFailed = PostProcessingPipeline.ssrGloballyUnsupported;
   private gtaoFailed = PostProcessingPipeline.gtaoGloballyUnsupported;
   private traaFailed = PostProcessingPipeline.traaGloballyUnsupported;
+  private taauFailed = PostProcessingPipeline.taauGloballyUnsupported;
+  private fsr1Failed = PostProcessingPipeline.fsr1GloballyUnsupported;
+  private ssgiFailed = PostProcessingPipeline.ssgiGloballyUnsupported;
+  private sssFailed = PostProcessingPipeline.sssGloballyUnsupported;
+  private dofFailed = PostProcessingPipeline.dofGloballyUnsupported;
+  private lutFailed = PostProcessingPipeline.lutGloballyUnsupported;
+  private sharpenFailed = PostProcessingPipeline.sharpenGloballyUnsupported;
+  private caFailed = PostProcessingPipeline.caGloballyUnsupported;
+  private pipelineFailed = false;
+
   private disposed = false;
   private activeCompileCount = 0;
   private compileQueue: Promise<void> = Promise.resolve();
@@ -130,6 +252,16 @@ export class PostProcessingPipeline {
   private readonly uSsrMaxRoughness = uniform(0.55);
   private readonly uToneMappingMode = uniform(1.0); // 1.0 = AgX, 0.0 = ACES Filmic
   private readonly uGtaoStrength = uniform(0.0);
+  private readonly uSsgiStrength = uniform(0.0);
+  private readonly uSssStrength = uniform(0.0);
+  private readonly uSharpenAmount = uniform(1.0); // FSR1/RCAS: 0 = max, 2 = none
+  private readonly uDofFocus = uniform(18.0);
+  private readonly uDofFocalLength = uniform(24.0);
+  private readonly uDofBokehScale = uniform(3.5);
+  private readonly uLutIntensity = uniform(0.65);
+  private readonly uCaStrength = uniform(0.0);
+  private readonly uUnderwaterBlend = uniform(0.0);
+  private readonly uUnderwaterDepth = uniform(0.0);
   private readonly uGodRaysEnabled = uniform(0.0);
   private readonly uGodRaysIntensity = uniform(0.52);
 
@@ -192,9 +324,38 @@ export class PostProcessingPipeline {
     this.isSoftwareGl = isSoftwareGl;
     this.width = Math.max(1, Math.floor(width));
     this.height = Math.max(1, Math.floor(height));
+    this.lutDataTexture = createProceduralLut3DTexture(16);
   }
 
   private disposePipelineNodes(): void {
+    if (this.sharpenPass) {
+      this.sharpenPass.dispose();
+      this.sharpenPass = null;
+    }
+    if (this.dofPass) {
+      this.dofPass.dispose();
+      this.dofPass = null;
+    }
+    if (this.sssPass) {
+      this.sssPass.dispose();
+      this.sssPass = null;
+    }
+    if (this.giBlurPass) {
+      this.giBlurPass.dispose();
+      this.giBlurPass = null;
+    }
+    if (this.ssgiPass) {
+      this.ssgiPass.dispose();
+      this.ssgiPass = null;
+    }
+    if (this.fsr1Pass) {
+      this.fsr1Pass.dispose();
+      this.fsr1Pass = null;
+    }
+    if (this.taauPass) {
+      this.taauPass.dispose();
+      this.taauPass = null;
+    }
     if (this.traaPass) {
       this.traaPass.dispose();
       this.traaPass = null;
@@ -223,14 +384,35 @@ export class PostProcessingPipeline {
     this.ssrBuilt = false;
     this.gtaoBuilt = false;
     this.traaBuilt = false;
+    this.taauBuilt = false;
+    this.fsr1Built = false;
+    this.ssgiBuilt = false;
+    this.sssBuilt = false;
+    this.dofBuilt = false;
+    this.lutBuilt = false;
+    this.sharpenBuilt = false;
+    this.caBuilt = false;
+    this.builtRenderScale = 1.0;
+    this.builtSunLight = null;
   }
 
-  private initPipeline(
-    enableBloom: boolean,
-    enableSsr: boolean,
-    enableGtao: boolean,
-    enableTraa: boolean
-  ): void {
+  private initPipeline(flags: PipelineBuiltFlags): void {
+    const {
+      enableBloom,
+      enableSsr,
+      enableGtao,
+      enableTraa,
+      enableTaau,
+      enableFsr1,
+      renderScale,
+      enableSsgi,
+      enableSss,
+      enableDof,
+      enableLut,
+      enableSharpen,
+      enableCa,
+      sunLight,
+    } = flags;
     this.disposePipelineNodes();
 
     const pipeline = new RenderPipeline(this.renderer);
@@ -238,15 +420,22 @@ export class PostProcessingPipeline {
     pipeline.outputColorTransform = false;
 
     const scenePass = pass(this.scene, this.camera);
+    if (renderScale < 0.999) {
+      scenePass.setResolutionScale(renderScale);
+    }
     const uSsrMaxRoughness = this.uSsrMaxRoughness;
 
-    if (enableSsr || enableTraa) {
+    const needNormals = enableSsr || enableSsgi;
+    const needVelocity = enableTraa || enableTaau;
+    if (needNormals || needVelocity) {
       const mrtTargets: Record<string, any> = { output };
-      if (enableSsr) {
+      if (needNormals) {
         mrtTargets.normal = normalView;
+      }
+      if (enableSsr) {
         mrtTargets.metalrough = vec2(metalness, roughness);
       }
-      if (enableTraa) {
+      if (needVelocity) {
         mrtTargets.velocity = velocity;
       }
       scenePass.setMRT(mrt(mrtTargets));
@@ -257,9 +446,8 @@ export class PostProcessingPipeline {
 
     let ssrPass: ReturnType<typeof ssr> | null = null;
     let scenePassMetalRough: ReturnType<typeof scenePass.getTextureNode> | null = null;
-    let scenePassNormal: ReturnType<typeof scenePass.getTextureNode> | null = null;
+    const scenePassNormal = needNormals ? scenePass.getTextureNode('normal') : null;
     if (enableSsr) {
-      scenePassNormal = scenePass.getTextureNode('normal');
       scenePassMetalRough = scenePass.getTextureNode('metalrough');
       const pbrSurfaceMask = smoothstep(0.015, 0.05, scenePassMetalRough.g);
       const dielectricGloss = smoothstep(
@@ -290,10 +478,18 @@ export class PostProcessingPipeline {
       ssrPass.intensity.value = 0.65;
     }
 
-    // Opt-in Temporal Reprojection Anti-Aliasing (TRAA): requires velocity MRT & samples = 0
+    // Opt-in Temporal Anti-Aliasing & Spatial Upscaling (TAAU > TRAA > FSR1 > native)
     let traaPass: TraaPassLike | null = null;
+    let taauPass: ReturnType<typeof taau> | null = null;
+    let fsr1Pass: ResizablePassLike | null = null;
     let beautyColorTex: ReturnType<typeof scenePass.getTextureNode> = sceneColorTex;
-    if (enableTraa) {
+    if (enableTaau) {
+      const sceneVelocityTex = scenePass.getTextureNode('velocity');
+      taauPass = taau(sceneColorTex, sceneDepthTex, sceneVelocityTex, this.camera);
+      beautyColorTex = taauPass.getTextureNode() as unknown as ReturnType<
+        typeof scenePass.getTextureNode
+      >;
+    } else if (enableTraa) {
       const sceneVelocityTex = scenePass.getTextureNode('velocity');
       traaPass = traa(
         sceneColorTex,
@@ -304,9 +500,15 @@ export class PostProcessingPipeline {
       beautyColorTex = traaPass.getTextureNode() as unknown as ReturnType<
         typeof scenePass.getTextureNode
       >;
+    } else if (enableFsr1) {
+      const fsrRaw = fsr1(sceneColorTex, this.uSharpenAmount, false) as unknown as ResizablePassLike;
+      fsr1Pass = fsrRaw;
+      beautyColorTex = (fsrRaw.getTextureNode ? fsrRaw.getTextureNode() : fsrRaw) as unknown as ReturnType<
+        typeof scenePass.getTextureNode
+      >;
     }
 
-    // Half-res Ground-Truth Ambient Occlusion (reuses MRT normal if SSR active, else reconstructs from depth!)
+    // Half-res Ground-Truth Ambient Occlusion
     let gtaoPass: ReturnType<typeof ao> | null = null;
     let gtaoTex: ReturnType<ReturnType<typeof ao>['getTextureNode']> | null = null;
     if (enableGtao) {
@@ -315,12 +517,55 @@ export class PostProcessingPipeline {
         (scenePassNormal as unknown as Parameters<typeof ao>[1]) ?? null,
         this.camera
       );
-      gtaoPass.resolutionScale = 0.4;
-      gtaoPass.samples.value = 3;
+      gtaoPass.resolutionScale = 0.35;
+      gtaoPass.samples.value = 2;
       gtaoPass.radius.value = 0.85;
       gtaoPass.thickness.value = 1.0;
       gtaoPass.scale.value = 1.05;
       gtaoTex = gtaoPass.getTextureNode();
+    }
+
+    // Half-res Screen-Space Global Illumination (SSGI + bilateral blur)
+    let ssgiPass: (ReturnType<typeof ssgi> & ResizablePassLike) | null = null;
+    let giBlurPass: ResizablePassLike | null = null;
+    let ssgiGiTex: any = null;
+    let ssgiAoTex: any = null;
+    if (enableSsgi) {
+      const rawSsgi = ssgi(
+        sceneColorTex,
+        sceneDepthTex,
+        scenePassNormal as unknown as Parameters<typeof ssgi>[2],
+        this.camera as THREE.PerspectiveCamera
+      );
+      rawSsgi.resolutionScale = 0.5;
+      rawSsgi.sliceCount.value = 1;
+      rawSsgi.stepCount.value = 10;
+      rawSsgi.useTemporalFiltering = enableTraa || enableTaau;
+      const rawGiBlur = bilateralBlur(
+        rawSsgi.getGINode() as unknown as Parameters<typeof bilateralBlur>[0],
+        undefined,
+        3,
+        0.14
+      ) as ReturnType<typeof bilateralBlur> & { resolutionScale?: number } & ResizablePassLike;
+      rawGiBlur.resolutionScale = 0.5;
+      ssgiPass = rawSsgi as unknown as ReturnType<typeof ssgi> & ResizablePassLike;
+      giBlurPass = rawGiBlur as unknown as ResizablePassLike;
+      ssgiGiTex = rawGiBlur;
+      ssgiAoTex = rawSsgi.getAONode();
+    }
+
+    // Half-res Screen-Space Contact Shadows (SSS + gentle boxBlur)
+    let sssPass: ResizablePassLike | null = null;
+    let sssSoftNode: any = null;
+    if (enableSss && sunLight) {
+      const rawSss = sss(sceneDepthTex, this.camera, sunLight);
+      rawSss.resolutionScale = 0.5;
+      rawSss.maxDistance.value = 0.48;
+      rawSss.thickness.value = 0.025;
+      rawSss.quality.value = 0.45;
+      rawSss.shadowIntensity.value = 1.0;
+      sssPass = rawSss as unknown as ResizablePassLike;
+      sssSoftNode = boxBlur(rawSss.getTextureNode(), { size: int(1), separation: int(1) });
     }
 
     const bloomPass = enableBloom ? bloom(beautyColorTex, 0.48, 0.55, 0.72) : null;
@@ -335,6 +580,10 @@ export class PostProcessingPipeline {
     const uBloomEnabled = this.uBloomEnabled;
     const uToneMappingMode = this.uToneMappingMode;
     const uGtaoStrength = this.uGtaoStrength;
+    const uSsgiStrength = this.uSsgiStrength;
+    const uSssStrength = this.uSssStrength;
+    const uUnderwaterBlend = this.uUnderwaterBlend;
+    const uUnderwaterDepth = this.uUnderwaterDepth;
     const uGodRaysEnabled = this.uGodRaysEnabled;
     const uGodRaysIntensity = this.uGodRaysIntensity;
     const uFlareEnabled = this.uFlareEnabled;
@@ -446,7 +695,10 @@ export class PostProcessingPipeline {
       const baseTexel = beautyColorTex.sample(uvCoord);
       const col = baseTexel.rgb.toVar();
 
-      // 0a. Ground-Truth Ambient Occlusion (lightweight 3-tap diagonal filter)
+      // 0a. Ground-Truth Ambient Occlusion + Screen-Space Contact Shadows + SSGI Indirect Bounce
+      const centerDepth = sceneDepthTex.sample(uvCoord).r;
+      const skyProtect = smoothstep(0.9992, 0.996, centerDepth);
+
       if (gtaoTex) {
         If(uGtaoStrength.greaterThan(0.001), () => {
           const stepUv = vec2(0.0022, 0.0028);
@@ -454,13 +706,31 @@ export class PostProcessingPipeline {
           const ao1 = gtaoTex.sample(clamp(uvCoord.sub(stepUv), vec2(0.001), vec2(0.999))).r;
           const ao2 = gtaoTex.sample(clamp(uvCoord.add(stepUv), vec2(0.001), vec2(0.999))).r;
           const aoSmooth = clamp(aoC.mul(0.5).add(ao1.add(ao2).mul(0.25)), 0.0, 1.0);
-          // Protect sky background pixels (depth ~ 1.0) so sky never darkens
-          const centerDepth = sceneDepthTex.sample(uvCoord).r;
-          const skyProtect = smoothstep(0.9992, 0.996, centerDepth);
           const aoFactor = mix(float(1.0), aoSmooth, clamp(uGtaoStrength, 0.0, 1.6).mul(skyProtect));
-          // Slightly cool-tinted crevice shadows instead of muddy black
           const aoTint = mix(vec3(0.76, 0.82, 0.94), vec3(1.0), aoFactor);
           col.mulAssign(mix(vec3(aoFactor), aoTint.mul(aoFactor), 0.35));
+        });
+      }
+
+      if (sssSoftNode) {
+        If(uSssStrength.greaterThan(0.001), () => {
+          const rawSss = sssSoftNode.r;
+          const contactShadow = select(
+            rawSss.greaterThanEqual(0.0),
+            clamp(rawSss, float(0.0), float(1.0)),
+            float(1.0)
+          );
+          const csFactor = mix(float(1.0), contactShadow, clamp(uSssStrength, 0.0, 1.0).mul(skyProtect));
+          col.mulAssign(mix(vec3(0.74, 0.78, 0.86), vec3(1.0), csFactor));
+        });
+      }
+
+      if (ssgiGiTex && ssgiAoTex) {
+        If(uSsgiStrength.greaterThan(0.001), () => {
+          const giCol = max(vec3(0.0), ssgiGiTex.sample(uvCoord).rgb);
+          const giAo = clamp(ssgiAoTex.sample(uvCoord).r, float(0.25), float(1.0));
+          col.mulAssign(mix(float(1.0), giAo, clamp(uSsgiStrength.mul(0.45), 0.0, 0.65).mul(skyProtect)));
+          col.addAssign(min(giCol, vec3(2.2)).mul(uSsgiStrength).mul(0.62).mul(skyProtect));
         });
       }
 
@@ -593,19 +863,37 @@ export class PostProcessingPipeline {
           col.assign(col.mul(transmittance).add(fogAccum));
         });
 
-        // Blue, hazy distant layers: painterly Rayleigh blue aerial perspective across mid & far ridges
+        // Subtle painterly Rayleigh blue aerial perspective: gently lowers contrast on far mountains
+        // while keeping craggy rock crevices, strata, snow ribs, and distant alpine trees clearly readable
         If(isSky.not(), () => {
-          const midLayerHaze = smoothstep(float(48.0), float(145.0), hitDist).mul(0.24);
-          const farLayerHaze = smoothstep(float(125.0), float(340.0), hitDist).mul(0.38);
-          const ridgeBand = smoothstep(float(-2.0), float(28.0), hitWorld.y);
+          const midLayerHaze = smoothstep(float(78.0), float(220.0), hitDist).mul(0.11);
+          const farLayerHaze = smoothstep(float(185.0), float(460.0), hitDist).mul(0.19);
+          const ridgeBand = smoothstep(float(-2.0), float(34.0), hitWorld.y);
           const blueHazeTone = mix(
-            vec3(0.46, 0.66, 0.92),
-            mix(uVolFogColor, vec3(0.56, 0.76, 0.98), 0.62),
+            vec3(0.36, 0.54, 0.8),
+            mix(uVolFogColor, vec3(0.46, 0.66, 0.88), 0.68),
             ridgeBand
           );
-          const totalBlueHaze = clamp(midLayerHaze.add(farLayerHaze), 0.0, 0.58);
+          const totalBlueHaze = clamp(midLayerHaze.add(farLayerHaze), 0.0, 0.28);
           col.assign(mix(col, blueHazeTone, totalBlueHaze));
         });
+      });
+
+      // 0c-2. Underwater camera immersion post: Beer-Lambert absorption, Snell's window & god-ray scatter
+      If(uUnderwaterBlend.greaterThan(0.001), () => {
+        const uwView = getViewPosition(uvCoord, select(isBackgroundDepth(centerDepth), float(0.92), centerDepth), uCamProjInv);
+        const uwDist = clamp(length(uwView), float(0.2), float(48.0));
+        const absCoeff = vec3(0.28, 0.085, 0.045);
+        const uwTrans = exp(absCoeff.mul(uwDist.negate()));
+        const deepWaterScatter = mix(vec3(0.02, 0.24, 0.34), vec3(0.01, 0.11, 0.22), clamp(uUnderwaterDepth.mul(0.14), 0.0, 1.0));
+        const causticWave = sin(uvCoord.x.mul(18.0).add(uTime.mul(1.7)))
+          .mul(cos(uvCoord.y.mul(14.0).sub(uTime.mul(1.3))))
+          .mul(0.5)
+          .add(0.5);
+        const snellWindow = float(1.0).sub(smoothstep(0.18, 0.72, uvCoord.y)).mul(0.24);
+        const uwCol = col.mul(uwTrans).add(deepWaterScatter.mul(float(1.0).sub(uwTrans)))
+          .add(vec3(0.16, 0.48, 0.56).mul(causticWave.mul(0.09).add(snellWindow)));
+        col.assign(mix(col, uwCol, clamp(uUnderwaterBlend, 0.0, 1.0)));
       });
 
       // 0d. Depth-Occluded Volumetric Sun Shafts (6-tap gentle-dithered radial scatter toward sun)
@@ -799,18 +1087,67 @@ export class PostProcessingPipeline {
       return vec4(col, baseTexel.a);
     })();
 
-    // Output directly to screen without an extra full-resolution RTT FXAA pass
-    pipeline.outputNode = finalOutputNode;
+    let postNode: any = finalOutputNode;
+    let dofPass: ResizablePassLike | null = null;
+    if (enableDof) {
+      postNode = convertToTexture(postNode);
+      const rawDof = dof(
+        postNode,
+        scenePass.getViewZNode(),
+        this.uDofFocus,
+        this.uDofFocalLength,
+        this.uDofBokehScale
+      );
+      dofPass = rawDof as unknown as ResizablePassLike;
+      postNode = rawDof;
+    }
+
+    if (enableLut) {
+      postNode = convertToTexture(postNode);
+      postNode = lut3D(postNode, texture3D(this.lutDataTexture), 16, this.uLutIntensity);
+    }
+
+    let sharpenPass: ReturnType<typeof sharpen> | null = null;
+    if (enableSharpen && !enableFsr1) {
+      postNode = convertToTexture(postNode);
+      sharpenPass = sharpen(postNode, this.uSharpenAmount, false);
+      postNode = sharpenPass.getTextureNode();
+    }
+
+    if (enableCa) {
+      postNode = convertToTexture(postNode);
+      postNode = chromaticAberration(postNode, this.uCaStrength, vec2(0.5, 0.5), float(1.1));
+    }
+
+    pipeline.outputNode = postNode;
     this.renderPipeline = pipeline;
     this.scenePass = scenePass;
     this.bloomPass = bloomPass;
     this.ssrPass = ssrPass;
     this.gtaoPass = gtaoPass;
     this.traaPass = traaPass;
+    this.taauPass = taauPass;
+    this.fsr1Pass = fsr1Pass;
+    this.ssgiPass = ssgiPass;
+    this.giBlurPass = giBlurPass;
+    this.sssPass = sssPass;
+    this.dofPass = dofPass;
+    this.sharpenPass = sharpenPass;
+
     this.bloomBuilt = enableBloom;
     this.ssrBuilt = enableSsr;
     this.gtaoBuilt = enableGtao;
     this.traaBuilt = enableTraa;
+    this.taauBuilt = enableTaau;
+    this.fsr1Built = enableFsr1;
+    this.ssgiBuilt = enableSsgi;
+    this.sssBuilt = enableSss && Boolean(sunLight);
+    this.dofBuilt = enableDof;
+    this.lutBuilt = enableLut;
+    this.sharpenBuilt = enableSharpen;
+    this.caBuilt = enableCa;
+    this.builtRenderScale = renderScale;
+    this.builtSunLight = sunLight;
 
     const pr = this.renderer.getPixelRatio();
     const scaledW = Math.max(1, Math.floor(this.width * pr));
@@ -821,6 +1158,13 @@ export class PostProcessingPipeline {
     this.ssrPass?.setSize(scaledW, scaledH);
     this.gtaoPass?.setSize(scaledW, scaledH);
     this.traaPass?.setSize(scaledW, scaledH);
+    this.taauPass?.setSize(scaledW, scaledH);
+    this.fsr1Pass?.setSize(scaledW, scaledH);
+    this.ssgiPass?.setSize(scaledW, scaledH);
+    this.giBlurPass?.setSize(scaledW, scaledH);
+    this.sssPass?.setSize(scaledW, scaledH);
+    this.dofPass?.setSize(scaledW, scaledH);
+    this.sharpenPass?.setSize(scaledW, scaledH);
     this.lastAppliedScaledW = scaledW;
     this.lastAppliedScaledH = scaledH;
   }
@@ -840,18 +1184,17 @@ export class PostProcessingPipeline {
     }
     this.lastAppliedScaledW = scaledW;
     this.lastAppliedScaledH = scaledH;
-    if (this.scenePass) {
-      this.scenePass.setSize(scaledW, scaledH);
-    }
-    if (this.ssrPass) {
-      this.ssrPass.setSize(scaledW, scaledH);
-    }
-    if (this.gtaoPass) {
-      this.gtaoPass.setSize(scaledW, scaledH);
-    }
-    if (this.traaPass) {
-      this.traaPass.setSize(scaledW, scaledH);
-    }
+    this.scenePass?.setSize(scaledW, scaledH);
+    this.ssrPass?.setSize(scaledW, scaledH);
+    this.gtaoPass?.setSize(scaledW, scaledH);
+    this.traaPass?.setSize(scaledW, scaledH);
+    this.taauPass?.setSize(scaledW, scaledH);
+    this.fsr1Pass?.setSize(scaledW, scaledH);
+    this.ssgiPass?.setSize(scaledW, scaledH);
+    this.giBlurPass?.setSize(scaledW, scaledH);
+    this.sssPass?.setSize(scaledW, scaledH);
+    this.dofPass?.setSize(scaledW, scaledH);
+    this.sharpenPass?.setSize(scaledW, scaledH);
   }
 
   public setSize(width: number, height: number): void {
@@ -865,9 +1208,21 @@ export class PostProcessingPipeline {
     this.applyPassTargetSize(w, h);
   }
 
+  private supportsSsgi(): boolean {
+    const r = this.renderer as unknown as {
+      backend?: { isWebGPUBackend?: boolean };
+      hasFeature?: (f: string) => boolean;
+    };
+    if (r.backend?.isWebGPUBackend) {
+      return typeof r.hasFeature === 'function' ? Boolean(r.hasFeature('rg11b10ufloat-renderable')) : false;
+    }
+    return false;
+  }
+
   private resolveFlags(
     config?: PostProcessingConfig,
-    volumetricFog?: VolumetricFogRenderConfig
+    volumetricFog?: VolumetricFogRenderConfig,
+    sunLight?: THREE.DirectionalLight
   ): {
     cfg: ReturnType<typeof resolvePostProcessingConfig>;
     masterPostOn: boolean;
@@ -876,9 +1231,19 @@ export class PostProcessingPipeline {
     ssrRequested: boolean;
     gtaoRequested: boolean;
     traaRequested: boolean;
+    taauRequested: boolean;
+    fsr1Requested: boolean;
+    renderScale: number;
+    ssgiRequested: boolean;
+    sssRequested: boolean;
+    dofRequested: boolean;
+    lutRequested: boolean;
+    sharpenRequested: boolean;
+    caRequested: boolean;
     godRaysOn: boolean;
     volFogOn: boolean;
     anyEffectActive: boolean;
+    sunLight: THREE.DirectionalLight | null;
   } {
     const cfg = resolvePostProcessingConfig(config);
     const masterPostOn = Boolean(cfg.enabled);
@@ -898,12 +1263,40 @@ export class PostProcessingPipeline {
       !PostProcessingPipeline.gtaoGloballyUnsupported &&
       Boolean(cfg.gtaoEnabled) &&
       (cfg.gtaoIntensity ?? 0.72) > 0.001;
+
+    // FSR 1 spatial upscaling active; other advanced post passes stay isolated off during staged verification
+    void cfg.ssgiEnabled;
+    void cfg.contactShadowsEnabled;
+    void cfg.dofEnabled;
+    void cfg.lutEnabled;
+    void cfg.sharpenEnabled;
+    void cfg.chromaticAberrationEnabled;
+    const rawUpscale = cfg.upscaleMode ?? 'fsr1';
+    const taauRequested = false;
+    const fsr1Requested =
+      masterPostOn &&
+      !isIOSDevice() &&
+      !this.fsr1Failed &&
+      !PostProcessingPipeline.fsr1GloballyUnsupported &&
+      rawUpscale === 'fsr1';
     const traaRequested =
       masterPostOn &&
       !isIOSDevice() &&
       !this.traaFailed &&
       !PostProcessingPipeline.traaGloballyUnsupported &&
       Boolean(cfg.traaEnabled);
+    const renderScale = fsr1Requested
+      ? THREE.MathUtils.clamp(cfg.upscaleScale ?? 0.8, 0.5, 1.0)
+      : 1.0;
+
+    const ssgiRequested = false;
+    const resolvedSunLight = sunLight ?? this.builtSunLight ?? null;
+    const sssRequested = false;
+    const dofRequested = false;
+    const lutRequested = false;
+    const sharpenRequested = false;
+    const caRequested = false;
+
     const godRaysOn =
       masterPostOn && Boolean(cfg.godRaysEnabled) && (cfg.godRaysIntensity ?? 0.52) > 0.001;
     const volFogOn =
@@ -919,6 +1312,14 @@ export class PostProcessingPipeline {
           ssrRequested ||
           gtaoRequested ||
           traaRequested ||
+          taauRequested ||
+          fsr1Requested ||
+          ssgiRequested ||
+          sssRequested ||
+          dofRequested ||
+          lutRequested ||
+          sharpenRequested ||
+          caRequested ||
           godRaysOn));
     return {
       cfg,
@@ -928,42 +1329,110 @@ export class PostProcessingPipeline {
       ssrRequested,
       gtaoRequested,
       traaRequested,
+      taauRequested,
+      fsr1Requested,
+      renderScale,
+      ssgiRequested,
+      sssRequested,
+      dofRequested,
+      lutRequested,
+      sharpenRequested,
+      caRequested,
       godRaysOn,
       volFogOn,
       anyEffectActive,
+      sunLight: resolvedSunLight,
     };
   }
 
-  private ensurePipeline(
-    bloomRequested: boolean,
-    ssrRequested: boolean,
-    gtaoRequested: boolean,
-    traaRequested: boolean
-  ): void {
+  private markAdvancedPassFailed(flags: PipelineBuiltFlags): void {
+    if (flags.enableSsr) {
+      this.ssrFailed = true;
+      PostProcessingPipeline.ssrGloballyUnsupported = true;
+    }
+    if (flags.enableGtao) {
+      this.gtaoFailed = true;
+      PostProcessingPipeline.gtaoGloballyUnsupported = true;
+    }
+    if (flags.enableTraa) {
+      this.traaFailed = true;
+      PostProcessingPipeline.traaGloballyUnsupported = true;
+    }
+    if (flags.enableTaau) {
+      this.taauFailed = true;
+      PostProcessingPipeline.taauGloballyUnsupported = true;
+    }
+    if (flags.enableFsr1) {
+      this.fsr1Failed = true;
+      PostProcessingPipeline.fsr1GloballyUnsupported = true;
+    }
+    if (flags.enableSsgi) {
+      this.ssgiFailed = true;
+      PostProcessingPipeline.ssgiGloballyUnsupported = true;
+    }
+    if (flags.enableSss) {
+      this.sssFailed = true;
+      PostProcessingPipeline.sssGloballyUnsupported = true;
+    }
+    if (flags.enableDof) {
+      this.dofFailed = true;
+      PostProcessingPipeline.dofGloballyUnsupported = true;
+    }
+    if (flags.enableLut) {
+      this.lutFailed = true;
+      PostProcessingPipeline.lutGloballyUnsupported = true;
+    }
+    if (flags.enableSharpen) {
+      this.sharpenFailed = true;
+      PostProcessingPipeline.sharpenGloballyUnsupported = true;
+    }
+    if (flags.enableCa) {
+      this.caFailed = true;
+      PostProcessingPipeline.caGloballyUnsupported = true;
+    }
+  }
+
+  private ensurePipeline(flags: PipelineBuiltFlags): void {
+    const scaleChanged = Math.abs(flags.renderScale - this.builtRenderScale) > 0.015;
+    const sunChanged = flags.enableSss && flags.sunLight !== this.builtSunLight;
     if (
       !this.renderPipeline ||
-      bloomRequested !== this.bloomBuilt ||
-      ssrRequested !== this.ssrBuilt ||
-      gtaoRequested !== this.gtaoBuilt ||
-      traaRequested !== this.traaBuilt
+      flags.enableBloom !== this.bloomBuilt ||
+      flags.enableSsr !== this.ssrBuilt ||
+      flags.enableGtao !== this.gtaoBuilt ||
+      flags.enableTraa !== this.traaBuilt ||
+      flags.enableTaau !== this.taauBuilt ||
+      flags.enableFsr1 !== this.fsr1Built ||
+      scaleChanged ||
+      flags.enableSsgi !== this.ssgiBuilt ||
+      flags.enableSss !== this.sssBuilt ||
+      sunChanged ||
+      flags.enableDof !== this.dofBuilt ||
+      flags.enableLut !== this.lutBuilt ||
+      flags.enableSharpen !== this.sharpenBuilt ||
+      flags.enableCa !== this.caBuilt
     ) {
       try {
-        this.initPipeline(bloomRequested, ssrRequested, gtaoRequested, traaRequested);
+        this.initPipeline(flags);
       } catch (pipeErr) {
         console.warn('Post-processing pipeline init failed; retrying with safe fallback:', pipeErr);
-        if (ssrRequested) {
-          this.ssrFailed = true;
-          PostProcessingPipeline.ssrGloballyUnsupported = true;
-        }
-        if (gtaoRequested) {
-          this.gtaoFailed = true;
-          PostProcessingPipeline.gtaoGloballyUnsupported = true;
-        }
-        if (traaRequested) {
-          this.traaFailed = true;
-          PostProcessingPipeline.traaGloballyUnsupported = true;
-        }
-        this.initPipeline(bloomRequested, false, false, false);
+        this.markAdvancedPassFailed(flags);
+        this.initPipeline({
+          enableBloom: flags.enableBloom,
+          enableSsr: false,
+          enableGtao: false,
+          enableTraa: false,
+          enableTaau: false,
+          enableFsr1: false,
+          renderScale: 1.0,
+          enableSsgi: false,
+          enableSss: false,
+          enableDof: false,
+          enableLut: false,
+          enableSharpen: false,
+          enableCa: false,
+          sunLight: null,
+        });
       }
     }
   }
@@ -984,16 +1453,10 @@ export class PostProcessingPipeline {
     targetObject?: THREE.Object3D
   ): Promise<void> {
     if (this.disposed) return;
-    // Never run WebGPURenderer.compileAsync on a sub-object while the render loop is active:
-    // in Three.js r187, compileAsync(subObject, camera, targetScene) wipes the shared scene
-    // RenderList and mutates RenderTarget/MRT state across async frame yields, which can leave
-    // an offscreen PassNode RenderTarget bound and turn the canvas black.
     if (targetObject) return;
 
-    const { bloomRequested, ssrRequested, gtaoRequested, traaRequested, anyEffectActive } =
-      this.resolveFlags(config);
-
-    if (!anyEffectActive || this.isSoftwareGl) {
+    const resolved = this.resolveFlags(config);
+    if (!resolved.anyEffectActive || this.isSoftwareGl) {
       this.activeCompileCount++;
       try {
         await this.renderer.compileAsync(this.scene, this.camera);
@@ -1005,7 +1468,23 @@ export class PostProcessingPipeline {
       return;
     }
 
-    this.ensurePipeline(bloomRequested, ssrRequested, gtaoRequested, traaRequested);
+    const builtFlags: PipelineBuiltFlags = {
+      enableBloom: resolved.bloomRequested,
+      enableSsr: resolved.ssrRequested,
+      enableGtao: resolved.gtaoRequested,
+      enableTraa: resolved.traaRequested,
+      enableTaau: resolved.taauRequested,
+      enableFsr1: resolved.fsr1Requested,
+      renderScale: resolved.renderScale,
+      enableSsgi: resolved.ssgiRequested,
+      enableSss: resolved.sssRequested,
+      enableDof: resolved.dofRequested,
+      enableLut: resolved.lutRequested,
+      enableSharpen: resolved.sharpenRequested,
+      enableCa: resolved.caRequested,
+      sunLight: resolved.sunLight,
+    };
+    this.ensurePipeline(builtFlags);
     if (this.disposed || !this.scenePass) return;
 
     const passNode = this.scenePass as unknown as {
@@ -1020,16 +1499,24 @@ export class PostProcessingPipeline {
     if (typeof outputTypeFn === 'function') {
       passNode.renderTarget.texture.type = outputTypeFn.call(this.renderer);
     }
-    // Keep offscreen HDR+depth pass single-sampled (anti-aliasing is handled cleanly by FXAA / TRAA)
     passNode.renderTarget.samples = 0;
     this.renderer.getDrawingBufferSize(this._drawingSize);
     const dbW = Math.max(1, Math.floor(this._drawingSize.x));
     const dbH = Math.max(1, Math.floor(this._drawingSize.y));
-    if (passNode.renderTarget.width !== dbW || passNode.renderTarget.height !== dbH) {
+    const expectedW = Math.max(1, Math.floor(dbW * this.builtRenderScale));
+    const expectedH = Math.max(1, Math.floor(dbH * this.builtRenderScale));
+    if (passNode.renderTarget.width !== expectedW || passNode.renderTarget.height !== expectedH) {
       passNode.setSize(dbW, dbH);
       this.ssrPass?.setSize(dbW, dbH);
       this.gtaoPass?.setSize(dbW, dbH);
       this.traaPass?.setSize(dbW, dbH);
+      this.taauPass?.setSize(dbW, dbH);
+      this.fsr1Pass?.setSize(dbW, dbH);
+      this.ssgiPass?.setSize(dbW, dbH);
+      this.giBlurPass?.setSize(dbW, dbH);
+      this.sssPass?.setSize(dbW, dbH);
+      this.dofPass?.setSize(dbW, dbH);
+      this.sharpenPass?.setSize(dbW, dbH);
       this.lastAppliedScaledW = dbW;
       this.lastAppliedScaledH = dbH;
     }
@@ -1039,21 +1526,34 @@ export class PostProcessingPipeline {
       try {
         await passNode.compileAsync(this.renderer);
       } catch (err) {
-        if (this.ssrBuilt || this.gtaoBuilt || this.traaBuilt) {
-          console.warn('SSR/GTAO/TRAA precompile failed; falling back and retrying:', err);
-          if (this.ssrBuilt) {
-            this.ssrFailed = true;
-            PostProcessingPipeline.ssrGloballyUnsupported = true;
-          }
-          if (this.gtaoBuilt) {
-            this.gtaoFailed = true;
-            PostProcessingPipeline.gtaoGloballyUnsupported = true;
-          }
-          if (this.traaBuilt) {
-            this.traaFailed = true;
-            PostProcessingPipeline.traaGloballyUnsupported = true;
-          }
-          this.initPipeline(bloomRequested, false, false, false);
+        if (
+          this.ssrBuilt ||
+          this.gtaoBuilt ||
+          this.traaBuilt ||
+          this.taauBuilt ||
+          this.fsr1Built ||
+          this.ssgiBuilt ||
+          this.sssBuilt ||
+          this.dofBuilt
+        ) {
+          console.warn('Advanced TSL pass precompile failed; falling back and retrying:', err);
+          this.markAdvancedPassFailed(builtFlags);
+          this.initPipeline({
+            enableBloom: resolved.bloomRequested,
+            enableSsr: false,
+            enableGtao: false,
+            enableTraa: false,
+            enableTaau: false,
+            enableFsr1: false,
+            renderScale: 1.0,
+            enableSsgi: false,
+            enableSss: false,
+            enableDof: false,
+            enableLut: resolved.lutRequested,
+            enableSharpen: resolved.sharpenRequested,
+            enableCa: resolved.caRequested,
+            sunLight: null,
+          });
           if (!this.disposed && this.scenePass) {
             await (this.scenePass as unknown as typeof passNode).compileAsync(this.renderer);
           }
@@ -1071,6 +1571,7 @@ export class PostProcessingPipeline {
 
   public render(ctx: PostProcessingRenderContext): void {
     if (this.disposed) return;
+    const resolved = this.resolveFlags(ctx.config, ctx.volumetricFog, ctx.sunLight);
     const {
       cfg,
       masterPostOn,
@@ -1079,10 +1580,20 @@ export class PostProcessingPipeline {
       ssrRequested,
       gtaoRequested,
       traaRequested,
+      taauRequested,
+      fsr1Requested,
+      renderScale,
+      ssgiRequested,
+      sssRequested,
+      dofRequested,
+      lutRequested,
+      sharpenRequested,
+      caRequested,
       godRaysOn,
       volFogOn,
       anyEffectActive,
-    } = this.resolveFlags(ctx.config, ctx.volumetricFog);
+      sunLight,
+    } = resolved;
 
     // Ensure main canvas swapchain target (null) and null MRT are bound before drawing
     if (this.renderer.getRenderTarget() !== null) {
@@ -1093,21 +1604,37 @@ export class PostProcessingPipeline {
     }
 
     try {
-      // Zero-overhead bypass when neither Post-Processing nor Volumetric Fog is active (or on software WebGL)
-      if (!anyEffectActive || this.isSoftwareGl) {
+      // Zero-overhead bypass when neither Post-Processing nor Volumetric Fog is active (or on software WebGL / fallback)
+      if (!anyEffectActive || this.isSoftwareGl || this.pipelineFailed) {
         this.renderer.render(this.scene, this.camera);
         return;
       }
 
-      // Lazily rebuild RenderPipeline with/without Bloom / MRT + SSRNode / GTAONode / TRAANode only when toggled
-      this.ensurePipeline(bloomRequested, ssrRequested, gtaoRequested, traaRequested);
+      const builtFlags: PipelineBuiltFlags = {
+        enableBloom: bloomRequested,
+        enableSsr: ssrRequested,
+        enableGtao: gtaoRequested,
+        enableTraa: traaRequested,
+        enableTaau: taauRequested,
+        enableFsr1: fsr1Requested,
+        renderScale,
+        enableSsgi: ssgiRequested,
+        enableSss: sssRequested,
+        enableDof: dofRequested,
+        enableLut: lutRequested,
+        enableSharpen: sharpenRequested,
+        enableCa: caRequested,
+        sunLight,
+      };
+
+      this.ensurePipeline(builtFlags);
 
       if (!this.renderPipeline) {
         this.renderer.render(this.scene, this.camera);
         return;
       }
 
-      // 0a. Update GTAO parameters when active
+      // 0a. Update GTAO / SSGI / SSS / SSR parameters when active
       if (this.gtaoPass && gtaoRequested) {
         this.gtaoPass.radius.value = THREE.MathUtils.clamp(cfg.gtaoRadius ?? 0.85, 0.2, 2.5);
         this.uGtaoStrength.value = THREE.MathUtils.clamp(cfg.gtaoIntensity ?? 0.72, 0, 1.6);
@@ -1115,24 +1642,68 @@ export class PostProcessingPipeline {
         this.uGtaoStrength.value = 0;
       }
 
-      // 0b. Update SSR parameters when active
+      if (this.ssgiPass && ssgiRequested) {
+        this.ssgiPass.radius.value = THREE.MathUtils.clamp(cfg.ssgiRadius ?? 8.0, 2.0, 22.0);
+        this.uSsgiStrength.value = THREE.MathUtils.clamp(cfg.ssgiIntensity ?? 0.85, 0.0, 2.5);
+      } else {
+        this.uSsgiStrength.value = 0;
+      }
+
+      if (this.sssPass && sssRequested) {
+        this.uSssStrength.value = THREE.MathUtils.clamp(cfg.contactShadowIntensity ?? 0.65, 0.0, 1.0);
+      } else {
+        this.uSssStrength.value = 0;
+      }
+
       if (this.ssrPass && ssrRequested) {
         this.ssrPass.intensity.value = THREE.MathUtils.clamp(cfg.ssrIntensity ?? 0.65, 0, 1.5);
         this.uSsrMaxRoughness.value = THREE.MathUtils.clamp(cfg.ssrMaxRoughness ?? 0.55, 0.1, 0.9);
       }
 
+      // 0a-2. Sharpen / DoF / 3D LUT / Chromatic Aberration uniforms
+      const sharpStr = THREE.MathUtils.clamp(cfg.sharpenStrength ?? 0.42, 0, 1);
+      // RCAS: 2.0 = no sharpening, 0.0 = max sharpening
+      this.uSharpenAmount.value = sharpenRequested || fsr1Requested ? 2.0 - sharpStr * 1.85 : 2.0;
+      this.uDofFocus.value = THREE.MathUtils.clamp(
+        ctx.dofFocusOverride ?? cfg.dofFocusDistance ?? 18.0,
+        1.0,
+        250.0
+      );
+      this.uDofFocalLength.value = THREE.MathUtils.clamp(cfg.dofFocalLength ?? 24.0, 2.0, 120.0);
+      this.uDofBokehScale.value = dofRequested
+        ? THREE.MathUtils.clamp(cfg.dofBokehScale ?? 3.5, 0.0, 8.0)
+        : 0.0;
+      this.uLutIntensity.value = lutRequested
+        ? THREE.MathUtils.clamp(cfg.lutIntensity ?? 0.65, 0.0, 1.0)
+        : 0.0;
+      this.uCaStrength.value = caRequested
+        ? THREE.MathUtils.clamp(cfg.chromaticAberrationIntensity ?? 0.35, 0.0, 1.5)
+        : 0.0;
+
+      // 0b. Underwater camera immersion factor when camera dips below water surface
+      const waterLevel = ctx.waterLevel;
+      if (typeof waterLevel === 'number' && this.camera.position.y < waterLevel) {
+        const submergeDepth = waterLevel - this.camera.position.y;
+        this.uUnderwaterBlend.value = THREE.MathUtils.smoothstep(submergeDepth, 0.0, 0.45);
+        this.uUnderwaterDepth.value = submergeDepth;
+      } else {
+        this.uUnderwaterBlend.value = 0.0;
+        this.uUnderwaterDepth.value = 0.0;
+      }
+
       // 0c. Tone mapping curve (1.0 = AgX, 0.0 = ACES Filmic)
       this.uToneMappingMode.value = cfg.toneMapping === 'aces' ? 0.0 : 1.0;
 
-      // 0d. Volumetric 3D ray-marched height fog uniforms
+      // 0d. Volumetric 3D ray-marched height fog uniforms (also populate camera matrices for underwater scatter)
       this.uVolFogEnabled.value = volFogOn ? 1.0 : 0.0;
-      if (volFogOn) {
-        const vf = ctx.volumetricFog;
+      if (volFogOn || this.uUnderwaterBlend.value > 0.001) {
         this.camera.updateMatrixWorld();
         this.uCamWorldMatrix.value.copy(this.camera.matrixWorld);
         this.uCamProjInv.value.copy(this.camera.projectionMatrixInverse);
         this.uCamPos.value.copy(this.camera.position);
-
+      }
+      if (volFogOn) {
+        const vf = ctx.volumetricFog;
         this.uVolFogDensity.value = THREE.MathUtils.clamp(
           vf?.density ?? cfg.volumetricFogDensity ?? 1.0,
           0,
@@ -1257,28 +1828,56 @@ export class PostProcessingPipeline {
       this.uVignette.value = vignetteOn ? THREE.MathUtils.clamp(cfg.vignette, 0, 1.0) : 0.0;
       this.uVignetteSoftness.value = THREE.MathUtils.clamp(cfg.vignetteSoftness ?? 0.55, 0.1, 1.0);
 
-      // 4. Execute r187 RenderPipeline (auto-fallback if SSR, GTAO, or TRAA fails on an incompatible driver)
+      // 4. Execute r187 RenderPipeline (auto-fallback if any optional advanced pass fails on an incompatible driver)
       try {
         this.renderPipeline.render();
       } catch (err) {
-        if (this.ssrBuilt || this.gtaoBuilt || this.traaBuilt) {
-          console.warn('SSR/GTAO/TRAA render failed at runtime; falling back and retrying:', err);
-          if (this.ssrBuilt) {
-            this.ssrFailed = true;
-            PostProcessingPipeline.ssrGloballyUnsupported = true;
+        if (
+          this.ssrBuilt ||
+          this.gtaoBuilt ||
+          this.traaBuilt ||
+          this.taauBuilt ||
+          this.fsr1Built ||
+          this.ssgiBuilt ||
+          this.sssBuilt ||
+          this.dofBuilt ||
+          this.lutBuilt ||
+          this.sharpenBuilt ||
+          this.caBuilt
+        ) {
+          console.warn('Advanced post-processing pass render failed at runtime; falling back and retrying:', err);
+          this.markAdvancedPassFailed(builtFlags);
+          this.initPipeline({
+            enableBloom: bloomRequested,
+            enableSsr: false,
+            enableGtao: false,
+            enableTraa: false,
+            enableTaau: false,
+            enableFsr1: false,
+            renderScale: 1.0,
+            enableSsgi: false,
+            enableSss: false,
+            enableDof: false,
+            enableLut: false,
+            enableSharpen: false,
+            enableCa: false,
+            sunLight: null,
+          });
+          try {
+            this.renderPipeline?.render();
+          } catch (fallbackErr) {
+            console.warn('Base post-processing pipeline failed; bypassing to direct render:', fallbackErr);
+            this.pipelineFailed = true;
+            this.renderer.setRenderTarget(null);
+            this.renderer.setMRT(null);
+            this.renderer.render(this.scene, this.camera);
           }
-          if (this.gtaoBuilt) {
-            this.gtaoFailed = true;
-            PostProcessingPipeline.gtaoGloballyUnsupported = true;
-          }
-          if (this.traaBuilt) {
-            this.traaFailed = true;
-            PostProcessingPipeline.traaGloballyUnsupported = true;
-          }
-          this.initPipeline(bloomRequested, false, false, false);
-          this.renderPipeline?.render();
         } else {
-          throw err;
+          console.warn('Post-processing pipeline failed; bypassing to direct render:', err);
+          this.pipelineFailed = true;
+          this.renderer.setRenderTarget(null);
+          this.renderer.setMRT(null);
+          this.renderer.render(this.scene, this.camera);
         }
       }
     } finally {
@@ -1297,5 +1896,6 @@ export class PostProcessingPipeline {
     this.disposed = true;
     this.pendingResize = null;
     this.disposePipelineNodes();
+    this.lutDataTexture.dispose();
   }
 }

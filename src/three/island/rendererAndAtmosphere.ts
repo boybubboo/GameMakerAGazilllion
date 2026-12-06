@@ -326,8 +326,8 @@ function syncOutdoorSkyEnvironmentPMREM(
     Math.abs(rig.lastSunX - sx) + Math.abs(rig.lastSunY - sy) + Math.abs(rig.lastSunZ - sz);
 
   const hasExisting = Boolean(scene.userData.__makerOutdoorEnvTex);
-  if (hasExisting && colorDelta < 0.09 && sunDelta < 0.16) return;
-  if (hasExisting && nowMs - rig.lastBakeAtMs < 6000 && colorDelta < 0.35) return;
+  if (hasExisting && colorDelta < 0.24 && sunDelta < 0.32) return;
+  if (hasExisting && nowMs - rig.lastBakeAtMs < 15000 && colorDelta < 0.55) return;
 
   rig.lastZenR = atmo.zenithColor.r;
   rig.lastZenG = atmo.zenithColor.g;
@@ -734,7 +734,7 @@ export function applyAtmosphere(
   level: GameLevel,
   renderer?: WebGPURenderer,
   overrideTime?: number,
-  options?: { isWorldMapMode?: boolean }
+  options?: { isWorldMapMode?: boolean; skipPmremUpdate?: boolean }
 ): ComputedAtmosphere {
   const atmo = computeAtmosphereState(level, overrideTime);
   const style: VisualStyleId = level.visualStyle ?? 'painterlyPBR';
@@ -828,7 +828,7 @@ export function applyAtmosphere(
   } else {
     scene.background = atmo.horizonColor.clone();
   }
-  if (renderer && !isWmMode) {
+  if (renderer && !isWmMode && !(options?.skipPmremUpdate && scene.userData.__makerOutdoorEnvTex)) {
     syncOutdoorSkyEnvironmentPMREM(scene, renderer, atmo, env);
   }
   scene.environmentIntensity = atmo.envIntensity;

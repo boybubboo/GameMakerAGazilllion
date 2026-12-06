@@ -12,9 +12,16 @@ import {
   FallLeafDriftSystem,
   SnowAccumulationController,
   SnowDriftGustSystem,
+  syncWinterDeciduousTrees,
   syncWorldFallFoliage,
+  syncWorldRainWetness,
   syncWorldSnowCoverage,
 } from '../../three/snowWeatherSystem';
+import {
+  GpuComputeWeatherSystem,
+  GpuWaterRippleComputeSystem,
+} from '../../three/webgpuComputeSystems';
+import { sampleWaterWaveHeightAt } from '../../three/island/waterAndMaterials';
 import {
   WorldInteractivitySystem,
   type DebrisTheme,
@@ -293,7 +300,6 @@ import {
   applyAtmosphereQualityToScene,
   applyLiveRendererQuality,
   buildIslandMesh,
-  buildWeatherParticles,
   createMakerRenderer,
   detectSoftwareGl,
   disposeObject3D,
@@ -483,8 +489,10 @@ import {
   MonsterAttackVfxController,
 } from '../../three/monsterAttackVfx';
 import {
+  attachCombatHitRimTsl,
   HeroCombatEffectsController,
   type ActiveHeroEffectTimers,
+  type CombatHitRimController,
 } from '../../three/heroCombatEffects';
 import {
   attachEquipmentToCustomModel,
@@ -3007,8 +3015,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     let sunCsm: CsmShadowHandle | null = attachSunCSM(sun, {
       isSoftwareGl,
       cascades: 2,
-      maxFar: 165,
-      lightMargin: 75,
+      maxFar: 112,
+      lightMargin: 48,
       mapSize: 768,
     });
     const heroFootIK = new CharacterFootIKController();
@@ -3023,7 +3031,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
     let wildlifeSystem: WildlifeFlockingSystem | null = null;
     let snowDriftSystem: SnowDriftGustSystem | null = null;
     let fallLeafDriftSystem: FallLeafDriftSystem | null = null;
-    let weatherPts: THREE.Points | null = null;
+    let gpuWeather: GpuComputeWeatherSystem | null = null;
+    let rippleCompute: GpuWaterRippleComputeSystem | null = null;
+    let heroHitRimCtrl: CombatHitRimController | null = null;
     const snowAccum = new SnowAccumulationController();
     let worldInteract: WorldInteractivitySystem | null = null;
     let playerBuilder: PlayerBuildingRuntime | null = null;
@@ -3776,23 +3786,86 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
       if (disposed) return;
 
+      let seasonalDynamicWeather: 'clear' | 'rain' | 'storm' = 'clear';
+      let seasonalWeatherSeason: SeasonId = liveEnvControlRef.current.season;
+      let seasonalWeatherTimer =
+        seasonalWeatherSeason === 'spring'
+          ? 14 + Math.random() * 18
+          : seasonalWeatherSeason === 'summer'
+          ? 16 + Math.random() * 20
+          : 30;
+      let stormLightningCooldown = 3.5 + Math.random() * 4.5;
+      let lightningFlashIntensity = 0;
+      let lightningBoltTimer = 0;
+      let pendingThunderTimer = -1;
+      let pendingThunderStrength = 0.85;
+      let savedBaseSunIntensity = -1;
+      let savedBaseHemiIntensity = -1;
+
+      // Reusable 1-draw-call jagged sky lightning bolt line for summer thunderstorms
+      const stormBoltPoints = new Float32Array(12 * 3);
+      const stormBoltGeo = new THREE.BufferGeometry();
+      stormBoltGeo.setAttribute('position', new THREE.BufferAttribute(stormBoltPoints, 3));
+      const stormBoltMat = new THREE.LineBasicMaterial({
+        color: '#E8F4FF',
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+        fog: false,
+      });
+      const stormBoltLine = new THREE.Line(stormBoltGeo, stormBoltMat);
+      stormBoltLine.name = 'SummerStormLightningBolt';
+      stormBoltLine.visible = false;
+      stormBoltLine.frustumCulled = false;
+      stormBoltLine.renderOrder = 10;
+      scene.add(stormBoltLine);
+
+      const triggerStormLightningStrike = (cx: number, cz: number) => {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 62 + Math.random() * 78;
+        const bx = cx + Math.cos(ang) * dist;
+        const bz = cz + Math.sin(ang) * dist;
+        const topY = 92 + Math.random() * 26;
+        const botY = Math.max(-1, sampleLevelHeight(activeLevel, bx, bz) - 1.5);
+        const posAttr = stormBoltGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let bi = 0; bi < 12; bi++) {
+          const frac = bi / 11;
+          const jitterScale = bi === 0 || bi === 11 ? 0 : (1 - Math.abs(frac - 0.5) * 1.4) * 5.2;
+          const px = bx + (Math.random() - 0.5) * jitterScale * 2;
+          const py = THREE.MathUtils.lerp(topY, botY, frac);
+          const pz = bz + (Math.random() - 0.5) * jitterScale * 2;
+          posAttr.setXYZ(bi, px, py, pz);
+        }
+        posAttr.needsUpdate = true;
+        stormBoltLine.visible = true;
+        lightningBoltTimer = 0.22 + Math.random() * 0.14;
+        lightningFlashIntensity = 1.0;
+        pendingThunderTimer = 0.25 + (dist / 140) * 0.65;
+        pendingThunderStrength = THREE.MathUtils.clamp(1.15 - dist / 180, 0.55, 1.1);
+      };
+
       const resolveSeasonWeather = (season: SeasonId, baseWeather: WeatherKind): WeatherKind => {
         if (season === 'winter') return 'snow';
         if (season === 'fall') {
           return baseWeather === 'rain' || baseWeather === 'storm' ? baseWeather : 'leaves';
         }
-        return baseWeather === 'rain' || baseWeather === 'storm' ? baseWeather : 'none';
+        if (baseWeather === 'rain' || baseWeather === 'storm') return baseWeather;
+        if (season === 'spring' && seasonalDynamicWeather === 'rain') return 'rain';
+        if (season === 'summer' && seasonalDynamicWeather === 'storm') return 'storm';
+        return 'none';
       };
       let liveSeason: SeasonId = liveEnvControlRef.current.season;
       let activeWeatherKind: WeatherKind = resolveSeasonWeather(liveSeason, activeLevel.weather);
       let fallFoliageBlend = liveSeason === 'fall' || activeWeatherKind === 'leaves' ? 1.0 : 0.0;
       syncWorldFallFoliage(fallFoliageBlend);
+      syncWinterDeciduousTrees(islandHandles.group, initialSeasonId === 'winter' || activeWeatherKind === 'snow');
       const fallGroundLeavesObj = islandHandles.group.getObjectByName('FallGroundLeaves');
       if (fallGroundLeavesObj) {
         fallGroundLeavesObj.visible = fallFoliageBlend > 0.15;
       }
-      weatherPts = buildWeatherParticles(activeWeatherKind);
-      if (weatherPts) scene.add(weatherPts);
+      rippleCompute = new GpuWaterRippleComputeSystem();
+      gpuWeather = new GpuComputeWeatherSystem(isIOS ? 650 : 1400);
+      scene.add(gpuWeather.group);
       if (activeWeatherKind === 'snow') {
         snowDriftSystem = new SnowDriftGustSystem();
         scene.add(snowDriftSystem.group);
@@ -3898,7 +3971,13 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       );
       let heroX = startX;
       let heroZ = startZ;
-      const initIceY = sampleFrozenWaterIceSurfaceY(activeLevel, heroX, heroZ, 1);
+      const initIceY = sampleFrozenWaterIceSurfaceY(
+        activeLevel,
+        heroX,
+        heroZ,
+        1,
+        activeWeatherKind === 'snow' || liveSeason === 'winter'
+      );
       let heroY = Math.max(
         initIceY ?? 0.2,
         sampleLevelHeight(activeLevel, heroX, heroZ)
@@ -4011,6 +4090,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
       heroRoot.position.set(heroX, heroY, heroZ);
       scene.add(heroRoot);
+      heroHitRimCtrl = null;
 
       // Driving vehicle rig (active in Driving mode; swaps live on car/driver change)
       let activeCarId: CarPresetId = drivingCfgRef.current.carId;
@@ -6171,7 +6251,9 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       let gameElapsed = 0;
       let hudSyncTimer = 0;
       let atmoSyncTimer = 99;
-      let weatherSyncTimer = 0;
+      let rippleStepTimer = 0;
+      let rainWetnessLevel =
+        activeWeatherKind === 'rain' || activeWeatherKind === 'storm' ? 0.55 : 0;
       let liveHour = liveEnvControlRef.current.hour;
       let lastAtmoSyncedHour = -999;
       let lastSeasonHudKey = '';
@@ -6200,6 +6282,42 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       let lastShadowSnapX = Infinity;
       let lastShadowSnapZ = Infinity;
       let lastShadowUpdateTime = -1;
+      let cachedVillageRoot: THREE.Object3D | null = null;
+      let cachedWorldInteractRoot: THREE.Object3D | null = null;
+      let cachedTerrainShadowEntries: Array<{ mesh: THREE.Mesh; cx: number; cz: number; r: number }> | null = null;
+      let cachedIslandShadowEntries: Array<{ mesh: THREE.Mesh; cx: number; cz: number; r: number }> | null = null;
+      const _cullSphereCenter = new THREE.Vector3();
+      const shadowMeshesByRoot = new WeakMap<THREE.Object3D, THREE.Mesh[]>();
+      const getRootShadowMeshes = (root: THREE.Object3D): THREE.Mesh[] => {
+        let list = shadowMeshesByRoot.get(root);
+        if (list) return list;
+        list = [];
+        root.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh || !m.castShadow) return;
+          // Skip tiny decor/accessories (glasses frames, knobs, pebbles < 0.32m) from directional shadow passes permanently
+          if (m.geometry) {
+            if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+            const rad = m.geometry.boundingSphere?.radius ?? 1;
+            const maxScale = Math.max(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z));
+            if (rad * maxScale < 0.32) {
+              m.castShadow = false;
+              return;
+            }
+          }
+          list!.push(m);
+        });
+        shadowMeshesByRoot.set(root, list);
+        return list;
+      };
+      const setRootShadowsEnabled = (root: THREE.Object3D, enabled: boolean) => {
+        if (root.userData.__distShadowOn === enabled) return;
+        root.userData.__distShadowOn = enabled;
+        const meshes = getRootShadowMeshes(root);
+        for (let i = 0; i < meshes.length; i++) {
+          meshes[i].castShadow = enabled;
+        }
+      };
       const staticObjectives = activeLevel.objectives.map((o) => o.text);
       let shakeTimer = 0;
 
@@ -7474,7 +7592,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               );
             }
           }
-          updateRiverFishAnimations(islandHandles.riverFish, gameElapsed);
+          updateRiverFishAnimations(islandHandles.riverFish, gameElapsed, heroX, heroZ);
           updateCaveInteractiveAnimations(
             islandHandles.caveInteractiveHandles,
             gameElapsed,
@@ -7489,14 +7607,16 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             atmoSyncTimer += dt;
             if (
               manualHourSnapPending ||
-              (atmoSyncTimer >= 0.4 && Math.abs(lastAtmoSyncedHour - liveHour) > 0.08) ||
-              atmoSyncTimer >= 1.2
+              (atmoSyncTimer >= 0.12 && Math.abs(lastAtmoSyncedHour - liveHour) > 0.002) ||
+              atmoSyncTimer >= 0.25
             ) {
               const wasManualSnap = manualHourSnapPending;
               manualHourSnapPending = false;
               atmoSyncTimer = 0;
               lastAtmoSyncedHour = liveHour;
-              currentAtmoRef = applyAtmosphere(scene, sun, hemi, activeLevel, renderer, liveHour);
+              currentAtmoRef = applyAtmosphere(scene, sun, hemi, activeLevel, renderer, liveHour, {
+                skipPmremUpdate: !wasManualSnap,
+              });
               if (!_diag.skyAndClouds) {
                 const sd = scene.userData.__makerSkyDome as THREE.Object3D | undefined;
                 const cl = scene.userData.__makerClouds as THREE.Object3D | undefined;
@@ -8047,14 +8167,16 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             return { y, onRamp, nearLip };
           };
 
+          const isWinterIceActive = activeWeatherKind === 'snow' || liveSeason === 'winter';
           const sampleGroundOrFrozenIceY = (sx: number, sz: number, actorY?: number): number => {
             const baseH = sampleLevelHeight(activeLevel, sx, sz, actorY);
-            if (activeLevel.weather !== 'snow') return baseH;
+            if (!isWinterIceActive) return baseH;
             const iceH = sampleFrozenWaterIceSurfaceY(
               activeLevel,
               sx,
               sz,
-              Math.max(0.25, snowAccum.coverage)
+              Math.max(0.25, snowAccum.coverage),
+              true
             );
             return iceH !== null && baseH <= iceH + 0.08 ? Math.max(baseH, iceH) : baseH;
           };
@@ -8486,7 +8608,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           }
           const canSwim = env === 'openWorld' && activeLevel.canSwim !== false;
           const canTraverseWaterOrIce =
-            canSwim || (env === 'openWorld' && activeLevel.weather === 'snow');
+            canSwim || (env === 'openWorld' && isWinterIceActive);
 
           // Stamina recovery threshold: once exhausted, must wait until >= 30 before running or hitting again
           if (staminaExhausted && stamina >= 30) {
@@ -9308,12 +9430,13 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           const wishMoveVX = (heroX - prevHeroX) * invMoveDt;
           const wishMoveVZ = (heroZ - prevHeroZ) * invMoveDt;
           const curIceCheckY =
-            activeLevel.weather === 'snow'
+            isWinterIceActive
               ? sampleFrozenWaterIceSurfaceY(
                   activeLevel,
                   prevHeroX,
                   prevHeroZ,
-                  Math.max(0.25, snowAccum.coverage)
+                  Math.max(0.25, snowAccum.coverage),
+                  true
                 )
               : null;
           const isGroundedOnFrozenIce =
@@ -9650,14 +9773,15 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             }
           }
 
-          // Solid walkable frozen river & stream ice sheet when snowing (bridges above the river take priority)
+          // Solid walkable frozen river & stream ice sheet during winter / snow (bridges above the river take priority)
           const postMoveIceY =
-            activeLevel.weather === 'snow'
+            isWinterIceActive
               ? sampleFrozenWaterIceSurfaceY(
                   activeLevel,
                   heroX,
                   heroZ,
-                  Math.max(0.25, snowAccum.coverage)
+                  Math.max(0.25, snowAccum.coverage),
+                  true
                 )
               : null;
           if (postMoveIceY !== null && floorY <= postMoveIceY + 0.08) {
@@ -9695,6 +9819,7 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 heroVelY = 0;
                 jumpsUsed = 0;
                 AudioEngine.playSound('splash');
+                rippleCompute?.injectSplash(heroX, heroZ, 0.95, 1.85);
                 if (!shownSwimTip) {
                   shownSwimTip = true;
                   showToast('Swimming! Space to jump out');
@@ -9917,7 +10042,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
           if (!isSitting && !isWarmingHearth && !isSleeping && !isClimbing) {
           if (isSwimming) {
-            const waveBob = Math.sin(bobPhase) * 0.032;
+            const waveBob =
+              Math.sin(bobPhase) * 0.032 +
+              sampleWaterWaveHeightAt(heroX, heroZ, gameElapsed, activeLevel.wind ?? 0.45, 0.5) *
+                0.65;
             const targetFloatY = Math.max(
               floorY + 0.04,
               waterSurfaceY - (moving ? 0.62 : 0.74) + waveBob
@@ -10127,9 +10255,23 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             waterRipple.position.set(heroX, waterSurfaceY + 0.04, heroZ);
             waterRipple.scale.setScalar(rScale);
             waterRippleMat.opacity = (1 - swimRipplePhase) * (isSwimming ? 0.62 : 0.36);
+            rippleStepTimer += dt;
+            if (rippleStepTimer >= (moving ? 0.095 : 0.28)) {
+              rippleStepTimer = 0;
+              rippleCompute?.injectSplash(
+                heroX,
+                heroZ,
+                isSwimming ? (moving ? 0.48 : 0.24) : moving ? 0.3 : 0.12,
+                isSwimming ? 1.35 : 0.9
+              );
+            }
           } else {
             waterRipple.visible = false;
+            rippleStepTimer = 0;
           }
+          heroHitRimCtrl?.setFlash(
+            heroRecoilTimer > 0 && hitInvuln > 0 ? Math.min(1, heroRecoilTimer / 0.22) * 0.85 : 0
+          );
 
           // Hero animation (Custom GLB AnimationMixer OR Native Procedural Rig)
           if (camModeNow === 'firstPerson' && !isSleeping) {
@@ -11077,7 +11219,18 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             } else if (isSwimming) heroCustom.setAction('swim', 0.14);
             else if (isTrulyAirborne) heroCustom.setAction('jump', 0.1);
             else if (isClimbingStairs) heroCustom.setAction('climbStairs', 0.14);
-            else if (moving && isRunning) heroCustom.setAction('run', 0.16);
+            else if (
+              onFrozenIce &&
+              moving &&
+              (heroCustom.clips.iceSkate ||
+                resolveMotionPresetForRuntime({
+                  slot: 'iceSkate',
+                  actorCategory: 'hero',
+                  project: activeProject,
+                }))
+            ) {
+              heroCustom.setAction('iceSkate', 0.14);
+            } else if (moving && isRunning) heroCustom.setAction('run', 0.16);
             else if (moving) heroCustom.setAction('walk', 0.16);
             else heroCustom.setAction('idle', 0.18);
 
@@ -12511,14 +12664,30 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                     for (const be of bestTree.batchedEntries) {
                       hideBatchEntry(be, bestTree.x, bestTree.y - 60, bestTree.z);
                     }
-                    if (bestTree.fruitHolder) {
-                      bestTree.fruitHolder.visible = false;
-                    }
-                    if (bestTree.fruitMeshes) {
-                      for (const fm of bestTree.fruitMeshes) fm.visible = false;
-                    }
-                    if (bestTree.fruitStemMesh) {
-                      bestTree.fruitStemMesh.visible = false;
+                    if (bestTree.fruitInstanceRange && bestTree.fruitMeshes) {
+                      const { start, count } = bestTree.fruitInstanceRange;
+                      for (const fm of bestTree.fruitMeshes) {
+                        for (let idx = start; idx < start + count; idx++) {
+                          fm.setMatrixAt(idx, _fruitZeroMat);
+                        }
+                        fm.instanceMatrix.needsUpdate = true;
+                      }
+                      if (bestTree.fruitStemMesh) {
+                        for (let idx = start; idx < start + count; idx++) {
+                          bestTree.fruitStemMesh.setMatrixAt(idx, _fruitZeroMat);
+                        }
+                        bestTree.fruitStemMesh.instanceMatrix.needsUpdate = true;
+                      }
+                    } else {
+                      if (bestTree.fruitHolder) {
+                        bestTree.fruitHolder.visible = false;
+                      }
+                      if (bestTree.fruitMeshes) {
+                        for (const fm of bestTree.fruitMeshes) fm.visible = false;
+                      }
+                      if (bestTree.fruitStemMesh) {
+                        bestTree.fruitStemMesh.visible = false;
+                      }
                     }
                   } else {
                     _treeDummy.position.set(bestTree.x, bestTree.y - 50, bestTree.z);
@@ -13011,7 +13180,27 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               for (const be of tr.batchedEntries) {
                 setBatchEntryMatrix(be, _treeDummy.matrix);
               }
-              if (tr.fruitHolder) {
+              if (
+                tr.fruitInstanceRange &&
+                tr.fruitMeshes &&
+                (tr.fruitPickedCount ?? 0) < (tr.fruitTotalInstances ?? 0)
+              ) {
+                const { start, count, localAppleMatrices, localStemMatrices } = tr.fruitInstanceRange;
+                for (const fm of tr.fruitMeshes) {
+                  for (let fi = 0; fi < count; fi++) {
+                    _scratchPuffMat4.multiplyMatrices(_treeDummy.matrix, localAppleMatrices[fi]);
+                    fm.setMatrixAt(start + fi, _scratchPuffMat4);
+                  }
+                  fm.instanceMatrix.needsUpdate = true;
+                }
+                if (tr.fruitStemMesh) {
+                  for (let fi = 0; fi < count; fi++) {
+                    _scratchPuffMat4.multiplyMatrices(_treeDummy.matrix, localStemMatrices[fi]);
+                    tr.fruitStemMesh.setMatrixAt(start + fi, _scratchPuffMat4);
+                  }
+                  tr.fruitStemMesh.instanceMatrix.needsUpdate = true;
+                }
+              } else if (tr.fruitHolder) {
                 tr.fruitHolder.rotation.set(
                   tr.shakeDirZ * wobble,
                   tr.rotation,
@@ -14338,7 +14527,11 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             if (climbingTree.fruitMeshes && climbingTree.fruitMeshes.length > 0) {
               const primaryIm = climbingTree.fruitMeshes[0];
               primaryIm.updateMatrixWorld(true);
-              for (let idx = 0; idx < primaryIm.count; idx++) {
+              const fStart = climbingTree.fruitInstanceRange?.start ?? 0;
+              const fEnd = climbingTree.fruitInstanceRange
+                ? fStart + climbingTree.fruitInstanceRange.count
+                : primaryIm.count;
+              for (let idx = fStart; idx < fEnd; idx++) {
                 primaryIm.getMatrixAt(idx, _tmpFruitInstMat);
                 _tmpFruitScale.setFromMatrixScale(_tmpFruitInstMat);
                 if (_tmpFruitScale.lengthSq() <= 1e-6) continue;
@@ -14357,18 +14550,18 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               }
               for (let mi = 0; mi < climbingTree.fruitMeshes.length; mi++) {
                 const im = climbingTree.fruitMeshes[mi];
-                for (let idx = 0; idx < im.count; idx++) {
+                for (let idx = fStart; idx < fEnd; idx++) {
                   im.setMatrixAt(idx, _fruitZeroMat);
                 }
                 im.instanceMatrix.needsUpdate = true;
               }
               if (climbingTree.fruitStemMesh) {
-                for (let idx = 0; idx < climbingTree.fruitStemMesh.count; idx++) {
+                for (let idx = fStart; idx < fEnd; idx++) {
                   climbingTree.fruitStemMesh.setMatrixAt(idx, _fruitZeroMat);
                 }
                 climbingTree.fruitStemMesh.instanceMatrix.needsUpdate = true;
               }
-              climbingTree.fruitPickedCount = climbingTree.fruitTotalInstances ?? primaryIm.count;
+              climbingTree.fruitPickedCount = climbingTree.fruitTotalInstances ?? (fEnd - fStart);
             }
 
             // Fallback spawn around the raised canopy if the oak had fruitCount without instanced meshes
@@ -14571,6 +14764,36 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
 
             const prevRtX = rt.x;
             const prevRtZ = rt.z;
+
+            // Distance-gate dynamic character/prop shadows with hysteresis (36m on / 40m off)
+            if (
+              rt.kind === 'npc' ||
+              rt.kind === 'baddie' ||
+              rt.kind === 'collectible' ||
+              rt.kind === 'powerup' ||
+              rt.mesh.userData?.wanderingChicken
+            ) {
+              const sdx = rt.x - heroX;
+              const sdz = rt.z - heroZ;
+              const sDistSq = sdx * sdx + sdz * sdz;
+              const prevShadow = rt.mesh.userData._shadowsEnabled as boolean | undefined;
+              const wantShadow = activeCutaway
+                ? true
+                : prevShadow === false
+                ? sDistSq < 1296
+                : sDistSq <= 1600;
+              if (prevShadow !== wantShadow) {
+                rt.mesh.userData._shadowsEnabled = wantShadow;
+                rt.mesh.traverse((ch) => {
+                  const m = ch as THREE.Mesh;
+                  if (!m.isMesh) return;
+                  if (m.userData._origCastShadow === undefined) {
+                    m.userData._origCastShadow = m.castShadow;
+                  }
+                  m.castShadow = wantShadow ? Boolean(m.userData._origCastShadow) : false;
+                });
+              }
+            }
             if (rt.logicAnimTimer > 0) {
               rt.logicAnimTimer = Math.max(0, rt.logicAnimTimer - dt);
               if (rt.logicAnimTimer <= 0) {
@@ -15799,6 +16022,8 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                   dynamicStumps: choppedStumps,
                   collisionCtx,
                   homeArchetype: rt.homeArchetype,
+                  liveSeason,
+                  isFrozenWater: activeWeatherKind === 'snow' || liveSeason === 'winter',
                 });
                 rt.x = strollResult.x;
                 rt.z = strollResult.z;
@@ -18172,11 +18397,17 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             if (rt.customInst) {
               const cdx = rt.x - camera.position.x;
               const cdz = rt.z - camera.position.z;
-              const isFarCustom = !activeCutaway && cdx * cdx + cdz * cdz > 48 * 48;
-              if (isFarCustom) {
+              const camDistSq = cdx * cdx + cdz * cdz;
+              const minCustomInterval = activeCutaway
+                ? 0
+                : camDistSq > 76 * 76
+                ? 0.095
+                : camDistSq > 40 * 40
+                ? 0.032
+                : 0;
+              if (minCustomInterval > 0) {
                 rt.farAnimAccumDt = (rt.farAnimAccumDt ?? 0) + dt;
-                rt.farAnimSkip = !rt.farAnimSkip;
-                if (!rt.farAnimSkip) {
+                if (rt.farAnimAccumDt >= minCustomInterval) {
                   const stepDt = rt.farAnimAccumDt;
                   rt.farAnimAccumDt = 0;
                   const rtMovedSpeed =
@@ -18293,7 +18524,10 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           // 2. Evaluate Entity BehaviorCards (playSkit, cutawayCamera, setFlag, shakeCamera, showMessage, say, village & seasonal routines)
           if (!activeCutaway) {
             const baddiesAllGone = !runtimeEntities.some((r) => r.kind === 'baddie' && r.alive);
-            const activeSeasonNow = resolveActiveVillageSeason(activeLevel, gameElapsed);
+            const activeSeasonNow =
+              liveSeason === 'fall'
+                ? 'autumn'
+                : liveSeason ?? resolveActiveVillageSeason(activeLevel, gameElapsed);
             const isNightNow = activeLevel.sky === 'night' || activeLevel.biome === 'night';
 
             const triggerEntityMotionSlot = (targetRt: RuntimeEntity, slotOrQuery: string) => {
@@ -19541,24 +19775,50 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           // Diagnostic toggle for Weather & Snow
           if (_diag.weatherAndSnow !== lastDiagWeatherOn) {
             lastDiagWeatherOn = _diag.weatherAndSnow;
-            if (weatherPts) weatherPts.visible = _diag.weatherAndSnow;
+            if (gpuWeather) gpuWeather.group.visible = _diag.weatherAndSnow;
             if (snowDriftSystem) snowDriftSystem.group.visible = _diag.weatherAndSnow;
             if (fallLeafDriftSystem) fallLeafDriftSystem.group.visible = _diag.weatherAndSnow;
           }
 
-          // Dynamic seasonal weather particles & live snow accumulation/melt
+          // Dynamic seasonal weather particles, random spring rain, summer thunderstorms, compute ripples, wetness & snow
           if (_diag.weatherAndSnow) {
+            // Advance random spring rain showers & summer thunder/lightning storm intervals
+            if (liveSeason !== seasonalWeatherSeason) {
+              seasonalWeatherSeason = liveSeason;
+              seasonalDynamicWeather = 'clear';
+              seasonalWeatherTimer =
+                liveSeason === 'spring'
+                  ? 12 + Math.random() * 16
+                  : liveSeason === 'summer'
+                  ? 14 + Math.random() * 18
+                  : 30;
+            } else if (liveSeason === 'spring' || liveSeason === 'summer') {
+              seasonalWeatherTimer -= dt;
+              if (seasonalWeatherTimer <= 0) {
+                if (seasonalDynamicWeather === 'clear') {
+                  seasonalDynamicWeather = liveSeason === 'spring' ? 'rain' : 'storm';
+                  seasonalWeatherTimer =
+                    liveSeason === 'spring'
+                      ? 24 + Math.random() * 22
+                      : 22 + Math.random() * 20;
+                  if (seasonalDynamicWeather === 'storm') {
+                    stormLightningCooldown = 1.6 + Math.random() * 2.2;
+                  }
+                } else {
+                  seasonalDynamicWeather = 'clear';
+                  seasonalWeatherTimer =
+                    liveSeason === 'spring'
+                      ? 26 + Math.random() * 26
+                      : 30 + Math.random() * 30;
+                }
+              }
+            } else if (seasonalDynamicWeather !== 'clear') {
+              seasonalDynamicWeather = 'clear';
+            }
+
             const desiredWeatherKind = resolveSeasonWeather(liveSeason, activeLevel.weather);
             if (desiredWeatherKind !== activeWeatherKind) {
               activeWeatherKind = desiredWeatherKind;
-              if (weatherPts) {
-                scene.remove(weatherPts);
-                weatherPts.geometry.dispose();
-                (weatherPts.material as THREE.Material).dispose();
-                weatherPts = null;
-              }
-              weatherPts = buildWeatherParticles(activeWeatherKind);
-              if (weatherPts) scene.add(weatherPts);
               if (activeWeatherKind === 'snow' && !snowDriftSystem) {
                 snowDriftSystem = new SnowDriftGustSystem();
                 scene.add(snowDriftSystem.group);
@@ -19576,6 +19836,47 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 fallLeafDriftSystem = null;
               }
             }
+
+            // Summer / storm lightning bolt, atmospheric flash & delayed rolling thunderclap
+            if (activeWeatherKind === 'storm' && env !== 'dungeon') {
+              stormLightningCooldown -= dt;
+              if (stormLightningCooldown <= 0) {
+                triggerStormLightningStrike(heroX, heroZ);
+                stormLightningCooldown = 4.2 + Math.random() * 7.5;
+              }
+            }
+            if (pendingThunderTimer >= 0) {
+              pendingThunderTimer -= dt;
+              if (pendingThunderTimer <= 0) {
+                pendingThunderTimer = -1;
+                AudioEngine.playThunderclap(pendingThunderStrength);
+              }
+            }
+            if (lightningBoltTimer > 0) {
+              lightningBoltTimer = Math.max(0, lightningBoltTimer - dt);
+              // Double-flicker lightning bolt shimmer
+              const flicker = lightningBoltTimer > 0.12 || (lightningBoltTimer > 0.03 && lightningBoltTimer < 0.075);
+              stormBoltLine.visible = flicker;
+              stormBoltMat.opacity = Math.min(1, lightningBoltTimer * 4.5);
+              if (lightningBoltTimer <= 0) stormBoltLine.visible = false;
+            }
+            if (lightningFlashIntensity > 0.001) {
+              if (savedBaseSunIntensity < 0) {
+                savedBaseSunIntensity = sun.intensity;
+                savedBaseHemiIntensity = hemi.intensity;
+              }
+              lightningFlashIntensity = Math.max(0, lightningFlashIntensity - dt * 3.8);
+              const pulse = lightningFlashIntensity * lightningFlashIntensity;
+              sun.intensity = savedBaseSunIntensity + pulse * 2.4;
+              hemi.intensity = savedBaseHemiIntensity + pulse * 1.35;
+              if (lightningFlashIntensity <= 0.001) {
+                sun.intensity = savedBaseSunIntensity;
+                hemi.intensity = savedBaseHemiIntensity;
+                savedBaseSunIntensity = -1;
+                savedBaseHemiIntensity = -1;
+              }
+            }
+
             const levelWind = activeLevel.wind ?? 0.45;
             const seasonalSnowTarget =
               activeWeatherKind === 'snow' ? activeLevel.snowAccumulation ?? 0.85 : 0;
@@ -19587,10 +19888,22 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
               levelWind
             );
             syncWorldSnowCoverage(playSnowCov);
+            const isRainingNow = activeWeatherKind === 'rain' || activeWeatherKind === 'storm';
+            const rainRate = !isRainingNow ? 0 : activeWeatherKind === 'storm' ? 1.0 : 0.65;
+            const targetWet = !isRainingNow ? 0 : activeWeatherKind === 'storm' ? 1.0 : 0.78;
+            if (rainWetnessLevel < targetWet) {
+              rainWetnessLevel = Math.min(targetWet, rainWetnessLevel + dt * 0.11);
+            } else if (rainWetnessLevel > targetWet) {
+              rainWetnessLevel = Math.max(targetWet, rainWetnessLevel - dt * 0.055);
+            }
+            syncWorldRainWetness(rainWetnessLevel, rainRate, gameElapsed);
+            rippleCompute?.update(renderer, dt, gameElapsed, rainRate);
+
             const targetFallFoliage =
               liveSeason === 'fall' || activeWeatherKind === 'leaves' ? 1.0 : 0.0;
             fallFoliageBlend = THREE.MathUtils.damp(fallFoliageBlend, targetFallFoliage, 2.6, dt);
             syncWorldFallFoliage(fallFoliageBlend);
+            syncWinterDeciduousTrees(islandHandles.group, liveSeason === 'winter' || activeWeatherKind === 'snow');
             if (fallGroundLeavesObj) {
               fallGroundLeavesObj.visible = fallFoliageBlend > 0.12;
             }
@@ -19617,70 +19930,32 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
                 heroZ
               );
             }
-
-            // Weather particles (throttled ~30Hz buffer upload, localized around hero)
-            if (weatherPts) {
-              weatherSyncTimer += dt;
-              if (weatherSyncTimer >= 0.032) {
-                const wDt = Math.min(0.1, weatherSyncTimer);
-                weatherSyncTimer = 0;
-                const posAttr = weatherPts.geometry.getAttribute('position') as THREE.BufferAttribute;
-                const kind = weatherPts.userData.weather;
-                const halfBox = 60;
-                const gustSurge = snowDriftSystem?.currentGustSurge ?? 0;
-                const snowWindPush = levelWind * 3.4 + gustSurge * 4.8;
-                for (let i = 0; i < posAttr.count; i++) {
-                  let px = posAttr.getX(i);
-                  let py = posAttr.getY(i);
-                  let pz = posAttr.getZ(i);
-                  if (kind === 'fireflies') {
-                    px += Math.sin(gameElapsed * 0.9 + i * 1.3) * wDt * 0.7;
-                    py += Math.cos(gameElapsed * 1.4 + i * 0.7) * wDt * 0.45;
-                    pz += Math.cos(gameElapsed * 0.8 + i * 1.1) * wDt * 0.7;
-                    if (py < 0.4) py = 0.6;
-                    if (py > 7.5) py = 6.5;
-                  } else if (kind === 'leaves') {
-                    const flutterRate = 0.85 + (i % 5) * 0.14;
-                    py -= wDt * (0.92 + (i % 4) * 0.14);
-                    px +=
-                      (Math.sin(gameElapsed * flutterRate + i * 1.37) * 0.85 + levelWind * 0.55) *
-                      wDt;
-                    pz +=
-                      (Math.cos(gameElapsed * (flutterRate * 0.82) + i * 0.91) * 0.68 +
-                        levelWind * 0.28) *
-                      wDt;
-                    if (py < -0.5) {
-                      py = 18 + (i % 5) * 1.4;
-                      px = heroX + (Math.random() - 0.5) * 120;
-                      pz = heroZ + (Math.random() - 0.5) * 120;
-                    }
-                  } else {
-                    const isStorm = kind === 'storm';
-                    const isRain = kind === 'rain' || isStorm;
-                    if (isRain) {
-                      py -= wDt * (isStorm ? 26 : 18);
-                      px += isStorm ? wDt * 7.5 : wDt * 1.4;
-                    } else {
-                      const floatFlutter = 0.72 + (i % 5) * 0.13;
-                      py -= wDt * (1.75 + levelWind * 0.32) * floatFlutter;
-                      px += wDt * (snowWindPush * 0.68 + Math.sin(gameElapsed * 1.35 + i * 0.9) * 1.15);
-                      pz += wDt * (snowWindPush * 0.44 + Math.cos(gameElapsed * 1.12 + i * 0.7) * 0.85);
-                    }
-                    if (py < -2) {
-                      py = 24;
-                      px = heroX + (Math.random() - 0.5) * 120;
-                      pz = heroZ + (Math.random() - 0.5) * 120;
-                    }
-                  }
-                  if (px < heroX - halfBox) px += halfBox * 2;
-                  else if (px > heroX + halfBox) px -= halfBox * 2;
-                  if (pz < heroZ - halfBox) pz += halfBox * 2;
-                  else if (pz > heroZ + halfBox) pz -= halfBox * 2;
-                  posAttr.setXYZ(i, px, py, pz);
-                }
-                posAttr.needsUpdate = true;
-              }
+            if (gpuWeather) {
+              const gpuWeatherKind = activeWeatherKind === 'leaves' ? 'none' : activeWeatherKind;
+              const weatherAmt =
+                activeWeatherKind === 'storm'
+                  ? 1.0
+                  : activeWeatherKind === 'rain'
+                  ? 0.72
+                  : activeWeatherKind === 'fireflies'
+                  ? 0.45
+                  : 0.68;
+              gpuWeather.update(
+                renderer,
+                dt,
+                gameElapsed,
+                gpuWeatherKind,
+                levelWind,
+                weatherAmt,
+                0.84,
+                0.54,
+                heroX,
+                heroY,
+                heroZ
+              );
             }
+          } else {
+            rippleCompute?.update(renderer, dt, gameElapsed, 0);
           }
           hitchProfiler.addSpan(HITCH_SLOTS.WEATHER, performance.now() - _profWeatherStart);
 
@@ -19691,26 +19966,240 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
           const snapX = Math.round(heroX / texelWorld) * texelWorld;
           const snapZ = Math.round(heroZ / texelWorld) * texelWorld;
           if (!isSoftwareGl && sun.castShadow) {
-            if (snapX !== lastShadowSnapX || snapZ !== lastShadowSnapZ) {
-              lastShadowSnapX = snapX;
-              lastShadowSnapZ = snapZ;
-              sun.target.position.set(snapX, 0, snapZ);
-              sun.position.set(snapX + _sunOffset.x, _sunOffset.y, snapZ + _sunOffset.z);
-              sun.target.updateMatrixWorld();
-              sun.updateMatrixWorld();
-            }
-            if (sunCsm) {
-              // Keep near cascade smoothly updated with hero motion and animation
-              sunCsm.markDirty(false);
-            } else {
-              sun.shadow.needsUpdate = true;
+            const heroMovedShadow =
+              Math.abs(snapX - lastShadowSnapX) > 0.45 || Math.abs(snapZ - lastShadowSnapZ) > 0.45;
+            const shadowIntervalElapsed =
+              lastShadowUpdateTime < 0 || gameElapsed - lastShadowUpdateTime >= 0.032;
+            if (heroMovedShadow || shadowIntervalElapsed) {
+              lastShadowUpdateTime = gameElapsed;
+              if (snapX !== lastShadowSnapX || snapZ !== lastShadowSnapZ) {
+                lastShadowSnapX = snapX;
+                lastShadowSnapZ = snapZ;
+                sun.target.position.set(snapX, 0, snapZ);
+                sun.position.set(snapX + _sunOffset.x, _sunOffset.y, snapZ + _sunOffset.z);
+                sun.target.updateMatrixWorld();
+                sun.updateMatrixWorld();
+              }
+              if (sunCsm) {
+                sunCsm.markDirty(false);
+              } else {
+                sun.shadow.needsUpdate = true;
+              }
             }
           }
 
-          // Sync HUD smoothly (~4Hz check, only triggers React re-render when meaningful HUD values change)
+          // Sync HUD & 4Hz distance/shadow-frustum draw-call culling (zero per-frame allocations)
           hudSyncTimer += dt;
           if (hudSyncTimer >= 0.25) {
             hudSyncTimer = 0;
+
+            // 1. Distance & shadow-frustum culling for runtimeEntities (shadow frustum is ±36m around hero)
+            const shadowMaxSq = 36 * 36;
+            const propCullSq = 54 * 54;
+            const actorCullSq = 72 * 72;
+            for (let ri = 0; ri < runtimeEntities.length; ri++) {
+              const r = runtimeEntities[ri];
+              if (!r.alive || !r.mesh) continue;
+              const dx = r.mesh.position.x - heroX;
+              const dz = r.mesh.position.z - heroZ;
+              const dSq = dx * dx + dz * dz;
+              if (!r.isBoss && r.kind !== 'portal' && r.kind !== 'platform') {
+                const limitSq =
+                  r.kind === 'npc' || r.kind === 'baddie' || r.kind === 'animal'
+                    ? actorCullSq
+                    : propCullSq;
+                const shouldShow = dSq <= limitSq;
+                if (r.mesh.userData.__distCulled !== !shouldShow) {
+                  if (!shouldShow && r.mesh.visible) {
+                    r.mesh.visible = false;
+                    r.mesh.userData.__distCulled = true;
+                  } else if (shouldShow && r.mesh.userData.__distCulled) {
+                    r.mesh.visible = true;
+                    r.mesh.userData.__distCulled = false;
+                  }
+                }
+              }
+              if (r.mesh.visible) {
+                setRootShadowsEnabled(r.mesh, dSq <= shadowMaxSq);
+              }
+            }
+
+            // 2. Distance & shadow-frustum culling for PlayerVillage dynamic pieces, surface details & residents
+            if (!cachedVillageRoot) {
+              cachedVillageRoot = scene.getObjectByName('PlayerVillageRoot') ?? null;
+            }
+            if (cachedVillageRoot && cachedVillageRoot.visible) {
+              const dynCullSq = 54 * 54;
+              const detCullSq = 48 * 48;
+              const resCullSq = 62 * 62;
+              const vilShadowSq = 34 * 34;
+              const dynGroup = cachedVillageRoot.getObjectByName('PlayerVillageDynamicPieces');
+              if (dynGroup) {
+                const ch = dynGroup.children;
+                for (let ci = 0; ci < ch.length; ci++) {
+                  const child = ch[ci];
+                  // Static-batched pieces already have visible=false via rebuildStaticBatch; skip them unless we hid them
+                  if (!child.visible && !child.userData.__distCulled) continue;
+                  const dx = child.position.x - heroX;
+                  const dz = child.position.z - heroZ;
+                  const dSq = dx * dx + dz * dz;
+                  const show = dSq <= dynCullSq;
+                  if (show && child.userData.__distCulled) {
+                    child.visible = true;
+                    child.userData.__distCulled = false;
+                  } else if (!show && child.visible) {
+                    child.visible = false;
+                    child.userData.__distCulled = true;
+                  }
+                  if (child.visible) {
+                    setRootShadowsEnabled(child, dSq <= vilShadowSq);
+                  }
+                }
+              }
+              const detGroup = cachedVillageRoot.getObjectByName('PlayerVillageSurfaceDetails');
+              if (detGroup) {
+                const ch = detGroup.children;
+                for (let ci = 0; ci < ch.length; ci++) {
+                  const child = ch[ci];
+                  const dx = child.position.x - heroX;
+                  const dz = child.position.z - heroZ;
+                  const dSq = dx * dx + dz * dz;
+                  const show = dSq <= detCullSq;
+                  if (child.visible !== show) child.visible = show;
+                  if (show) setRootShadowsEnabled(child, dSq <= vilShadowSq);
+                }
+              }
+              const resGroup = cachedVillageRoot.getObjectByName('PlayerVillageResidents');
+              if (resGroup) {
+                const ch = resGroup.children;
+                for (let ci = 0; ci < ch.length; ci++) {
+                  const child = ch[ci];
+                  const dx = child.position.x - heroX;
+                  const dz = child.position.z - heroZ;
+                  const dSq = dx * dx + dz * dz;
+                  const show = dSq <= resCullSq;
+                  if (child.visible !== show) child.visible = show;
+                  if (show) setRootShadowsEnabled(child, dSq <= vilShadowSq);
+                }
+              }
+            }
+
+            // 3. Distance & shadow-frustum culling for WorldInteractProps (switches, targets, crates, shrines)
+            if (!cachedWorldInteractRoot) {
+              cachedWorldInteractRoot = scene.getObjectByName('WorldInteractProps') ?? null;
+            }
+            if (cachedWorldInteractRoot && cachedWorldInteractRoot.visible) {
+              const interCullSq = 58 * 58;
+              const ch = cachedWorldInteractRoot.children;
+              for (let ci = 0; ci < ch.length; ci++) {
+                const child = ch[ci];
+                // Skip origin container groups (like bullseyeGroup) and cull their positioned children instead
+                if (
+                  child.children.length > 0 &&
+                  child.position.x === 0 &&
+                  child.position.y === 0 &&
+                  child.position.z === 0
+                ) {
+                  const sub = child.children;
+                  for (let si = 0; si < sub.length; si++) {
+                    const sc = sub[si];
+                    const sdx = sc.position.x - heroX;
+                    const sdz = sc.position.z - heroZ;
+                    const sdSq = sdx * sdx + sdz * sdz;
+                    const showSub = sdSq <= interCullSq;
+                    if (showSub && sc.userData.__distCulled) {
+                      sc.visible = true;
+                      sc.userData.__distCulled = false;
+                    } else if (!showSub && sc.visible) {
+                      sc.visible = false;
+                      sc.userData.__distCulled = true;
+                    }
+                    if (sc.visible) setRootShadowsEnabled(sc, sdSq <= shadowMaxSq);
+                  }
+                  continue;
+                }
+                const dx = child.position.x - heroX;
+                const dz = child.position.z - heroZ;
+                const dSq = dx * dx + dz * dz;
+                const show = dSq <= interCullSq;
+                if (show && child.userData.__distCulled) {
+                  child.visible = true;
+                  child.userData.__distCulled = false;
+                } else if (!show && child.visible) {
+                  child.visible = false;
+                  child.userData.__distCulled = true;
+                }
+                if (child.visible) setRootShadowsEnabled(child, dSq <= shadowMaxSq);
+              }
+            }
+
+            // 4. Shadow-frustum culling for distant TerrainChunks & IslandWorld meshes (keeps geometry visible, skips out-of-range shadow draws)
+            if (!cachedTerrainShadowEntries) {
+              const terrainRoot = scene.getObjectByName('TerrainChunks');
+              if (terrainRoot) {
+                cachedTerrainShadowEntries = [];
+                terrainRoot.traverse((obj) => {
+                  const m = obj as THREE.Mesh;
+                  if (!m.isMesh || !m.castShadow || !m.geometry) return;
+                  if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+                  const bs = m.geometry.boundingSphere;
+                  if (!bs) return;
+                  _cullSphereCenter.copy(bs.center).applyMatrix4(m.matrixWorld);
+                  const maxScale = Math.max(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z));
+                  cachedTerrainShadowEntries!.push({
+                    mesh: m,
+                    cx: _cullSphereCenter.x,
+                    cz: _cullSphereCenter.z,
+                    r: bs.radius * maxScale,
+                  });
+                });
+              }
+            }
+            if (cachedTerrainShadowEntries) {
+              for (let ti = 0; ti < cachedTerrainShadowEntries.length; ti++) {
+                const e = cachedTerrainShadowEntries[ti];
+                const dx = e.cx - heroX;
+                const dz = e.cz - heroZ;
+                const reach = 56 + e.r;
+                const wantShadow = dx * dx + dz * dz <= reach * reach;
+                if (e.mesh.castShadow !== wantShadow) e.mesh.castShadow = wantShadow;
+              }
+            }
+
+            if (!cachedIslandShadowEntries) {
+              const islandRoot = scene.getObjectByName('IslandWorld');
+              if (islandRoot) {
+                cachedIslandShadowEntries = [];
+                islandRoot.traverse((obj) => {
+                  const m = obj as THREE.Mesh;
+                  // Skip InstancedMesh (e.g. CanopyForestShadow, trees, rocks): their geometry.boundingSphere
+                  // is a single local instance at the origin, not the world-space bounds of all instances.
+                  if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || !m.castShadow || !m.geometry) return;
+                  if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+                  const bs = m.geometry.boundingSphere;
+                  if (!bs) return;
+                  _cullSphereCenter.copy(bs.center).applyMatrix4(m.matrixWorld);
+                  const maxScale = Math.max(Math.abs(m.scale.x), Math.abs(m.scale.y), Math.abs(m.scale.z));
+                  cachedIslandShadowEntries!.push({
+                    mesh: m,
+                    cx: _cullSphereCenter.x,
+                    cz: _cullSphereCenter.z,
+                    r: bs.radius * maxScale,
+                  });
+                });
+              }
+            }
+            if (cachedIslandShadowEntries) {
+              for (let ii = 0; ii < cachedIslandShadowEntries.length; ii++) {
+                const e = cachedIslandShadowEntries[ii];
+                const dx = e.cx - heroX;
+                const dz = e.cz - heroZ;
+                const reach = 64 + e.r;
+                const wantShadow = dx * dx + dz * dz <= reach * reach;
+                if (e.mesh.castShadow !== wantShadow) e.mesh.castShadow = wantShadow;
+              }
+            }
+
             const mins = Math.floor(gameElapsed / 60);
             const secs = Math.floor(gameElapsed % 60);
             const timeText = `${mins}:${secs.toString().padStart(2, '0')}`;
@@ -21039,9 +21528,14 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
             _volFogCfgScratch.speed = activeLevel.volumetricFogSpeed ?? 0.75;
             _volFogCfgScratch.wind = activeLevel.wind ?? 0.45;
 
+            const cameraInCaveNow =
+              env === 'openWorld' &&
+              isInsideAnyCave(activeLevel.terrain, camera.position.x, camera.position.z, camera.position.y);
             postPipeline.render({
               config: activeProject.postProcessing,
               volumetricFog: _volFogCfgScratch,
+              sunLight: sun,
+              waterLevel: env === 'openWorld' && !cameraInCaveNow ? IslandTerrain.waterLevel : -9999,
               sunPosition: _sunOffset,
               sunColor: sun.color,
               sunIntensity: sun.intensity,
@@ -21287,18 +21781,22 @@ export const PlayModeView: React.FC<{ store: MakerStore }> = ({ store }) => {
       currentAtmoRef = null;
       wildlifeSystem?.dispose();
       wildlifeSystem = null;
-      if (weatherPts) {
-        scene.remove(weatherPts);
-        weatherPts.geometry.dispose();
-        (weatherPts.material as THREE.Material).dispose();
-        weatherPts = null;
+      if (gpuWeather) {
+        scene.remove(gpuWeather.group);
+        gpuWeather.dispose();
+        gpuWeather = null;
       }
+      rippleCompute?.dispose();
+      rippleCompute = null;
+      heroHitRimCtrl?.dispose();
+      heroHitRimCtrl = null;
       snowDriftSystem?.dispose();
       snowDriftSystem = null;
       fallLeafDriftSystem?.dispose();
       fallLeafDriftSystem = null;
       syncWorldSnowCoverage(0);
       syncWorldFallFoliage(0);
+      syncWorldRainWetness(0, 0, 0);
       worldInteract?.dispose();
       worldInteract = null;
       playerBuilder?.dispose();

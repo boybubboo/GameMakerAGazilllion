@@ -26,9 +26,21 @@ import {
   buildVistaFlatCardGeometry,
   buildVistaRockFlatCardInstancedMesh,
 } from '../three/vistaTreeBatcher';
-import { createDefaultPostProcessingConfig } from '../data/postProcessingPresets';
+import {
+  createDefaultPostProcessingConfig,
+  resolvePostProcessingConfig,
+} from '../data/postProcessingPresets';
 import { createDefaultSpeciesConfig } from '../data/canopyEnginePresets';
 import { createNearBladeGeometry } from '../three/stylizedGrassSystem';
+import { sampleWaterWaveHeightAt } from '../three/island/waterAndMaterials';
+import {
+  GpuComputeWeatherSystem,
+  GpuWaterRippleComputeSystem,
+} from '../three/webgpuComputeSystems';
+import {
+  getSharedSnowUniforms,
+  syncWorldRainWetness,
+} from '../three/snowWeatherSystem';
 import type { ScatterItem } from '../types/maker/world';
 
 test('Pressing B opens floating 5-icon bar first, Digit1-5 selects category, Esc closes', () => {
@@ -308,5 +320,64 @@ test('Near grass blade geometry uses 7 smooth vertical segments (15 vertices, 13
   const blade = createNearBladeGeometry(1.0);
   assert.equal(blade.attributes.position.count, 15, '7 segments = 7*2 + 1 tip = 15 vertices');
   assert.equal(blade.index?.count, 13 * 3, '7 segments = 6 quads + 1 tip triangle = 13 triangles');
+});
+
+test('Extended TSL post-processing defaults & resolver support FSR1/TAAU, RCAS sharpen, SSGI, SSS, DoF, LUT, and CA', () => {
+  const def = createDefaultPostProcessingConfig();
+  assert.equal(def.upscaleMode, 'off');
+  assert.equal(def.upscaleScale, 0.78);
+  assert.equal(def.sharpenEnabled, false);
+  assert.equal(def.ssgiEnabled, false);
+  assert.equal(def.contactShadowsEnabled, true);
+  assert.equal(def.dofEnabled, false);
+  assert.equal(def.lutEnabled, true);
+  assert.equal(def.chromaticAberrationEnabled, false);
+
+  const partial = resolvePostProcessingConfig({
+    ...def,
+    upscaleMode: 'fsr1',
+    upscaleScale: 0.75,
+    ssgiEnabled: true,
+    contactShadowsEnabled: true,
+    dofEnabled: true,
+    lutEnabled: true,
+    chromaticAberrationEnabled: true,
+  });
+  assert.equal(partial.upscaleMode, 'fsr1');
+  assert.equal(partial.upscaleScale, 0.75);
+  assert.equal(partial.ssgiEnabled, true);
+  assert.equal(partial.contactShadowsEnabled, true);
+  assert.equal(partial.dofEnabled, true);
+  assert.equal(partial.lutEnabled, true);
+  assert.equal(partial.chromaticAberrationEnabled, true);
+});
+
+test('Gerstner water buoyancy sampler & WebGPU compute ripple/weather fallback systems simulate and dispose cleanly', () => {
+  const h1 = sampleWaterWaveHeightAt(0, 0, 0.0, 0.5, 0.5);
+  const h2 = sampleWaterWaveHeightAt(4.2, -3.1, 1.85, 0.9, 0.7);
+  assert.ok(Number.isFinite(h1) && Number.isFinite(h2));
+  assert.notEqual(h1, h2);
+
+  const ripples = new GpuWaterRippleComputeSystem();
+  ripples.injectSplash(2.5, -1.5, 0.85, 1.4);
+  ripples.update(null, 0.02, 0.5, 0.8);
+  ripples.update(null, 0.02, 0.52, 0.8);
+  ripples.dispose();
+
+  const weather = new GpuComputeWeatherSystem(64);
+  weather.update(null, 0.016, 1.0, 'rain', 0.6, 0.8, 0.84, 0.54, 0, 2, 0);
+  assert.equal(weather.group.visible, true);
+  weather.update(null, 0.016, 1.02, 'snow', 0.4, 0.6, 0.84, 0.54, 0, 2, 0);
+  weather.update(null, 0.016, 1.04, 'fireflies', 0.2, 0.5, 0.84, 0.54, 0, 2, 0);
+  weather.update(null, 0.016, 1.06, 'none', 0.2, 0.0, 0.84, 0.54, 0, 2, 0);
+  assert.equal(weather.group.visible, false);
+  weather.dispose();
+
+  syncWorldRainWetness(1.4, -0.2, 12.5);
+  const shared = getSharedSnowUniforms();
+  assert.equal(shared.uRainWetness.value, 1);
+  assert.equal(shared.uRainDropRate.value, 0);
+  assert.equal(shared.uWetTime.value, 12.5);
+  syncWorldRainWetness(0, 0, 0);
 });
 

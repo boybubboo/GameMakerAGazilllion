@@ -33,6 +33,7 @@ import {
   ensureUpgradedTerrain,
   getEnvironmentType,
   getTerrainRadius,
+  isInsideAnyCave,
   levelBoardToWorld,
   levelWorldToBoard,
   PlatformMotion,
@@ -70,7 +71,6 @@ import {
   applyAtmosphereQualityToScene,
   applyLiveRendererQuality,
   buildIslandMesh,
-  buildWeatherParticles,
   computeAtmosphereState,
   computeEffectivePixelRatio,
   createMakerRenderer,
@@ -112,9 +112,15 @@ import {
   RESET_SNOW_ACCUMULATION_EVENT,
   SnowAccumulationController,
   SnowDriftGustSystem,
+  syncWinterDeciduousTrees,
   syncWorldFallFoliage,
+  syncWorldRainWetness,
   syncWorldSnowCoverage,
 } from '../../three/snowWeatherSystem';
+import {
+  GpuComputeWeatherSystem,
+  GpuWaterRippleComputeSystem,
+} from '../../three/webgpuComputeSystems';
 import { getBuildingBlockDimensions } from '../../three/buildingBlocks';
 import { PostProcessingPipeline } from '../../three/postProcessingPipeline';
 import { MechanismRuntimeController } from '../../three/mechanismController';
@@ -552,7 +558,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     fxEmitters: Map<string, FxEmitterRuntime>;
     islandHandles: IslandSceneHandles | null;
     wildlifeSystem: WildlifeFlockingSystem | null;
-    weatherPoints: THREE.Points | null;
+    gpuWeather: GpuComputeWeatherSystem | null;
+    rippleCompute: GpuWaterRippleComputeSystem | null;
     snowDriftSystem: SnowDriftGustSystem | null;
     fallLeafDriftSystem: FallLeafDriftSystem | null;
     snowAccum: SnowAccumulationController;
@@ -896,6 +903,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     caveDrawPreviewGroup.visible = false;
     scene.add(caveDrawPreviewGroup);
 
+    const gpuWeather = new GpuComputeWeatherSystem(1200);
+    scene.add(gpuWeather.group);
+    const rippleCompute = new GpuWaterRippleComputeSystem();
+
     sceneRefs.current = {
       scene,
       camera,
@@ -910,7 +921,8 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       fxEmitters: new Map(),
       islandHandles: null,
       wildlifeSystem: null,
-      weatherPoints: null,
+      gpuWeather,
+      rippleCompute,
       snowDriftSystem: null,
       fallLeafDriftSystem: null,
       snowAccum: new SnowAccumulationController(),
@@ -2157,7 +2169,7 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     let perfFrames = 0;
     let perfWindowStart = performance.now();
     let lastCompactFps = -1;
-    let weatherSyncTimer = 0;
+    let rainWetnessLevel = 0;
     let lastAnimShadowTime = -1;
     let adaptiveScale = 1.0;
     let lowFpsStreak = 0;
@@ -2379,8 +2391,23 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
           curWind
         );
         syncWorldSnowCoverage(snowCov);
+        const isRainingEditor = curLevel.weather === 'rain' || curLevel.weather === 'storm';
+        const editorRainRate = !isRainingEditor ? 0 : curLevel.weather === 'storm' ? 1.0 : 0.65;
+        const targetWetEditor = !isRainingEditor ? 0 : curLevel.weather === 'storm' ? 1.0 : 0.78;
+        if (rainWetnessLevel < targetWetEditor) {
+          rainWetnessLevel = Math.min(targetWetEditor, rainWetnessLevel + dt * 0.22);
+        } else if (rainWetnessLevel > targetWetEditor) {
+          rainWetnessLevel = Math.max(targetWetEditor, rainWetnessLevel - dt * 0.14);
+        }
+        syncWorldRainWetness(rainWetnessLevel, editorRainRate, t);
+        refs.rippleCompute?.update(refs.renderer, dt, t, editorRainRate);
+
         const isFallEditor = curLevel.weather === 'leaves' || curLevel.season === 'fall';
         syncWorldFallFoliage(isFallEditor ? 1.0 : 0.0);
+        syncWinterDeciduousTrees(
+          refs.islandHandles?.group,
+          curLevel.season === 'winter' || curLevel.weather === 'snow'
+        );
         const editorFallGroundLeaves = refs.islandHandles?.group.getObjectByName('FallGroundLeaves');
         if (editorFallGroundLeaves) {
           editorFallGroundLeaves.visible = isFallEditor;
@@ -2408,59 +2435,29 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             refs.controls.target.z
           );
         }
-
-        // Weather particle animation (throttled ~30Hz GPU buffer upload)
-        if (refs.weatherPoints) {
-          weatherSyncTimer += dt;
-          if (weatherSyncTimer >= 0.032) {
-            const wDt = Math.min(0.1, weatherSyncTimer);
-            weatherSyncTimer = 0;
-            const posAttr = refs.weatherPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
-            const kind = refs.weatherPoints.userData.weather;
-            const gustSurge = refs.snowDriftSystem?.currentGustSurge ?? 0;
-            const snowWindPush = curWind * 3.4 + gustSurge * 4.8;
-            for (let i = 0; i < posAttr.count; i++) {
-              let px = posAttr.getX(i);
-              let py = posAttr.getY(i);
-              let pz = posAttr.getZ(i);
-              if (kind === 'fireflies') {
-                px += Math.sin(t * 0.9 + i * 1.3) * wDt * 0.7;
-                py += Math.cos(t * 1.4 + i * 0.7) * wDt * 0.45;
-                pz += Math.cos(t * 0.8 + i * 1.1) * wDt * 0.7;
-                if (py < 0.4) py = 0.6;
-                if (py > 8.5) py = 7.2;
-              } else if (kind === 'leaves') {
-                const flutterRate = 0.85 + (i % 5) * 0.14;
-                py -= wDt * (0.92 + (i % 4) * 0.14);
-                px += (Math.sin(t * flutterRate + i * 1.37) * 0.85 + curWind * 0.55) * wDt;
-                pz += (Math.cos(t * (flutterRate * 0.82) + i * 0.91) * 0.68 + curWind * 0.28) * wDt;
-                if (py < -0.5) {
-                  py = 20 + (i % 5) * 1.4;
-                  px = (Math.random() - 0.5) * 200;
-                  pz = (Math.random() - 0.5) * 200;
-                }
-              } else {
-                const isStorm = kind === 'storm';
-                const isRain = kind === 'rain' || isStorm;
-                if (isRain) {
-                  py -= wDt * (isStorm ? 26 : 18);
-                  px += isStorm ? wDt * 7.5 : wDt * 1.4;
-                } else {
-                  const floatFlutter = 0.72 + (i % 5) * 0.13;
-                  py -= wDt * (1.75 + curWind * 0.32) * floatFlutter;
-                  px += wDt * (snowWindPush * 0.68 + Math.sin(t * 1.35 + i * 0.9) * 1.15);
-                  pz += wDt * (snowWindPush * 0.44 + Math.cos(t * 1.12 + i * 0.7) * 0.85);
-                }
-                if (py < -2) {
-                  py = 26;
-                  px = (Math.random() - 0.5) * 260;
-                  pz = (Math.random() - 0.5) * 260;
-                }
-              }
-              posAttr.setXYZ(i, px, py, pz);
-            }
-            posAttr.needsUpdate = true;
-          }
+        if (refs.gpuWeather) {
+          const gpuWeatherKind = curLevel.weather === 'leaves' ? 'none' : curLevel.weather;
+          const amt =
+            curLevel.weather === 'storm'
+              ? 1.0
+              : curLevel.weather === 'rain'
+              ? 0.72
+              : curLevel.weather === 'fireflies'
+              ? 0.45
+              : 0.68;
+          refs.gpuWeather.update(
+            refs.renderer,
+            dt,
+            t,
+            gpuWeatherKind,
+            curWind,
+            amt,
+            0.84,
+            0.54,
+            refs.controls.target.x,
+            refs.controls.target.y,
+            refs.controls.target.z
+          );
         }
       }
 
@@ -2530,13 +2527,20 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
             _volFogCfgScratch.speed = curLevel.volumetricFogSpeed ?? 0.75;
             _volFogCfgScratch.wind = curLevel.wind ?? 0.45;
 
+            const envTypeNow = getEnvironmentType(curLevel);
+            const camInCave =
+              envTypeNow === 'openWorld' &&
+              isInsideAnyCave(curLevel.terrain, camera.position.x, camera.position.z, camera.position.y);
             postPipeline.render({
               config: propsRef.current.project.postProcessing,
               volumetricFog: _volFogCfgScratch,
+              sunLight: sun,
+              waterLevel:
+                envTypeNow === 'openWorld' && !camInCave ? IslandTerrain.waterLevel : -9999,
               sunPosition: _sunDirScratch,
               sunColor: sun.color,
               sunIntensity: sun.intensity,
-              isDungeon: getEnvironmentType(curLevel) === 'dungeon',
+              isDungeon: envTypeNow === 'dungeon',
               dt,
               elapsedTime: t,
             });
@@ -2851,12 +2855,17 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
         sceneRefs.current.islandHandles?.volumetricAtmosphere?.dispose();
         sceneRefs.current.wildlifeSystem?.dispose();
         sceneRefs.current.wildlifeSystem = null;
+        sceneRefs.current.gpuWeather?.dispose();
+        sceneRefs.current.gpuWeather = null;
+        sceneRefs.current.rippleCompute?.dispose();
+        sceneRefs.current.rippleCompute = null;
         sceneRefs.current.snowDriftSystem?.dispose();
         sceneRefs.current.snowDriftSystem = null;
         sceneRefs.current.fallLeafDriftSystem?.dispose();
         sceneRefs.current.fallLeafDriftSystem = null;
         syncWorldSnowCoverage(0);
         syncWorldFallFoliage(0);
+        syncWorldRainWetness(0, 0, 0);
         sceneRefs.current.islandHandles = null;
         sceneRefs.current.groundMeshes = [];
         sceneRefs.current.animatedVillageGroups = [];
@@ -3061,15 +3070,10 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
     return () => window.removeEventListener(RESET_SNOW_ACCUMULATION_EVENT, onResetSnow);
   }, []);
 
-  // Lightweight weather particle & intermittent sky snow drift rebuild
+  // Lightweight snow-drift & autumn leaf drift rebuild (GpuComputeWeatherSystem handles rain/storm/snow/fireflies seamlessly without rebuilds)
   useEffect(() => {
     const refs = sceneRefs.current;
     if (!refs) return;
-    if (refs.weatherPoints) {
-      refs.scene.remove(refs.weatherPoints);
-      disposeObject3D(refs.weatherPoints);
-      refs.weatherPoints = null;
-    }
     if (refs.snowDriftSystem) {
       refs.scene.remove(refs.snowDriftSystem.group);
       refs.snowDriftSystem.dispose();
@@ -3079,11 +3083,6 @@ export const WorldViewport3D: React.FC<WorldViewport3DProps> = ({
       refs.scene.remove(refs.fallLeafDriftSystem.group);
       refs.fallLeafDriftSystem.dispose();
       refs.fallLeafDriftSystem = null;
-    }
-    const wp = buildWeatherParticles(level.weather);
-    if (wp) {
-      refs.weatherPoints = wp;
-      refs.scene.add(wp);
     }
     if (level.weather === 'snow') {
       const driftSys = new SnowDriftGustSystem();
