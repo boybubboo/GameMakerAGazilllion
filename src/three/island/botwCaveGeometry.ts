@@ -48,6 +48,18 @@ export function createChiseledCavernRockGeometry(
     const dy = p.y / dirLen;
     const dz = p.z / dirLen;
 
+    // Superellipsoid (rounded-box) inflation so boulders have broad, flat-sided geological slabs
+    // and full corners that interlock tightly instead of pinching like spheres.
+    const boxExp = 0.74;
+    const bx = Math.sign(dx) * Math.pow(Math.abs(dx), boxExp);
+    const by = Math.sign(dy) * Math.pow(Math.abs(dy), boxExp);
+    const bz = Math.sign(dz) * Math.pow(Math.abs(dz), boxExp);
+    p.set(
+      THREE.MathUtils.lerp(p.x, bx * radius * 1.08, 0.58),
+      THREE.MathUtils.lerp(p.y, by * radius * 1.08, 0.58),
+      THREE.MathUtils.lerp(p.z, bz * radius * 1.08, 0.58)
+    );
+
     // Gentle low-frequency geological warp before planar cleavage
     const macroWarp =
       1.0 +
@@ -110,6 +122,10 @@ export interface CavernRoomBounds {
   openSouth?: boolean;
   openWest?: boolean;
   openEast?: boolean;
+  northPortalHalfW?: number;
+  northPortalHeight?: number;
+  southPortalHalfW?: number;
+  southPortalHeight?: number;
   sideOpenZMin?: number;
   sideOpenZMax?: number;
   sampleElev?: (lx: number, lz: number) => { floorY: number; ceilingY: number };
@@ -117,7 +133,8 @@ export interface CavernRoomBounds {
 
 /**
  * Generates a continuous, high-detail sculpted rock vault + floor ribbon for an underground
- * cavern zone, leaving doorway arches cleanly open where adjacent chambers connect.
+ * cavern zone, leaving doorway arches cleanly open where adjacent chambers connect and
+ * stitching continuous rock portal bulkheads whenever a wide room transitions to a narrower tunnel.
  */
 export function buildSculptedCavernChamberGeometry(
   spec: CavernRoomBounds,
@@ -142,6 +159,10 @@ export function buildSculptedCavernChamberGeometry(
   const cx = (spec.xMin + spec.xMax) * 0.5;
   const openZMin = spec.sideOpenZMin ?? spec.zMin + 1.8;
   const openZMax = spec.sideOpenZMax ?? spec.zMax - 1.8;
+
+  // Overlap open ends by 0.85m so adjacent chamber sleeves interlock with zero gap
+  const effZMax = spec.openSouth ? spec.zMax + 0.85 : spec.zMax;
+  const effZMin = spec.openNorth ? spec.zMin - 0.85 : spec.zMin;
 
   const evalElev = (lx: number, lz: number) => {
     if (spec.sampleElev) {
@@ -169,11 +190,11 @@ export function buildSculptedCavernChamberGeometry(
   const stride = archSegs + 3;
   for (let zi = 0; zi <= zSteps; zi++) {
     const vz = zi / zSteps;
-    const lz = THREE.MathUtils.lerp(spec.zMax, spec.zMin, vz);
+    const lz = THREE.MathUtils.lerp(effZMax, effZMin, vz);
     const { floorY: rowFloor } = evalElev(cx, lz);
 
     // Skirt right (+halfW)
-    wPos.push(cx + halfW + 1.2, rowFloor - 2.6, lz);
+    wPos.push(cx + halfW + 1.4, rowFloor - 2.8, lz);
     wUv.push(vz * spanZ * 0.14, -0.2);
     wCol.push(0.32, 0.31, 0.37);
 
@@ -231,7 +252,7 @@ export function buildSculptedCavernChamberGeometry(
       // while leaving the vaulted ceiling intact!
       const isRightSideQuad = ai <= 3;
       const isLeftSideQuad = ai >= stride - 5;
-      const lzMid = THREE.MathUtils.lerp(spec.zMax, spec.zMin, (zi + 0.5) / zSteps);
+      const lzMid = THREE.MathUtils.lerp(effZMax, effZMin, (zi + 0.5) / zSteps);
       const insideOpenSpanZ = lzMid <= openZMax && lzMid >= openZMin;
       if (insideOpenSpanZ && ((isRightSideQuad && spec.openEast) || (isLeftSideQuad && spec.openWest))) {
         continue;
@@ -240,29 +261,65 @@ export function buildSculptedCavernChamberGeometry(
     }
   }
 
-  // Sculpted rock end walls (closed ends only; open ends stay wide open into next chamber!)
-  const appendEndWall = (isNorthEnd: boolean) => {
+  // Sculpted rock end walls (closed ends) OR continuous stitched portal bulkheads (when a wide room opens into a narrower tunnel)
+  const appendEndWallOrBulkhead = (isNorthEnd: boolean, portalHalfW?: number, portalHeight?: number) => {
     const lzEnd = isNorthEnd ? spec.zMin : spec.zMax;
     const dirSign = isNorthEnd ? -1 : 1;
-    const ringCount = 5;
+    const hasPortal = typeof portalHalfW === 'number' && portalHalfW > 0.1;
+    const ringCount = hasPortal ? 4 : 5;
     const baseV = wPos.length / 3;
     const segs = archSegs;
+    const { floorY: centerFloor, ceilingY: centerCeil } = evalElev(cx, lzEnd);
+    const effPortalH = portalHeight ?? Math.max(3.6, (centerCeil - centerFloor) * 0.86);
+
     for (let ri = 0; ri <= ringCount; ri++) {
       const rt = ri / ringCount;
-      const shrink = 1 - rt * 0.92;
-      const pushOut = Math.sin(rt * Math.PI * 0.5) * 1.65 * dirSign;
       for (let ai = 0; ai <= segs; ai++) {
         const theta = (ai / segs) * Math.PI;
-        const lat = Math.cos(theta) * shrink;
-        const vert = Math.sin(theta) * shrink;
-        const vx = cx + Math.sign(lat) * Math.pow(Math.abs(lat), 0.78) * (halfW + 0.55);
-        const { floorY, ceilingY } = evalElev(vx, lzEnd);
-        const localH = Math.max(3.6, ceilingY - floorY);
-        const vy = floorY - 0.55 + Math.pow(Math.max(0, vert), 0.78) * (localH + 0.65);
-        const strata = Math.sin(vx * 0.55 + vy * 0.7 + seed) * 0.34;
-        wPos.push(vx, vy, lzEnd + pushOut + dirSign * Math.max(0, strata) * 0.45);
-        wUv.push(rt * 1.4, (ai / segs) * 2.8);
-        const ao = 0.4 + 0.4 * Math.max(0, vert);
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+
+        let vx: number;
+        let vy: number;
+        let vz: number;
+
+        if (hasPortal && portalHalfW) {
+          // Continuous annular rock bulkhead morphing from outer chamber arch (rt=0) into the exact portal arch (rt=0.75)
+          // and returning 1.35m along the tunnel throat (rt=1.0) so room transitions are 100% sealed with zero gaps!
+          const collarT = Math.min(1, rt / 0.75);
+          const throatT = Math.max(0, (rt - 0.75) / 0.25);
+          const outerX = cx + Math.sign(cosT) * Math.pow(Math.abs(cosT), 0.78) * (halfW + 0.65);
+          const innerX = cx + cosT * portalHalfW;
+          vx = THREE.MathUtils.lerp(outerX, innerX, collarT);
+
+          const { floorY, ceilingY } = evalElev(vx, lzEnd);
+          const localH = Math.max(3.6, ceilingY - floorY);
+          const outerY = floorY - 0.85 + Math.pow(Math.max(0, sinT), 0.78) * (localH + 1.05);
+          const innerY = centerFloor - 0.45 + Math.pow(Math.max(0, sinT), 0.82) * (effPortalH + 0.55);
+          vy = THREE.MathUtils.lerp(outerY, innerY, collarT);
+
+          const strata =
+            Math.sin(vx * 0.52 + vy * 0.68 + seed) * 0.35 +
+            Math.cos(vx * 0.95 - vy * 0.55) * 0.22;
+          const bulge = Math.sin(collarT * Math.PI) * (0.45 + Math.max(0, strata) * 0.45);
+          const throatReturn = throatT * 1.35;
+          vz = lzEnd + dirSign * (bulge + throatReturn);
+        } else {
+          const shrink = 1 - rt * 0.92;
+          const pushOut = Math.sin(rt * Math.PI * 0.5) * 1.65 * dirSign;
+          const lat = cosT * shrink;
+          const vert = sinT * shrink;
+          vx = cx + Math.sign(lat) * Math.pow(Math.abs(lat), 0.78) * (halfW + 0.55);
+          const { floorY, ceilingY } = evalElev(vx, lzEnd);
+          const localH = Math.max(3.6, ceilingY - floorY);
+          vy = floorY - 0.55 + Math.pow(Math.max(0, vert), 0.78) * (localH + 0.65);
+          const strata = Math.sin(vx * 0.55 + vy * 0.7 + seed) * 0.34;
+          vz = lzEnd + pushOut + dirSign * Math.max(0, strata) * 0.45;
+        }
+
+        wPos.push(vx, vy, vz);
+        wUv.push(rt * 1.6, (ai / segs) * 2.8);
+        const ao = 0.38 + 0.42 * Math.max(0, sinT) * (hasPortal ? 1 - rt * 0.18 : 1 - rt * 0.3);
         wCol.push(ao * 0.86, ao * 0.88, ao * 1.0);
       }
     }
@@ -281,8 +338,18 @@ export function buildSculptedCavernChamberGeometry(
       }
     }
   };
-  if (!spec.openNorth) appendEndWall(true);
-  if (!spec.openSouth) appendEndWall(false);
+
+  if (!spec.openNorth) {
+    appendEndWallOrBulkhead(true);
+  } else if (spec.northPortalHalfW && spec.northPortalHalfW < halfW - 0.4) {
+    appendEndWallOrBulkhead(true, spec.northPortalHalfW, spec.northPortalHeight);
+  }
+
+  if (!spec.openSouth) {
+    appendEndWallOrBulkhead(false);
+  } else if (spec.southPortalHalfW && spec.southPortalHalfW < halfW - 0.4) {
+    appendEndWallOrBulkhead(false, spec.southPortalHalfW, spec.southPortalHeight);
+  }
 
   const shellGeo = new THREE.BufferGeometry();
   shellGeo.setAttribute('position', new THREE.Float32BufferAttribute(wPos, 3));
@@ -416,35 +483,67 @@ export function buildBotwCaveMouth(
     roughness: 0.94,
   });
 
+  // 0. Continuous Sculpted Dark-Bedrock Backing Collar & Throat Sleeve behind the arch boulders
+  // Seals 100% of any gap between the entrance boulders and the mountain terrain cutout!
+  const backingSleeveSpec: CavernRoomBounds = {
+    xMin: -4.2,
+    xMax: 4.2,
+    zMin: -6.8,
+    zMax: 1.35,
+    floorStartY: 0.0,
+    floorEndY: -1.1,
+    ceilingStartY: 5.35,
+    ceilingEndY: 4.75,
+    rampAxis: 'z',
+    openNorth: true,
+    openSouth: true,
+    southPortalHalfW: 3.15,
+    southPortalHeight: 4.55,
+  };
+  const backingSleeve = buildSculptedCavernChamberGeometry(backingSleeveSpec, {
+    zSteps: 6,
+    archSegs: 12,
+    seed: 109,
+    sculptAmp: 0.38,
+  });
+  const backingMat = botwStoneMat.clone();
+  backingMat.color = new THREE.Color('#5A5868');
+  backingMat.side = THREE.DoubleSide;
+  const backingMesh = new THREE.Mesh(backingSleeve.shellGeo, backingMat);
+  backingMesh.castShadow = true;
+  backingMesh.receiveShadow = true;
+  g.add(backingMesh);
+  backingSleeve.floorGeo.dispose();
+
   // 1. Stacked Chiseled Planar Boulders forming the asymmetrical BotW stone archway & mountain collar
   const archBoulders: Array<[number, number, number, number, number, number, number, number, number, number]> = [
     // [x, y, z, sx, sy, sz, rx, ry, rz, geoIdx]
-    // Left tiered cheek & colossal foundation rocks
-    [-4.35, 1.35, 0.75, 2.35, 2.25, 2.45, 0.12, 0.34, -0.1, 0],
-    [-3.75, 3.35, 0.15, 2.15, 2.35, 2.55, 0.08, 0.28, -0.24, 1],
-    [-5.95, 2.35, -0.85, 3.15, 3.65, 3.3, 0.14, 0.55, -0.08, 2],
-    [-6.65, 1.45, 2.15, 2.1, 1.65, 2.15, -0.05, 0.82, 0.05, 0],
-    [-3.25, 0.35, 2.75, 1.35, 0.82, 1.25, 0.06, -0.4, 0.08, 1],
+    // Left tiered cheek & colossal foundation rocks (inflated ~18% so adjacent slab faces deeply overlap)
+    [-4.25, 1.35, 0.75, 2.75, 2.55, 2.85, 0.12, 0.34, -0.1, 0],
+    [-3.7, 3.35, 0.15, 2.55, 2.68, 2.9, 0.08, 0.28, -0.24, 1],
+    [-5.85, 2.35, -0.85, 3.65, 4.1, 3.75, 0.14, 0.55, -0.08, 2],
+    [-6.55, 1.45, 2.1, 2.45, 1.95, 2.5, -0.05, 0.82, 0.05, 0],
+    [-3.25, 0.35, 2.75, 1.62, 0.98, 1.5, 0.06, -0.4, 0.08, 1],
     // Right tiered cheek & jutting upper-right mass
-    [4.25, 1.25, 0.95, 2.25, 2.1, 2.35, -0.1, -0.38, 0.12, 1],
-    [3.85, 3.15, 0.25, 2.05, 2.45, 2.45, 0.12, -0.32, 0.26, 2],
-    [6.15, 2.45, -0.75, 3.25, 3.75, 3.35, -0.08, -0.52, 0.1, 0],
-    [6.35, 1.25, 2.25, 1.95, 1.45, 2.05, 0.04, -0.75, -0.06, 1],
-    [3.45, 0.28, 2.95, 1.28, 0.76, 1.2, -0.08, 0.45, -0.05, 0],
+    [4.15, 1.25, 0.95, 2.65, 2.45, 2.75, -0.1, -0.38, 0.12, 1],
+    [3.8, 3.15, 0.25, 2.45, 2.8, 2.85, 0.12, -0.32, 0.26, 2],
+    [6.05, 2.45, -0.75, 3.7, 4.2, 3.8, -0.08, -0.52, 0.1, 0],
+    [6.25, 1.25, 2.2, 2.3, 1.75, 2.4, 0.04, -0.75, -0.06, 1],
+    [3.45, 0.28, 2.95, 1.55, 0.92, 1.45, -0.08, 0.45, -0.05, 0],
     // Asymmetrical cantilevered keystone brow slab leaning right-upward + left crown ledge
-    [1.45, 5.55, 0.25, 4.45, 1.68, 3.15, 0.18, -0.22, 0.24, 0],
-    [-2.45, 4.95, 0.05, 3.35, 1.62, 2.95, 0.14, 0.26, -0.22, 1],
-    [0.05, 6.25, -1.65, 5.4, 2.15, 3.4, 0.08, 0.12, 0.06, 2],
+    [1.4, 5.45, 0.25, 4.95, 1.98, 3.65, 0.18, -0.22, 0.24, 0],
+    [-2.4, 4.85, 0.05, 3.85, 1.92, 3.45, 0.14, 0.26, -0.22, 1],
+    [0.05, 6.15, -1.65, 5.95, 2.5, 3.9, 0.08, 0.12, 0.06, 2],
     // Deep recessed portal throat ribs sealing cleanly into Mount Shadowrock terrain aperture
-    [-4.85, 1.65, -2.95, 2.45, 4.2, 3.15, 0.1, 0.22, -0.15, 2],
-    [4.85, 1.65, -2.95, 2.45, 4.2, 3.15, -0.08, -0.22, 0.15, 0],
-    [0.0, 6.35, -4.45, 5.8, 2.35, 3.3, 0.06, -0.1, 0.02, 1],
-    [0.0, 6.75, -6.2, 6.2, 2.5, 3.2, 0.05, 0.08, -0.02, 2],
-    [-5.85, 2.45, -5.85, 3.2, 4.6, 3.6, 0.12, 0.35, 0.05, 0],
-    [5.85, 2.45, -5.85, 3.2, 4.6, 3.6, -0.1, -0.35, -0.05, 1],
+    [-4.75, 1.65, -2.95, 2.85, 4.65, 3.6, 0.1, 0.22, -0.15, 2],
+    [4.75, 1.65, -2.95, 2.85, 4.65, 3.6, -0.08, -0.22, 0.15, 0],
+    [0.0, 6.25, -4.45, 6.35, 2.7, 3.8, 0.06, -0.1, 0.02, 1],
+    [0.0, 6.65, -6.2, 6.75, 2.85, 3.7, 0.05, 0.08, -0.02, 2],
+    [-5.75, 2.45, -5.85, 3.65, 5.05, 4.1, 0.12, 0.35, 0.05, 0],
+    [5.75, 2.45, -5.85, 3.65, 5.05, 4.1, -0.1, -0.35, -0.05, 1],
     // Lower hillside anchor skirts burying bottom edges deeply below terrain surface
-    [-8.6, 0.85, -2.4, 3.6, 3.4, 3.8, 0.1, 0.7, 0.08, 1],
-    [8.6, 0.85, -2.4, 3.6, 3.4, 3.8, -0.1, -0.7, -0.08, 2],
+    [-8.4, 0.85, -2.4, 4.1, 3.85, 4.3, 0.1, 0.7, 0.08, 1],
+    [8.4, 0.85, -2.4, 4.1, 3.85, 4.3, -0.1, -0.7, -0.08, 2],
   ];
 
   const rockGeos = [boulderA, boulderB, boulderC];
@@ -457,6 +556,18 @@ export function buildBotwCaveMouth(
     m.receiveShadow = true;
     g.add(m);
   }
+
+  // 1b. Automatic Boulder-Joint Seam Sealer: detects every pair of neighboring boulders & floor crevices
+  // and wedges chiseled rock slabs, plush moss cushions, and gnarled root fillets directly into the joints!
+  sealBoulderClusterSeams(
+    g,
+    archBoulders.map(([x, y, z, sx, sy, sz]) => ({ x, y, z, sx, sy, sz })),
+    boulderB,
+    botwStoneMat,
+    mossMat,
+    browMossMat,
+    barkMat
+  );
 
   // 2. Sculpted Lush Moss Blankets hugging rock shelves & brow crest
   const mossCushions: Array<[number, number, number, number, number, number, number, boolean]> = [
@@ -713,4 +824,96 @@ export function buildBotwCaveMouth(
   // 7. Inviting Exterior Entrance Torches flanking the shadowed stone archway
   addWallTorch(g, -2.95, 2.25, 1.15, 0.75, 0.65, flameMeshes, torchLights, true, 0.2);
   addWallTorch(g, 2.95, 2.25, 1.15, -0.75, 0.65, flameMeshes, torchLights, true, 1.4);
+}
+
+/**
+ * Automatically detects joint seams between neighboring boulders in a cave arch or cluster
+ * and wedges chiseled rock filler slabs, plush moss fillets, and creeping root tendrils
+ * directly into the creases so boulder assemblies look organically grown and 100% gap-free.
+ */
+export function sealBoulderClusterSeams(
+  parent: THREE.Group,
+  boulders: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }>,
+  rockGeo: THREE.BufferGeometry,
+  stoneMat: THREE.Material,
+  mossMat: THREE.Material,
+  mossBrightMat?: THREE.Material,
+  barkMat?: THREE.Material
+): void {
+  let seamCount = 0;
+  for (let i = 0; i < boulders.length; i++) {
+    const a = boulders[i];
+    const radA = (a.sx + a.sy + a.sz) / 3;
+    for (let j = i + 1; j < boulders.length; j++) {
+      const b = boulders[j];
+      const radB = (b.sx + b.sy + b.sz) / 3;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const reach = (radA + radB) * 1.12;
+      if (dist <= 0.1 || dist > reach) continue;
+
+      // Contact midpoint weighted by relative boulder radii
+      const wA = radB / (radA + radB);
+      const mx = a.x + dx * wA;
+      const my = a.y + dy * wA;
+      const mz = a.z + dz * wA;
+
+      // Keep clear of the central walkable portal passage (-2.25 < x < 2.25 and y < 3.6)
+      if (Math.abs(mx) < 2.15 && my < 3.55 && mz > -4.8) continue;
+
+      const jointScale = Math.min(radA, radB);
+      const yaw = Math.atan2(dx, dz);
+
+      // 1. Wedged rock seam-plug slab bridging the pinch crease between boulder A and boulder B
+      const wedge = new THREE.Mesh(rockGeo, stoneMat);
+      wedge.position.set(mx, my, mz);
+      wedge.scale.set(jointScale * 0.62, jointScale * 0.54, jointScale * 0.68);
+      wedge.rotation.set((seamCount % 5) * 0.14, yaw + 0.4, (seamCount % 3) * 0.18);
+      wedge.castShadow = false;
+      wedge.receiveShadow = true;
+      parent.add(wedge);
+
+      // 2. Organic moss cushion fillet nestled along upper/outer joint crease
+      if (mz > -3.8 && my > 0.25) {
+        const mossFillet = new THREE.Mesh(
+          rockGeo,
+          mossBrightMat && seamCount % 2 === 0 ? mossBrightMat : mossMat
+        );
+        mossFillet.position.set(
+          mx + Math.sign(mx || 1) * 0.12,
+          my + jointScale * 0.22,
+          mz + 0.16
+        );
+        mossFillet.scale.set(jointScale * 0.56, jointScale * 0.24, jointScale * 0.48);
+        mossFillet.rotation.set(0.12, yaw, -0.15 * Math.sign(mx || 1));
+        mossFillet.castShadow = false;
+        mossFillet.receiveShadow = true;
+        parent.add(mossFillet);
+      }
+
+      // 3. Creeping root tendril hugging deep vertical/diagonal boulder joints near the entrance
+      if (barkMat && seamCount % 3 === 0 && mz > -2.5 && my > 0.8 && my < 5.8) {
+        const signX = Math.sign(mx || 1);
+        const rootPts = [
+          new THREE.Vector3(a.x + signX * 0.25, a.y + 0.35, a.z + 0.35),
+          new THREE.Vector3(mx + signX * 0.32, my, mz + 0.42),
+          new THREE.Vector3(b.x + signX * 0.22, Math.max(0.05, b.y - 0.35), b.z + 0.32),
+        ];
+        const rootMesh = createTaperedCurveMesh(
+          rootPts,
+          0.11 * Math.min(1.4, jointScale * 0.5),
+          0.032,
+          8,
+          5,
+          barkMat
+        );
+        rootMesh.castShadow = false;
+        parent.add(rootMesh);
+      }
+
+      seamCount++;
+    }
+  }
 }

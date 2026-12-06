@@ -8,20 +8,31 @@ import {
 } from 'three/webgpu';
 import {
   Fn,
+  abs,
+  cameraWorldMatrix,
   clamp,
   cos,
+  dot,
+  exp,
   float,
   floor,
+  fract,
+  instanceIndex,
   length,
   max,
   min,
   mix,
+  normalView,
   positionLocal,
+  positionViewDirection,
   positionWorld,
+  pow,
   sin,
   smoothstep,
+  sqrt,
   step,
   uniform,
+  uv,
   vec2,
   vec3,
   vec4,
@@ -71,6 +82,7 @@ import {
   buildBotwCaveMouth,
   buildSculptedCavernChamberGeometry,
   createChiseledCavernRockGeometry,
+  sealBoulderClusterSeams,
 } from './botwCaveGeometry';
 
 function normalizeGeometryForMerge(src: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -311,6 +323,10 @@ export function buildMountainCaveInterior(
       rampAxis: 'z' as const,
       openSouth: true,
       openNorth: true,
+      southPortalHalfW: 3.1,
+      southPortalHeight: 4.35,
+      northPortalHalfW: 4.3,
+      northPortalHeight: 5.85,
       openWest: true,
       openEast: true,
       sideOpenZMin: -37.8,
@@ -383,6 +399,8 @@ export function buildMountainCaveInterior(
       ceilingStartY: -5.75,
       ceilingEndY: -5.75,
       openSouth: true,
+      southPortalHalfW: 4.3,
+      southPortalHeight: 6.4,
       openWest: true,
       openEast: true,
       sideOpenZMin: -83.2,
@@ -445,6 +463,7 @@ export function buildMountainCaveInterior(
   }
 
   // 3. Recessed Stone Rib Arches along Entry Corridor & Portal Shoulders sealing room-width transitions
+  const shoulderRecords: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [];
   const addRockShoulder = (
     x: number,
     y: number,
@@ -461,32 +480,42 @@ export function buildMountainCaveInterior(
     m.castShadow = false;
     m.receiveShadow = true;
     g.add(m);
+    shoulderRecords.push({ x, y, z, sx, sy, sz });
   };
 
   // Entry Corridor dark carved stone arch ribs framing perspective down into the earth
   for (const rz of [-4.2, -9.8, -15.5, -20.8]) {
     const { floorY, ceilingY } = sampleLocalElev(0, rz);
     const h = ceilingY - floorY;
-    addRockShoulder(-3.25, floorY + h * 0.45, rz, 0.95, h * 0.56, 1.05, 0.2);
-    addRockShoulder(3.25, floorY + h * 0.45, rz, 0.95, h * 0.56, 1.05, -0.2);
-    addRockShoulder(0, ceilingY + 0.35, rz, 3.6, 0.95, 1.1, rz * 0.1);
+    addRockShoulder(-3.2, floorY + h * 0.45, rz, 1.25, h * 0.64, 1.35, 0.2);
+    addRockShoulder(3.2, floorY + h * 0.45, rz, 1.25, h * 0.64, 1.35, -0.2);
+    addRockShoulder(0, ceilingY + 0.25, rz, 3.9, 1.15, 1.35, rz * 0.1);
   }
 
   // Portal shoulders framing wide Echo Crossroads south & north portals + Abyssal Vault south portal
   const transitionShoulders: Array<[number, number, number, number, number, number, number]> = [
     // Entry -> Echo Crossroads (entry width ±3.2 into ±10.5)
-    [-7.1, -3.5, -22.2, 4.1, 6.2, 1.9, 0.28],
-    [7.1, -3.5, -22.2, 4.1, 6.2, 1.9, -0.28],
+    [-7.1, -3.5, -22.2, 4.6, 6.8, 2.3, 0.28],
+    [7.1, -3.5, -22.2, 4.6, 6.8, 2.3, -0.28],
     // Echo Crossroads -> Grand Stairwell (±10.5 into ±4.4)
-    [-7.6, -4.2, -40.3, 3.6, 5.8, 2.0, -0.25],
-    [7.6, -4.2, -40.3, 3.6, 5.8, 2.0, 0.25],
+    [-7.6, -4.2, -40.3, 4.2, 6.4, 2.4, -0.25],
+    [7.6, -4.2, -40.3, 4.2, 6.4, 2.4, 0.25],
     // Grand Stairwell -> Abyssal Vault (±4.4 into ±17.0)
-    [-11.2, -13.2, -57.2, 7.2, 7.8, 2.5, 0.22],
-    [11.2, -13.2, -57.2, 7.2, 7.8, 2.5, -0.22],
+    [-11.2, -13.2, -57.2, 7.8, 8.4, 2.9, 0.22],
+    [11.2, -13.2, -57.2, 7.8, 8.4, 2.9, -0.22],
   ];
   for (const [x, y, z, sx, sy, sz, ry] of transitionShoulders) {
     addRockShoulder(x, y, z, sx, sy, sz, ry);
   }
+  sealBoulderClusterSeams(
+    g,
+    shoulderRecords,
+    boulderGeo,
+    botwPillarMat,
+    mossMat,
+    mossBrightMat,
+    barkRootMat
+  );
 
   // 4. Carved Stone Masonry Steps (24-step Grand Subterranean Descent + branch terraces)
   const stepStoneMat = botwPillarMat;
@@ -609,20 +638,289 @@ export function buildMountainCaveInterior(
     g.add(st);
   }
 
-  // Soft translucent Abyssal Skylight Fissure Beam filtering softly down from high mountain crack
-  const beamGeo = new THREE.CylinderGeometry(1.3, 4.4, 13.5, 18, 1, true);
-  const beamMat = new THREE.MeshBasicMaterial({
-    color: '#A5F3FC',
-    transparent: true,
-    opacity: 0.085,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+  const activeTimeUniform = timeUniform ?? getSharedBotwUniforms().uTime;
+  const uShaftTime = asIslandFloatUniformNode(activeTimeUniform, 0);
+
+  /**
+   * Builds a diffused, Gaussian-blurred volumetric cave light shaft (zero geometric cone edges)
+   * paired with GPU-billboarded dust motes that circulate and illuminate strictly inside the beam.
+   */
+  const addDiffusedCaveLightShaft = (opts: {
+    x: number;
+    y: number;
+    z: number;
+    topRadius: number;
+    bottomRadius: number;
+    height: number;
+    colorHex: string;
+    coreHex?: string;
+    rotX?: number;
+    rotZ?: number;
+    opacity?: number;
+    moteCount?: number;
+    floorPoolY?: number;
+  }) => {
+    const shaftGroup = new THREE.Group();
+    shaftGroup.position.set(opts.x, opts.y, opts.z);
+    if (opts.rotX) shaftGroup.rotation.x = opts.rotX;
+    if (opts.rotZ) shaftGroup.rotation.z = opts.rotZ;
+    shaftGroup.userData.skipBotwStyle = true;
+
+    const baseCol = new THREE.Color(opts.colorHex);
+    const coreCol = new THREE.Color(opts.coreHex ?? '#FFFFFF').lerp(baseCol, 0.35);
+    const maxAlpha = opts.opacity ?? 0.14;
+
+    const buildDiffusedBeamMat = (layerScale: number, fresnelPower: number) => {
+      const mat = new MeshBasicNodeMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.FrontSide,
+        toneMapped: false,
+      });
+      mat.userData.skipBotwStyle = true;
+      mat.colorNode = Fn(() => {
+        const uCoord = uv().x;
+        const vCoord = uv().y; // 1 = top fissure, 0 = cavern floor
+        const t = uShaftTime;
+
+        // True view-space Gaussian Fresnel blur erases the cylinder/cone silhouette from every angle
+        const ndotv = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
+        const edgeBlur = pow(smoothstep(float(0.0), float(0.94), ndotv), float(fresnelPower));
+
+        // Soft vertical top & bottom diffusion (melts smoothly into cavern ceiling & floor mist)
+        const topBlur = pow(smoothstep(float(1.0), float(0.68), vCoord), float(1.4));
+        const bottomBlur = pow(smoothstep(float(0.0), float(0.48), vCoord), float(1.65));
+        const verticalEnvelope = topBlur.mul(bottomBlur);
+
+        // Slow, soft atmospheric ray curtains & misty light diffusion
+        const curtainA = sin(uCoord.mul(12.566).add(t.mul(0.28)).add(vCoord.mul(3.2))).mul(0.5).add(0.5);
+        const curtainB = cos(uCoord.mul(25.132).sub(t.mul(0.36)).sub(vCoord.mul(4.5))).mul(0.5).add(0.5);
+        const mistWave = float(0.72).add(curtainA.mul(0.18)).add(curtainB.mul(0.14));
+
+        const col = mix(
+          vec3(baseCol.r, baseCol.g, baseCol.b),
+          vec3(coreCol.r, coreCol.g, coreCol.b),
+          edgeBlur.mul(vCoord.mul(0.5).add(0.35))
+        );
+        const alpha = clamp(
+          edgeBlur.mul(verticalEnvelope).mul(mistWave).mul(float(maxAlpha * layerScale)),
+          float(0.0),
+          float(0.42)
+        );
+        return vec4(col, alpha);
+      })();
+      return mat;
+    };
+
+    // Inner bright core shaft + wider outer Gaussian-blurred atmospheric haze
+    const coreGeo = new THREE.CylinderGeometry(
+      opts.topRadius * 0.72,
+      opts.bottomRadius * 0.78,
+      opts.height,
+      28,
+      6,
+      true
+    );
+    const coreMesh = new THREE.Mesh(coreGeo, buildDiffusedBeamMat(1.0, 3.8));
+    coreMesh.renderOrder = 16;
+    coreMesh.userData.skipBotwStyle = true;
+
+    const outerBlurGeo = new THREE.CylinderGeometry(
+      opts.topRadius * 1.18,
+      opts.bottomRadius * 1.25,
+      opts.height * 1.04,
+      28,
+      6,
+      true
+    );
+    const outerBlurMesh = new THREE.Mesh(outerBlurGeo, buildDiffusedBeamMat(0.62, 2.7));
+    outerBlurMesh.renderOrder = 15;
+    outerBlurMesh.userData.skipBotwStyle = true;
+    shaftGroup.add(outerBlurMesh, coreMesh);
+
+    // Soft Gaussian floor light pool where the diffused beam meets the cavern floor
+    if (typeof opts.floorPoolY === 'number') {
+      const poolMat = new MeshBasicNodeMaterial({
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.DoubleSide,
+        toneMapped: false,
+      });
+      poolMat.userData.skipBotwStyle = true;
+      poolMat.colorNode = Fn(() => {
+        const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+        const r = length(p);
+        const gaussian = pow(smoothstep(float(1.0), float(0.0), r), float(2.8));
+        const shimmer = float(0.92).add(sin(uShaftTime.mul(1.4).add(r.mul(4.0))).mul(0.08));
+        const col = mix(
+          vec3(baseCol.r, baseCol.g, baseCol.b),
+          vec3(coreCol.r, coreCol.g, coreCol.b),
+          gaussian
+        );
+        return vec4(col, gaussian.mul(shimmer).mul(float(maxAlpha * 1.35)));
+      })();
+      const poolR = opts.bottomRadius * 1.15;
+      const poolMesh = new THREE.Mesh(new THREE.PlaneGeometry(poolR * 2, poolR * 2), poolMat);
+      poolMesh.rotation.x = -Math.PI / 2;
+      poolMesh.position.set(opts.x, opts.floorPoolY, opts.z);
+      poolMesh.renderOrder = 14;
+      poolMesh.userData.skipBotwStyle = true;
+      g.add(poolMesh);
+    }
+
+    // GPU-billboarded dust motes strictly confined inside the conical shaft volume and reacting to beam intensity
+    const moteCount = opts.moteCount ?? 64;
+    const moteGeo = new THREE.PlaneGeometry(1, 1);
+    const moteMat = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    moteMat.userData.skipBotwStyle = true;
+
+    const hashMote = (idx: any, salt: number) =>
+      fract(sin(float(idx).add(salt).mul(12.9898)).mul(43758.5453));
+
+    const topRNode = float(opts.topRadius * 0.88);
+    const btmRNode = float(opts.bottomRadius * 0.88);
+    const heightNode = float(opts.height);
+
+    moteMat.positionNode = Fn(() => {
+      const i = instanceIndex;
+      const rx = hashMote(i, 1.31);
+      const ry = hashMote(i, 7.73);
+      const rz = hashMote(i, 15.19);
+      const speed = float(0.025).add(hashMote(i, 23.41).mul(0.045));
+
+      // Vertical position fraction (0 = bottom of shaft, 1 = top of shaft) with gentle thermal drift
+      const hFrac = fract(ry.add(uShaftTime.mul(speed)));
+      const localY = hFrac.sub(0.5).mul(heightNode);
+
+      // Exact conical shaft radius at this height so motes stay strictly inside the beam cone
+      const maxConeR = mix(btmRNode, topRNode, hFrac);
+      const rNorm = sqrt(rx).mul(float(0.82).add(sin(uShaftTime.mul(0.7).add(rz.mul(6.283))).mul(0.14)));
+      const radialDist = clamp(rNorm, float(0.02), float(0.98)).mul(maxConeR);
+      const swirlAngle = rz.mul(6.28318).add(uShaftTime.mul(float(0.28).add(rx.mul(0.22))));
+
+      const localX = cos(swirlAngle).mul(radialDist);
+      const localZ = sin(swirlAngle).mul(radialDist);
+
+      const twinkle = sin(uShaftTime.mul(2.4).add(rx.mul(18.84))).mul(0.25).add(0.9);
+      const moteSize = float(0.075).add(hashMote(i, 31.7).mul(0.11)).mul(twinkle);
+
+      // Camera-aligned billboard offset in local shaft space
+      const billboard = cameraWorldMatrix.mul(
+        vec4(positionLocal.x.mul(moteSize), positionLocal.y.mul(moteSize), 0.0, 0.0)
+      ).xyz;
+
+      return vec3(localX, localY, localZ).add(billboard);
+    })();
+
+    moteMat.colorNode = Fn(() => {
+      const i = instanceIndex;
+      const rx = hashMote(i, 1.31);
+      const ry = hashMote(i, 7.73);
+      const rz = hashMote(i, 15.19);
+      const speed = float(0.025).add(hashMote(i, 23.41).mul(0.045));
+      const hFrac = fract(ry.add(uShaftTime.mul(speed)));
+      const rNorm = clamp(
+        sqrt(rx).mul(float(0.82).add(sin(uShaftTime.mul(0.7).add(rz.mul(6.283))).mul(0.14))),
+        float(0.0),
+        float(1.0)
+      );
+
+      // Soft circular bokeh dust particle shape
+      const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+      const d = length(p);
+      const bokeh = pow(max(float(0.0), float(1.0).sub(d)), float(2.4));
+
+      // Motes react to the light shaft: glowing brightest in the central core of the beam
+      // and fading to 0 as they approach the blurred outer boundary or top/bottom of the shaft!
+      const radialBeamReact = pow(smoothstep(float(1.0), float(0.12), rNorm), float(1.85));
+      const verticalBeamReact = smoothstep(float(0.02), float(0.22), hFrac).mul(
+        smoothstep(float(0.98), float(0.76), hFrac)
+      );
+      const glint = float(0.68).add(sin(uShaftTime.mul(3.1).add(rx.mul(25.13))).mul(0.32));
+
+      const moteCol = mix(
+        vec3(baseCol.r, baseCol.g, baseCol.b),
+        vec3(1.0, 0.98, 0.9),
+        radialBeamReact.mul(0.65)
+      );
+      const alpha = clamp(
+        bokeh.mul(radialBeamReact).mul(verticalBeamReact).mul(glint).mul(0.85),
+        float(0.0),
+        float(0.95)
+      );
+      return vec4(moteCol, alpha);
+    })();
+
+    const moteInst = new THREE.InstancedMesh(moteGeo, moteMat, moteCount);
+    moteInst.frustumCulled = false;
+    moteInst.renderOrder = 17;
+    moteInst.userData.skipBotwStyle = true;
+    const ident = new THREE.Matrix4();
+    for (let mi = 0; mi < moteCount; mi++) {
+      moteInst.setMatrixAt(mi, ident);
+    }
+    moteInst.instanceMatrix.needsUpdate = true;
+    shaftGroup.add(moteInst);
+
+    g.add(shaftGroup);
+  };
+
+  // 1) Abyssal Vault Skylight Fissure Beam + reactive in-beam dust motes
+  addDiffusedCaveLightShaft({
+    x: 0.0,
+    y: -12.3,
+    z: -72.5,
+    topRadius: 1.45,
+    bottomRadius: 4.5,
+    height: 13.5,
+    colorHex: '#A5F3FC',
+    coreHex: '#ECFEFF',
+    rotZ: 0.06,
+    opacity: 0.13,
+    moteCount: 72,
+    floorPoolY: -18.98,
   });
-  const skylightBeam = new THREE.Mesh(beamGeo, beamMat);
-  skylightBeam.position.set(0.0, -12.3, -72.5);
-  skylightBeam.rotation.z = 0.06;
-  g.add(skylightBeam);
+
+  // 2) Root-Bound Waterfall Grotto Skylight Shaft + reactive in-beam dust motes
+  addDiffusedCaveLightShaft({
+    x: -21.8,
+    y: -5.25,
+    z: -30.8,
+    topRadius: 0.95,
+    bottomRadius: 2.85,
+    height: 8.1,
+    colorHex: '#6EE7B7',
+    coreHex: '#ECFDF5',
+    rotX: 0.05,
+    rotZ: -0.08,
+    opacity: 0.12,
+    moteCount: 48,
+    floorPoolY: -9.26,
+  });
+
+  // 3) Sunlit Cave Entrance Threshold Sunbeam + reactive in-beam dust motes
+  addDiffusedCaveLightShaft({
+    x: 0.0,
+    y: 2.25,
+    z: -1.6,
+    topRadius: 1.15,
+    bottomRadius: 2.8,
+    height: 5.2,
+    colorHex: '#FDE68A',
+    coreHex: '#FFFBEB',
+    rotX: -0.34,
+    rotZ: 0.05,
+    opacity: 0.13,
+    moteCount: 48,
+  });
 
   // 7. Root-Bound Waterfall Grotto (West Branch: twisted descending ceiling roots + glowing waterfall)
   const ceilingRoots: Array<[number, number, number, number]> = [
@@ -646,7 +944,6 @@ export function buildMountainCaveInterior(
     g.add(rootMesh);
   }
   // Cascading TSL Animated Waterfall Curtain + Plunge Foam down the western wall of Root-Bound Grotto
-  const activeTimeUniform = timeUniform ?? getSharedBotwUniforms().uTime;
   const waterfallMat = createWaterfallTslMaterial(activeTimeUniform, {
     isCave: true,
     baseColorHex: '#35C9E8',
@@ -729,19 +1026,28 @@ export function buildMountainCaveInterior(
   shrineGem.userData.floatSpin = true;
   g.add(shrineGem);
 
-  const shrineHalo = new THREE.Mesh(
-    new THREE.RingGeometry(3.95, 4.35, 28),
-    new THREE.MeshBasicMaterial({
-      color: '#67E8F9',
-      transparent: true,
-      opacity: 0.36,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
+  // Soft radial-Gaussian shrine water halo (replaces rigid RingGeometry)
+  const shrineHaloMat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  shrineHaloMat.userData.skipBotwStyle = true;
+  shrineHaloMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+    const r = length(p);
+    const ringBand = exp(pow(r.sub(0.76).div(0.14), float(2.0)).negate());
+    const coreGlow = pow(smoothstep(float(0.85), float(0.0), r), float(2.4)).mul(0.45);
+    const pulse = float(0.88).add(sin(uShaftTime.mul(1.8).sub(r.mul(5.0))).mul(0.12));
+    const alpha = clamp(ringBand.mul(0.32).add(coreGlow).mul(pulse), float(0.0), float(0.48));
+    return vec4(vec3(0.4, 0.91, 0.98), alpha);
+  })();
+  const shrineHalo = new THREE.Mesh(new THREE.PlaneGeometry(10.8, 10.8), shrineHaloMat);
   shrineHalo.rotation.x = -Math.PI / 2;
   shrineHalo.position.set(25.2, -19.26, -72.5);
+  shrineHalo.userData.skipBotwStyle = true;
   g.add(shrineHalo);
 
   // 10. Flickering Wall Torches on BOTH sides of Entry Corridor, Echo Crossroads & 24-step Grand Stairwell
@@ -1973,17 +2279,171 @@ export function buildCavesGroup(
     0.86
   ) as THREE.MeshStandardMaterial;
 
-  const puddleWaterMat = new THREE.MeshStandardMaterial({
-    color: '#1E5E7E',
-    roughness: 0.06,
-    metalness: 0.38,
+  const buildOrganicPuddleGeometry = (baseR: number, seed: number, segments = 32): THREE.BufferGeometry => {
+    const s = Math.abs(seed);
+    const p1 = (((s * 1.73) % 10) / 10) * Math.PI * 2;
+    const p2 = (((s * 3.41) % 10) / 10) * Math.PI * 2;
+    const p3 = (((s * 5.17) % 10) / 10) * Math.PI * 2;
+    const elong = 0.76 + (((s * 7.23) % 10) / 10) * 0.44;
+    const invElong = 1 / Math.sqrt(elong);
+    const rot = (((s * 11.19) % 10) / 10) * Math.PI * 2;
+    const cosRot = Math.cos(rot);
+    const sinRot = Math.sin(rot);
+
+    const ringPts: [number, number, number][] = [];
+    const ringUvs: [number, number][] = [];
+
+    for (let i = 0; i <= segments; i++) {
+      const ang = (i / segments) * Math.PI * 2;
+      // Multi-harmonic natural lobe deformations so the puddle is an organic amoeba, not a circle
+      const rHarmonic =
+        0.82 +
+        0.18 * Math.sin(2 * ang + p1) +
+        0.12 * Math.cos(3 * ang + p2) +
+        0.07 * Math.sin(5 * ang + p3);
+      const r = baseR * Math.max(0.38, rHarmonic);
+
+      const rawX = Math.cos(ang) * r * elong;
+      const rawZ = -Math.sin(ang) * r * invElong;
+      const wx = rawX * cosRot - rawZ * sinRot;
+      const wz = rawX * sinRot + rawZ * cosRot;
+
+      ringPts.push([wx, 0, wz]);
+      const maxBound = baseR * 1.42;
+      const u = 0.5 + wx / (maxBound * 2);
+      const v = 0.5 + wz / (maxBound * 2);
+      ringUvs.push([u, v]);
+    }
+
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    for (let i = 0; i < segments; i++) {
+      const pA = ringPts[i];
+      const pB = ringPts[i + 1];
+
+      positions.push(0, 0, 0);
+      positions.push(pA[0], pA[1], pA[2]);
+      positions.push(pB[0], pB[1], pB[2]);
+
+      uvs.push(0.5, 0.5);
+      uvs.push(ringUvs[i][0], ringUvs[i][1]);
+      uvs.push(ringUvs[i + 1][0], ringUvs[i + 1][1]);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const sharedCavePuddleDampRimMat = new MeshBasicNodeMaterial({
     transparent: true,
-    opacity: 0.84,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  sharedCavePuddleDampRimMat.userData.skipBotwStyle = true;
+  sharedCavePuddleDampRimMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+    const r = length(p);
+    // Dark wet rock halo: darkens damp stone around puddle perimeter and smoothly blends into rock floor
+    const wetFalloff = pow(smoothstep(float(1.0), float(0.25), r), float(1.8));
+    return vec4(vec3(0.06, 0.08, 0.1), wetFalloff.mul(0.54));
+  })();
+
+  const sharedCavePuddleWaterMat = new MeshBasicNodeMaterial({
+    transparent: true,
     depthWrite: false,
     polygonOffset: true,
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
+    side: THREE.DoubleSide,
+    toneMapped: false,
   });
+  sharedCavePuddleWaterMat.userData.skipBotwStyle = true;
+  sharedCavePuddleWaterMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+    const r = length(p);
+
+    // Soft shoreline meniscus: water surface tension feathers smoothly into the wet stone
+    const shorelineFeather = pow(smoothstep(float(0.96), float(0.12), r), float(1.3));
+
+    // Purely radial, organic concentric water ripples (strictly radial from droplet impact, zero Cartesian grids)
+    const waveA = sin(r.mul(14.0).sub(uCaveTime.mul(2.2))).mul(0.5).add(0.5);
+    const waveB = cos(r.mul(8.5).sub(uCaveTime.mul(1.6))).mul(0.5).add(0.5);
+    const gentleRipple = waveA.mul(0.04).add(waveB.mul(0.03));
+
+    // Natural Fresnel water surface sheen when viewed at glancing angles
+    const ndotv = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
+    const fresnelGlint = pow(float(1.0).sub(ndotv), float(3.2)).mul(0.26);
+
+    // Deep subterranean mineral teal in pool center -> clear turquoise near edge
+    const deepColor = vec3(0.07, 0.22, 0.30); // serene deep water
+    const shallowColor = vec3(0.19, 0.45, 0.53); // clear shallow water
+    const glintColor = vec3(0.72, 0.92, 0.98); // soft aquatic shimmer
+
+    const waterCol = mix(deepColor, shallowColor, r.mul(0.55));
+    const colWithGlint = mix(waterCol, glintColor, fresnelGlint.add(gentleRipple));
+
+    const alpha = clamp(
+      shorelineFeather.mul(float(0.78).add(fresnelGlint)),
+      float(0.0),
+      float(0.92)
+    );
+
+    return vec4(colWithGlint, alpha);
+  })();
+
+  const buildOrganicPuddleMeshGroup = (
+    baseR: number,
+    seed: number,
+    px: number,
+    py: number,
+    pz: number,
+    opts?: { satelliteCount?: number }
+  ): THREE.Group => {
+    const puddleGroup = new THREE.Group();
+    puddleGroup.position.set(px, py, pz);
+    puddleGroup.userData.skipBotwStyle = true;
+
+    const buildSinglePuddle = (r: number, s: number, ox = 0, oz = 0, yOffset = 0) => {
+      const waterGeo = buildOrganicPuddleGeometry(r, s, 32);
+      const rimGeo = buildOrganicPuddleGeometry(r * 1.18, s, 32);
+
+      const rimMesh = new THREE.Mesh(rimGeo, sharedCavePuddleDampRimMat);
+      rimMesh.position.set(ox, yOffset, oz);
+      rimMesh.renderOrder = 8;
+      rimMesh.userData.skipBotwStyle = true;
+
+      const waterMesh = new THREE.Mesh(waterGeo, sharedCavePuddleWaterMat);
+      waterMesh.position.set(ox, yOffset + 0.003, oz);
+      waterMesh.renderOrder = 9;
+      waterMesh.userData.skipBotwStyle = true;
+
+      puddleGroup.add(rimMesh, waterMesh);
+    };
+
+    // Main organic water body
+    buildSinglePuddle(baseR, seed, 0, 0, 0);
+
+    // 1-2 small satellite splash puddlelets clustered naturally near the main pool
+    const s = Math.abs(seed);
+    const satCount = opts?.satelliteCount ?? (s % 3 === 0 ? 2 : 1);
+    for (let si = 0; si < satCount; si++) {
+      const ang = (si / Math.max(1, satCount)) * Math.PI * 2 + (((s * 2.3) % 10) / 10) * Math.PI * 2;
+      const satDist = baseR * (0.85 + (((s + si * 17) % 7) / 7) * 0.45);
+      const satR = baseR * (0.22 + (((s + si * 23) % 5) / 5) * 0.18);
+      const sox = Math.cos(ang) * satDist;
+      const soz = Math.sin(ang) * satDist;
+      buildSinglePuddle(satR, s + si * 37 + 101, sox, soz, 0.001 * (si + 1));
+    }
+
+    return puddleGroup;
+  };
   const caveGrassMat = new THREE.MeshStandardMaterial({
     color: '#539E46',
     roughness: 0.78,
@@ -2179,6 +2639,157 @@ export function buildCavesGroup(
     });
   };
 
+  const mergeStaticCaveSubtree = (caveRoot: THREE.Group, caveId: string) => {
+    const protectedObjects = new Set<THREE.Object3D>();
+    const protectSubtree = (obj: THREE.Object3D | null | undefined) => {
+      if (!obj) return;
+      obj.traverse((c) => protectedObjects.add(c));
+    };
+
+    if (caveInteractiveHandles) {
+      for (const d of caveInteractiveHandles.drips) {
+        protectSubtree(d.dropMesh);
+        protectSubtree(d.rippleMesh);
+      }
+      for (const b of caveInteractiveHandles.bats) {
+        protectSubtree(b.group);
+      }
+      if (caveInteractiveHandles.xRayOverlays) {
+        for (const ov of caveInteractiveHandles.xRayOverlays) {
+          protectSubtree(ov);
+        }
+      }
+    }
+    if (flameMeshes) {
+      for (const f of flameMeshes) {
+        protectSubtree(f.mesh);
+      }
+    }
+
+    caveRoot.traverse((obj) => {
+      if (obj.userData?.grabbableWallTorch) {
+        protectedObjects.add(obj);
+        const removable = obj.userData.wallTorchRemovableParts as THREE.Object3D[] | undefined;
+        if (Array.isArray(removable)) {
+          for (const part of removable) {
+            protectSubtree(part);
+          }
+        }
+      }
+    });
+
+    caveRoot.updateMatrixWorld(true);
+    const invRoot = caveRoot.matrixWorld.clone().invert();
+    const relMat = new THREE.Matrix4();
+
+    interface CaveMergeBucket {
+      mat: THREE.Material;
+      castShadow: boolean;
+      receiveShadow: boolean;
+      renderOrder: number;
+      geos: THREE.BufferGeometry[];
+    }
+    const buckets = new Map<string, CaveMergeBucket>();
+    const matIds = new WeakMap<THREE.Material, number>();
+    let nextMatId = 1;
+    const getMatId = (m: THREE.Material) => {
+      let id = matIds.get(m);
+      if (!id) {
+        id = nextMatId++;
+        matIds.set(m, id);
+      }
+      return id;
+    };
+
+    const meshesToRemove: THREE.Mesh[] = [];
+    caveRoot.traverse((child) => {
+      const mesh = child as THREE.Mesh;
+      if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh) return;
+      if (protectedObjects.has(mesh)) return;
+      if (mesh.userData?.floatSpin || mesh.userData?.skipBotwStyle) return;
+      if (Array.isArray(mesh.material) || !mesh.material || !mesh.geometry) return;
+      const nodeMat = mesh.material as THREE.Material & {
+        colorNode?: unknown;
+        positionNode?: unknown;
+      };
+      if (nodeMat.colorNode || nodeMat.positionNode) return;
+      const posAttr = mesh.geometry.getAttribute('position');
+      if (!posAttr || posAttr.count === 0) return;
+
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      relMat.multiplyMatrices(invRoot, mesh.matrixWorld);
+      g.applyMatrix4(relMat);
+
+      if (relMat.determinant() < 0) {
+        const p = g.getAttribute('position');
+        for (let i = 0; i + 2 < p.count; i += 3) {
+          const x1 = p.getX(i + 1),
+            y1 = p.getY(i + 1),
+            z1 = p.getZ(i + 1);
+          p.setXYZ(i + 1, p.getX(i + 2), p.getY(i + 2), p.getZ(i + 2));
+          p.setXYZ(i + 2, x1, y1, z1);
+        }
+        p.needsUpdate = true;
+        g.deleteAttribute('normal');
+      }
+
+      const vCount = g.getAttribute('position').count;
+      const hasColor = Boolean(g.getAttribute('color'));
+      for (const attrName of Object.keys(g.attributes)) {
+        if (
+          attrName !== 'position' &&
+          attrName !== 'normal' &&
+          attrName !== 'uv' &&
+          !(hasColor && attrName === 'color')
+        ) {
+          g.deleteAttribute(attrName);
+        }
+      }
+      if (!g.getAttribute('normal')) g.computeVertexNormals();
+      if (!g.getAttribute('uv')) {
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vCount * 2), 2));
+      }
+
+      const key = `${getMatId(mesh.material)}|${mesh.castShadow ? 1 : 0}|${mesh.receiveShadow ? 1 : 0}|${
+        mesh.renderOrder || 0
+      }|${hasColor ? 1 : 0}`;
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = {
+          mat: mesh.material,
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+          renderOrder: mesh.renderOrder || 0,
+          geos: [],
+        };
+        buckets.set(key, bucket);
+      }
+      bucket.geos.push(g);
+      meshesToRemove.push(mesh);
+    });
+
+    for (const m of meshesToRemove) {
+      m.parent?.remove(m);
+    }
+
+    buckets.forEach((bucket) => {
+      if (bucket.geos.length === 0) return;
+      const merged = bucket.geos.length === 1 ? bucket.geos[0] : mergeGeometries(bucket.geos, false);
+      if (bucket.geos.length > 1) {
+        for (const g of bucket.geos) g.dispose();
+      }
+      if (!merged) return;
+      merged.computeBoundingSphere();
+      merged.computeBoundingBox();
+      const batchMesh = new THREE.Mesh(merged, bucket.mat);
+      batchMesh.castShadow = bucket.castShadow;
+      batchMesh.receiveShadow = bucket.receiveShadow;
+      batchMesh.renderOrder = bucket.renderOrder;
+      batchMesh.userData.caveId = caveId;
+      caveRoot.add(batchMesh);
+    });
+  };
+
   const attachInteriorSpring = (
     parent: THREE.Group,
     cx: number,
@@ -2318,20 +2929,18 @@ export function buildCavesGroup(
         }
       }
 
-      // Reflective floor puddles (spaced gently to avoid clutter)
+      // Organic reflective floor puddles (spaced gently to avoid clutter)
       const puddleAmt = node.puddle ?? cave.puddleDensity ?? 0.45;
       if (puddleAmt > 0.12 && nIdx % 2 === 0) {
-        const puddleDisc = new THREE.Mesh(
-          new THREE.CircleGeometry(Math.min(rad * 0.66, (0.7 + puddleAmt * 1.1) * (rad / 3.2)), 18),
-          puddleWaterMat
-        );
-        puddleDisc.rotation.x = -Math.PI / 2;
-        puddleDisc.position.set(
+        const puddleR = Math.min(rad * 0.62, (0.65 + puddleAmt * 0.95) * (rad / 3.2));
+        const puddleGroup = buildOrganicPuddleMeshGroup(
+          puddleR,
+          nIdx * 57 + 31,
           node.x + 0.15 * Math.sin(nIdx),
           nodeFloorY + 0.04 + (nIdx % 3) * 0.003,
           node.z - 0.15 * Math.cos(nIdx)
         );
-        tunnelGroup.add(puddleDisc);
+        tunnelGroup.add(puddleGroup);
       }
 
       // Cave grass tufts (instanced)
@@ -2523,6 +3132,7 @@ export function buildCavesGroup(
 
     registerXRayOverlay(xRayTunnelGroup);
     tunnelGroup.add(xRayTunnelGroup);
+    mergeStaticCaveSubtree(tunnelGroup, cave.id);
     tagCaveId(tunnelGroup, cave.id);
     group.add(tunnelGroup);
   };
@@ -2620,7 +3230,7 @@ export function buildCavesGroup(
         attachInteriorSpring(mainG, -22.2, -31.0, 9.6, 12.2, cave.springFlow ?? 0.75, -9.32);
         attachInteriorSpring(mainG, 26.8, -72.5, 12.6, 18.8, cave.springFlow ?? 0.75, -19.32);
       }
-      // Reflective Floor Puddles across entry, crossroads & towering cathedral floor
+      // Organic Reflective Floor Puddles across entry, crossroads & towering cathedral floor
       if ((cave.puddleDensity ?? 0.45) > 0.08) {
         const puddleSpots: [number, number, number][] = [
           [-1.2, -7.2, 1.4],
@@ -2632,13 +3242,14 @@ export function buildCavesGroup(
         ];
         puddleSpots.forEach(([px, pz, pr], pIdx) => {
           const localY = sampleMountainCaveLocalSurface(px, pz).floorY - MountainCave.floorY;
-          const pMesh = new THREE.Mesh(
-            new THREE.CircleGeometry(pr * (0.65 + (cave.puddleDensity ?? 0.45) * 0.65), 20),
-            puddleWaterMat
+          const pGroup = buildOrganicPuddleMeshGroup(
+            pr * (0.65 + (cave.puddleDensity ?? 0.45) * 0.55),
+            pIdx * 73 + 17,
+            px,
+            localY + 0.045 + pIdx * 0.004,
+            pz
           );
-          pMesh.rotation.x = -Math.PI / 2;
-          pMesh.position.set(px, localY + 0.045 + pIdx * 0.004, pz);
-          mainG.add(pMesh);
+          mainG.add(pGroup);
         });
       }
       // Subterranean cave moss & grass tufts near sunlit mouth + Root-Bound Waterfall Grotto
@@ -2708,6 +3319,7 @@ export function buildCavesGroup(
       if (cave.tunnelNodes && cave.tunnelNodes.length > 0) {
         renderCarvedTunnelNodes(cave, mats, crystalMat);
       }
+      mergeStaticCaveSubtree(mainG, cave.id);
       tagCaveId(mainG, cave.id);
       group.add(mainG);
       continue;
@@ -2745,42 +3357,92 @@ export function buildCavesGroup(
       g.add(grottoXRayG);
     }
 
-    const pillarGeo = createFacetedRockGeometry(1.45, 1.0, 1.0, 1.0, 31);
+    // 1. Continuous Sculpted Bedrock Chamber Shell & Flared Entrance Collar behind the grotto boulders
+    // Ensures 100% solid rock backing with zero gaps between boulders or terrain triangles!
+    const grottoShell = buildSculptedCavernChamberGeometry(
+      {
+        xMin: -1.85 * Math.max(ew, cw),
+        xMax: 1.85 * Math.max(ew, cw),
+        zMin: -2.15 * cd,
+        zMax: 0.45 * cd,
+        floorStartY: 0,
+        floorEndY: -0.05,
+        ceilingStartY: 2.95 * eh,
+        ceilingEndY: 2.65 * eh,
+        rampAxis: 'z',
+        openSouth: true,
+        openNorth: hasCarvedTunnel,
+        southPortalHalfW: 1.32 * ew,
+        southPortalHeight: 2.45 * eh,
+      },
+      { zSteps: 7, archSegs: 12, seed: 47, sculptAmp: 0.28 }
+    );
+    const grottoWallMesh = new THREE.Mesh(grottoShell.shellGeo, mats.dark);
+    grottoWallMesh.castShadow = true;
+    grottoWallMesh.receiveShadow = true;
+    g.add(grottoWallMesh);
+    if (!hasCarvedTunnel) {
+      const grottoFloorMesh = new THREE.Mesh(grottoShell.floorGeo, mats.dark);
+      grottoFloorMesh.receiveShadow = true;
+      grottoFloorMesh.userData.isGround = true;
+      g.add(grottoFloorMesh);
+    } else {
+      grottoShell.floorGeo.dispose();
+    }
+
+    // 2. Superellipsoid Interlocking Chiseled Portal Boulders + Automatic Rock/Moss/Root Seam Fillets
+    const pillarGeo = createChiseledCavernRockGeometry(1.48, 1.04, 1.0, 1.04, 31, 2);
     const leftP = new THREE.Mesh(pillarGeo, mats.stone);
-    leftP.scale.set(0.95 + archSharp * 0.2, 1.8 * eh, 1.45 * cd);
-    leftP.position.set(-1.65 * ew, 1.1 * eh, 0);
+    leftP.scale.set(1.15 + archSharp * 0.2, 1.95 * eh, 1.65 * cd);
+    leftP.position.set(-1.58 * ew, 1.1 * eh, 0);
     leftP.castShadow = true;
     leftP.receiveShadow = true;
 
     const rightP = new THREE.Mesh(pillarGeo, mats.stone);
-    rightP.scale.set(0.95 + archSharp * 0.2, 1.8 * eh, 1.45 * cd);
-    rightP.position.set(1.65 * ew, 1.1 * eh, 0);
+    rightP.scale.set(1.15 + archSharp * 0.2, 1.95 * eh, 1.65 * cd);
+    rightP.position.set(1.58 * ew, 1.1 * eh, 0);
     rightP.castShadow = true;
     rightP.receiveShadow = true;
 
-    const arch = new THREE.Mesh(createFacetedRockGeometry(1.85, 1.0, 1.0, 1.0, 41), mats.stone);
-    arch.scale.set(1.65 * ew, (0.62 + archSharp * 0.35) * eh, 1.55 * cd);
-    arch.position.set(0, 2.75 * eh, -0.2 * cd);
+    const arch = new THREE.Mesh(createChiseledCavernRockGeometry(1.9, 1.06, 0.96, 1.04, 41, 2), mats.stone);
+    arch.scale.set(1.88 * ew, (0.76 + archSharp * 0.35) * eh, 1.72 * cd);
+    arch.position.set(0, 2.68 * eh, -0.18 * cd);
     arch.castShadow = true;
 
     const sideWallL = new THREE.Mesh(pillarGeo, mats.dark);
-    sideWallL.scale.set(0.75, 1.45 * eh, 1.75 * cd);
-    sideWallL.position.set(-1.75 * cw, 1.2 * eh, -1.2 * cd);
+    sideWallL.scale.set(0.95, 1.65 * eh, 1.95 * cd);
+    sideWallL.position.set(-1.68 * cw, 1.2 * eh, -1.15 * cd);
     const sideWallR = sideWallL.clone();
-    sideWallR.position.x = 1.75 * cw;
+    sideWallR.position.x = 1.68 * cw;
 
     const mossCap = new THREE.Mesh(createFacetedRockGeometry(1.5, 1.0, 1.0, 1.0, 67), mossMat);
-    mossCap.scale.set(1.4 * ew, 0.35, 1.25 * cd);
-    mossCap.position.set(0, 3.25 * eh, -0.15 * cd);
+    mossCap.scale.set(1.55 * ew, 0.4, 1.38 * cd);
+    mossCap.position.set(0, 3.22 * eh, -0.15 * cd);
 
     g.add(leftP, rightP, arch, sideWallL, sideWallR, mossCap);
+    const grottoBoulders: Array<{ x: number; y: number; z: number; sx: number; sy: number; sz: number }> = [
+      { x: leftP.position.x, y: leftP.position.y, z: leftP.position.z, sx: leftP.scale.x * 1.35, sy: leftP.scale.y * 1.35, sz: leftP.scale.z * 1.35 },
+      { x: rightP.position.x, y: rightP.position.y, z: rightP.position.z, sx: rightP.scale.x * 1.35, sy: rightP.scale.y * 1.35, sz: rightP.scale.z * 1.35 },
+      { x: arch.position.x, y: arch.position.y, z: arch.position.z, sx: arch.scale.x * 1.6, sy: arch.scale.y * 1.6, sz: arch.scale.z * 1.6 },
+      { x: sideWallL.position.x, y: sideWallL.position.y, z: sideWallL.position.z, sx: sideWallL.scale.x * 1.35, sy: sideWallL.scale.y * 1.35, sz: sideWallL.scale.z * 1.35 },
+      { x: sideWallR.position.x, y: sideWallR.position.y, z: sideWallR.position.z, sx: sideWallR.scale.x * 1.35, sy: sideWallR.scale.y * 1.35, sz: sideWallR.scale.z * 1.35 },
+    ];
     if (!hasCarvedTunnel) {
-      const backWall = new THREE.Mesh(createFacetedRockGeometry(1.75, 1.0, 1.0, 1.0, 53), mats.dark);
-      backWall.scale.set(1.45 * cw, 1.55 * eh, 0.9 * cd);
-      backWall.position.set(0, 1.35 * eh, -1.9 * cd);
+      const backWall = new THREE.Mesh(createChiseledCavernRockGeometry(1.8, 1.05, 1.0, 1.02, 53, 2), mats.dark);
+      backWall.scale.set(1.65 * cw, 1.72 * eh, 1.1 * cd);
+      backWall.position.set(0, 1.35 * eh, -1.85 * cd);
       backWall.castShadow = false;
       g.add(backWall);
+      grottoBoulders.push({
+        x: backWall.position.x,
+        y: backWall.position.y,
+        z: backWall.position.z,
+        sx: backWall.scale.x * 1.5,
+        sy: backWall.scale.y * 1.5,
+        sz: backWall.scale.z * 1.5,
+      });
     }
+    sealBoulderClusterSeams(g, grottoBoulders, pillarGeo, mats.stone, mossMat, mossBrightMat);
 
     // Multi-Surface Floor Moss Patches
     const mossDensity = cave.mossDensity ?? 0.65;
@@ -2798,16 +3460,17 @@ export function buildCavesGroup(
       }
     }
 
-    // Multi-Surface Reflective Puddles
+    // Organic Multi-Surface Reflective Puddles
     const puddleDensity = cave.puddleDensity ?? 0.45;
     if (puddleDensity > 0.08) {
-      const puddle = new THREE.Mesh(
-        new THREE.CircleGeometry((0.65 + puddleDensity * 0.75) * Math.min(cw, cd), 18),
-        puddleWaterMat
+      const puddleGroup = buildOrganicPuddleMeshGroup(
+        (0.55 + puddleDensity * 0.65) * Math.min(cw, cd),
+        89,
+        0,
+        0.065,
+        -0.82 * cd
       );
-      puddle.rotation.x = -Math.PI / 2;
-      puddle.position.set(0, 0.065, -0.82 * cd);
-      g.add(puddle);
+      g.add(puddleGroup);
     }
 
     // Multi-Surface Subterranean Grass Tufts
@@ -2937,6 +3600,7 @@ export function buildCavesGroup(
       renderCarvedTunnelNodes(cave, mats, crystalMat);
     }
 
+    mergeStaticCaveSubtree(g, cave.id);
     tagCaveId(g, cave.id);
     group.add(g);
   }

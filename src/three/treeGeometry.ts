@@ -695,3 +695,595 @@ export function createMushroomClusterGeometries(): {
   return { stemGeo, capGeo };
 }
 
+/**
+ * Builds a cupped 3D botanical oak leaf with 3 rounded lateral lobe pairs,
+ * crown apex, and midrib depression (matching the oak tree canopies).
+ */
+export function buildBotanicalOakLeafGeometry(
+  length = 0.32,
+  widthRatio = 0.52,
+  curveSegments = 3
+): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(0, 0);
+  // Right half from stem up to crown apex
+  s.bezierCurveTo(0.06, 0.08, 0.14, 0.12, 0.22, 0.19);
+  s.bezierCurveTo(0.28, 0.24, 0.24, 0.31, 0.14, 0.34); // sinus 1
+  s.bezierCurveTo(0.27, 0.38, 0.36, 0.45, 0.34, 0.54); // lobe 2
+  s.bezierCurveTo(0.32, 0.61, 0.22, 0.63, 0.16, 0.66); // sinus 2
+  s.bezierCurveTo(0.28, 0.72, 0.31, 0.80, 0.22, 0.86); // lobe 3
+  s.bezierCurveTo(0.15, 0.90, 0.11, 0.96, 0, 1.0); // crown apex
+  // Left half mirror back to stem
+  s.bezierCurveTo(-0.11, 0.96, -0.15, 0.90, -0.22, 0.86);
+  s.bezierCurveTo(-0.31, 0.80, -0.28, 0.72, -0.16, 0.66);
+  s.bezierCurveTo(-0.22, 0.63, -0.32, 0.61, -0.34, 0.54);
+  s.bezierCurveTo(-0.36, 0.45, -0.27, 0.38, -0.14, 0.34);
+  s.bezierCurveTo(-0.24, 0.31, -0.28, 0.24, -0.22, 0.19);
+  s.bezierCurveTo(-0.14, 0.12, -0.06, 0.08, 0, 0);
+
+  const geo = new THREE.ShapeGeometry(s, curveSegments);
+
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const spanX = Math.max(0.001, maxX - minX);
+  const spanY = Math.max(0.001, maxY - minY);
+  const uvs = new Float32Array(pos.count * 2);
+
+  for (let i = 0; i < pos.count; i++) {
+    const nx = (pos.getX(i) / spanY) * widthRatio * 2.0;
+    const ny = (pos.getY(i) - minY) / spanY;
+    // 3D cupping along the midrib + slight longitudinal arch
+    const cupZ = Math.abs(nx) * 0.18 + Math.sin(ny * Math.PI) * 0.05 - ny * ny * 0.12;
+    pos.setXYZ(i, nx * length, ny * length, cupZ * length);
+    uvs[i * 2] = (pos.getX(i) - minX) / spanX;
+    uvs[i * 2 + 1] = ny;
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a triple-leaf sprig: 3 cupped oak leaves fanning out from a shared stem node.
+ */
+export function buildBotanicalTripleLeafGeometry(length = 0.28): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const c = buildBotanicalOakLeafGeometry(length, 0.5, 2);
+  c.translate(0, 0.02, 0.005);
+  parts.push(c);
+
+  const l = buildBotanicalOakLeafGeometry(length * 0.78, 0.48, 2);
+  l.rotateZ(0.68);
+  l.rotateY(-0.16);
+  l.translate(-length * 0.05, length * 0.07, -0.005);
+  parts.push(l);
+
+  const r = buildBotanicalOakLeafGeometry(length * 0.78, 0.48, 2);
+  r.rotateZ(-0.68);
+  r.rotateY(0.16);
+  r.translate(length * 0.05, length * 0.07, -0.005);
+  parts.push(r);
+
+  const merged = mergeAndOptimizeGeometries(parts, { computeNormals: true, computeBounds: true })!;
+  return merged;
+}
+
+/**
+ * Builds tiny 5-petal star blossoms with golden stamen centers for flowering bushes.
+ */
+export function buildBotanicalFlowerClusterGeometry(
+  positions: Array<[number, number, number, number, number, number, number]>
+): { petalsGeo: THREE.BufferGeometry; centersGeo: THREE.BufferGeometry } {
+  // positions: [x, y, z, nx, ny, nz, scale]
+  const petalParts: THREE.BufferGeometry[] = [];
+  const centerParts: THREE.BufferGeometry[] = [];
+
+  for (const [px, py, pz, nx, ny, nz, scale] of positions) {
+    const norm = new THREE.Vector3(nx, ny, nz).normalize();
+    const upRef = Math.abs(norm.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const tanX = new THREE.Vector3().crossVectors(upRef, norm).normalize();
+    const tanY = new THREE.Vector3().crossVectors(norm, tanX).normalize();
+    const flowerBasis = new THREE.Matrix4().makeBasis(tanX, tanY, norm);
+
+    const fQuat = new THREE.Quaternion().setFromRotationMatrix(flowerBasis);
+    const flowerPos = new THREE.Vector3(px, py, pz);
+
+    // 5 delicate radiating petals
+    const petalShape = new THREE.Shape();
+    petalShape.moveTo(0, 0);
+    petalShape.bezierCurveTo(0.016, 0.015, 0.024, 0.045, 0, 0.068);
+    petalShape.bezierCurveTo(-0.024, 0.045, -0.016, 0.015, 0, 0);
+    const singlePetal = new THREE.ShapeGeometry(petalShape, 2);
+
+    for (let p = 0; p < 5; p++) {
+      const pRot = (p / 5) * Math.PI * 2;
+      const pet = singlePetal.clone();
+      pet.scale(scale, scale, scale);
+      pet.rotateZ(pRot);
+      pet.rotateX(0.24);
+      pet.applyQuaternion(fQuat);
+      pet.translate(flowerPos.x, flowerPos.y, flowerPos.z);
+      petalParts.push(pet);
+    }
+    singlePetal.dispose();
+
+    // Golden domed stamen center
+    const center = new THREE.SphereGeometry(0.018 * scale, 6, 4);
+    center.applyQuaternion(fQuat);
+    center.translate(flowerPos.x + norm.x * 0.008, flowerPos.y + norm.y * 0.008, flowerPos.z + norm.z * 0.008);
+    centerParts.push(center);
+  }
+
+  const petalsGeo = mergeAndOptimizeGeometries(petalParts, { computeNormals: true, computeBounds: true })!;
+  const centersGeo = mergeAndOptimizeGeometries(centerParts, { computeNormals: true, computeBounds: true })!;
+  return { petalsGeo, centersGeo };
+}
+
+/**
+ * Builds wild berry clusters perched naturally on the outer lobes between the leaves.
+ */
+export function buildBotanicalBerryClusterGeometry(
+  clusters: Array<[number, number, number, number, number, number, number]>
+): THREE.BufferGeometry {
+  // clusters: [x, y, z, nx, ny, nz, scale]
+  const berryParts: THREE.BufferGeometry[] = [];
+
+  for (let c = 0; c < clusters.length; c++) {
+    const [cx, cy, cz, nx, ny, nz, sc] = clusters[c];
+    const norm = new THREE.Vector3(nx, ny, nz).normalize();
+    const upRef = Math.abs(norm.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const tanX = new THREE.Vector3().crossVectors(upRef, norm).normalize();
+    const tanY = new THREE.Vector3().crossVectors(norm, tanX).normalize();
+
+    // 3 to 5 berries clustered around the center point
+    const berryCount = 3 + (c % 3);
+    for (let b = 0; b < berryCount; b++) {
+      const bAng = (b / berryCount) * Math.PI * 2 + c * 0.8;
+      const bRad = 0.044 * sc * (0.85 + (b % 3) * 0.2);
+      const bDist = 0.04 * sc;
+      const bRadOff = tanX.clone().multiplyScalar(Math.cos(bAng) * bDist).add(
+        tanY.clone().multiplyScalar(Math.sin(bAng) * bDist)
+      );
+      const bPos = new THREE.Vector3(cx, cy, cz).add(bRadOff).addScaledVector(norm, (b === 0 ? 0.024 : 0.01) * sc);
+
+      const sphere = new THREE.SphereGeometry(bRad, 7, 5);
+      sphere.translate(bPos.x, bPos.y, bPos.z);
+      berryParts.push(sphere);
+    }
+  }
+
+  const merged = mergeAndOptimizeGeometries(berryParts, { computeNormals: true, computeBounds: true })!;
+  return merged;
+}
+
+export interface MiniatureOakBushGeometries {
+  foliageGeo: THREE.BufferGeometry;
+  shadowProxyGeo: THREE.BufferGeometry;
+  flowerGeo?: THREE.BufferGeometry;
+  berryGeo?: THREE.BufferGeometry;
+}
+
+export interface BotanicalBushGeometries {
+  foliageGeo: THREE.BufferGeometry;
+  shadowProxyGeo?: THREE.BufferGeometry;
+  flowerPetalsGeo?: THREE.BufferGeometry;
+  flowerCentersGeo?: THREE.BufferGeometry;
+  berryGeo?: THREE.BufferGeometry;
+}
+
+/**
+ * Builds a realistic ground-anchored miniature oak bush using Breath of the Wild / Ghibli
+ * style fine-leaf quad cards with GPU flutter attributes, seated strictly at y = 0.
+ * Supports lush foliage, prominent 5-petal star buttercups, and plump wild berry clusters.
+ */
+export function createMiniatureOakCanopyBush(
+  seed = 1,
+  options: {
+    variant?: 'foliage' | 'flowering' | 'berries' | 'spreading';
+    bushScale?: number;
+    cardSize?: number;
+    berryColorHex?: string;
+  } = {}
+): MiniatureOakBushGeometries {
+  const {
+    variant = 'foliage',
+    bushScale = 1.0,
+    cardSize = 0.20,
+  } = options;
+
+  interface LobeSpec {
+    cx: number;
+    cy: number;
+    cz: number;
+    rx: number;
+    ry: number;
+    rz: number;
+    cardCount: number;
+  }
+
+  // 4 to 5 low, squished ground-hugging lobes
+  let lobes: LobeSpec[] = [];
+  if (variant === 'spreading') {
+    lobes = [
+      { cx: -0.24, cy: 0.16, cz: -0.04, rx: 0.36, ry: 0.18, rz: 0.32, cardCount: 28 },
+      { cx: 0.24, cy: 0.15, cz: 0.05, rx: 0.34, ry: 0.17, rz: 0.30, cardCount: 26 },
+      { cx: 0.02, cy: 0.12, cz: 0.24, rx: 0.28, ry: 0.15, rz: 0.24, cardCount: 22 },
+      { cx: -0.04, cy: 0.13, cz: -0.22, rx: 0.26, ry: 0.15, rz: 0.23, cardCount: 20 },
+      { cx: 0.00, cy: 0.16, cz: 0.00, rx: 0.28, ry: 0.18, rz: 0.26, cardCount: 18 },
+    ];
+  } else {
+    // Compact rounded dome shrub
+    lobes = [
+      { cx: 0.00, cy: 0.18, cz: 0.00, rx: 0.40, ry: 0.22, rz: 0.38, cardCount: 32 },
+      { cx: -0.25, cy: 0.14, cz: 0.08, rx: 0.28, ry: 0.17, rz: 0.26, cardCount: 24 },
+      { cx: 0.24, cy: 0.13, cz: -0.06, rx: 0.27, ry: 0.16, rz: 0.25, cardCount: 22 },
+      { cx: 0.04, cy: 0.12, cz: 0.22, rx: 0.26, ry: 0.15, rz: 0.24, cardCount: 20 },
+      { cx: -0.05, cy: 0.13, cz: -0.20, rx: 0.25, ry: 0.15, rz: 0.23, cardCount: 18 },
+    ];
+  }
+
+  // Cupped 4-triangle card template (5 control points, 4 triangles = 12 non-indexed vertices per card)
+  const cupDepth = 0.024 * bushScale;
+  const edgeBack = -0.008 * bushScale;
+  const cSize = cardSize * bushScale;
+  const halfS = cSize * 0.5;
+
+  // [x, y, z, u, v, tipWeight]
+  const tplVerts: [number, number, number, number, number, number][] = [
+    [0, 0, cupDepth, 0.5, 0.5, 0.15],
+    [-halfS,  halfS, edgeBack, 0.0, 1.0, 1.0],
+    [ halfS,  halfS, edgeBack, 1.0, 1.0, 1.0],
+    [ halfS, -halfS, edgeBack, 1.0, 0.0, 1.0],
+    [-halfS, -halfS, edgeBack, 0.0, 0.0, 1.0],
+  ];
+
+  const tplTris = [
+    [0, 2, 1],
+    [0, 3, 2],
+    [0, 4, 3],
+    [0, 1, 4],
+  ];
+
+  const innerCardCount = 18;
+  let totalCards = innerCardCount;
+  for (const lb of lobes) totalCards += lb.cardCount;
+
+  const vertsPerCard = 12;
+  const totalVerts = totalCards * vertsPerCard;
+
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  const uvArr = new Float32Array(totalVerts * 2);
+  const colArr = new Float32Array(totalVerts * 3);
+  const hsvArr = new Float32Array(totalVerts * 3);
+  const swayArr = new Float32Array(totalVerts * 2);
+
+  interface TransformItem {
+    px: number;
+    py: number;
+    pz: number;
+    norm: THREE.Vector3;
+    quat: THREE.Quaternion;
+    scale: number;
+  }
+  const flowerItems: TransformItem[] = [];
+  const berryItems: TransformItem[] = [];
+
+  const wholeCenter = new THREE.Vector3(0, 0.15 * bushScale, 0);
+  let vCursor = 0;
+  let cardIndex = 0;
+
+  for (let li = 0; li < lobes.length; li++) {
+    const lb = lobes[li];
+    const n = lb.cardCount;
+
+    for (let k = 0; k < n; k++) {
+      const isInner = k % 6 === 5;
+      const radiusMult = isInner ? 0.74 : 1.0;
+
+      const t = (k + 0.5) / n;
+      const phi = Math.PI * 0.08 + t * Math.PI * 0.40;
+      const theta = k * 2.399963 + seed * 1.618 + li * 2.13;
+      const sinP = Math.sin(phi);
+      const cosP = Math.cos(phi);
+      const sinT = Math.sin(theta);
+      const cosT = Math.cos(theta);
+
+      const px = (lb.cx + lb.rx * radiusMult * sinP * cosT) * bushScale;
+      const py = (lb.cy + lb.ry * radiusMult * cosP) * bushScale;
+      const pz = (lb.cz + lb.rz * radiusMult * sinP * sinT) * bushScale;
+
+      const nx = (sinP * cosT) / lb.rx;
+      const ny = cosP / lb.ry;
+      const nz = (sinP * sinT) / lb.rz;
+      const norm = new THREE.Vector3(nx, ny, nz).normalize();
+
+      // Blend lobe normal with whole-bush center and bias skyward for soft Ghibli shading
+      const wholeNorm = new THREE.Vector3().subVectors(new THREE.Vector3(px, py, pz), wholeCenter).normalize();
+      const blendedNorm = new THREE.Vector3()
+        .copy(norm)
+        .multiplyScalar(0.65)
+        .addScaledVector(wholeNorm, 0.35);
+      blendedNorm.y += 0.38;
+      blendedNorm.normalize();
+
+      // Tangent coordinate frame for card
+      const upRef = Math.abs(norm.y) < 0.92 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      const tanX = new THREE.Vector3().crossVectors(upRef, norm).normalize();
+      const tanY = new THREE.Vector3().crossVectors(norm, tanX).normalize();
+      const basisMat = new THREE.Matrix4().makeBasis(tanX, tanY, norm);
+      const cardQuat = new THREE.Quaternion().setFromRotationMatrix(basisMat);
+
+      // Pitch outward (18° to 30°) and random yaw twist (±20°)
+      const pitchOut = 0.30 + ((k * 7) % 5) * 0.04;
+      const yawJitter = (((k * 13 + li * 3) % 9) / 9 - 0.5) * 0.65;
+      const cardEuler = new THREE.Euler(pitchOut, yawJitter, 0, 'YXZ');
+      cardQuat.multiply(new THREE.Quaternion().setFromEuler(cardEuler));
+
+      // Color gradient: deep lush forest at base, bright sunny lime at top
+      const hFactor = THREE.MathUtils.clamp((py - 0.08 * bushScale) / (0.34 * bushScale), 0, 1);
+      const baseR = THREE.MathUtils.lerp(0.24, 0.44, hFactor);
+      const baseG = THREE.MathUtils.lerp(0.58, 0.82, hFactor);
+      const baseB = THREE.MathUtils.lerp(0.16, 0.24, hFactor);
+      const jitter = (((cardIndex * 11) % 7) / 7 - 0.5) * 0.05;
+
+      const cR = THREE.MathUtils.clamp(baseR + jitter, 0.15, 0.65);
+      const cG = THREE.MathUtils.clamp(baseG + jitter * 1.1, 0.4, 0.95);
+      const cB = THREE.MathUtils.clamp(baseB + jitter * 0.8, 0.1, 0.4);
+
+      const swayPhase = (cardIndex * 1.73 + seed) % (Math.PI * 2);
+
+      // Emit 12 vertices (4 triangles) for this card
+      for (const [ia, ib, ic] of tplTris) {
+        for (const idx of [ia, ib, ic]) {
+          const [lx, ly, lz, u, v, tipW] = tplVerts[idx];
+          const localV = new THREE.Vector3(lx, ly, lz).applyQuaternion(cardQuat);
+
+          posArr[vCursor * 3]     = px + localV.x;
+          posArr[vCursor * 3 + 1] = py + localV.y;
+          posArr[vCursor * 3 + 2] = pz + localV.z;
+
+          // Corner vertex normal biased slightly outward for voluminous card shading
+          const vNorm = new THREE.Vector3()
+            .copy(blendedNorm)
+            .addScaledVector(localV, 0.4)
+            .normalize();
+          normArr[vCursor * 3]     = vNorm.x;
+          normArr[vCursor * 3 + 1] = vNorm.y;
+          normArr[vCursor * 3 + 2] = vNorm.z;
+
+          uvArr[vCursor * 2]     = u;
+          uvArr[vCursor * 2 + 1] = v;
+
+          colArr[vCursor * 3]     = cR;
+          colArr[vCursor * 3 + 1] = cG;
+          colArr[vCursor * 3 + 2] = cB;
+
+          hsvArr[vCursor * 3]     = 0;
+          hsvArr[vCursor * 3 + 1] = 0;
+          hsvArr[vCursor * 3 + 2] = 0;
+
+          swayArr[vCursor * 2]     = tipW;
+          swayArr[vCursor * 2 + 1] = swayPhase;
+
+          vCursor++;
+        }
+      }
+
+      // Collect prominent flower positions on outer upper leaves
+      if (variant === 'flowering' && !isInner && phi < Math.PI * 0.28 && k % 3 === 1) {
+        flowerItems.push({
+          px: px + norm.x * 0.02,
+          py: py + norm.y * 0.02,
+          pz: pz + norm.z * 0.02,
+          norm: norm.clone(),
+          quat: cardQuat.clone(),
+          scale: 0.90 + (k % 3) * 0.12,
+        });
+      }
+
+      // Collect plump berry cluster positions on sunny outer shoulders
+      if (variant === 'berries' && !isInner && phi > Math.PI * 0.18 && phi < Math.PI * 0.42 && k % 3 === 2) {
+        berryItems.push({
+          px: px + norm.x * 0.018,
+          py: py + norm.y * 0.018,
+          pz: pz + norm.z * 0.018,
+          norm: norm.clone(),
+          quat: cardQuat.clone(),
+          scale: 0.92 + (k % 3) * 0.14,
+        });
+      }
+
+      cardIndex++;
+    }
+  }
+
+  // GROUNDING: Compute lowest vertex Y and shift all positions so minY === 0.000 exactly!
+  let minY = Infinity;
+  for (let i = 1; i < vCursor * 3; i += 3) {
+    if (posArr[i] < minY) minY = posArr[i];
+  }
+  if (!isFinite(minY)) minY = 0;
+
+  for (let i = 1; i < vCursor * 3; i += 3) {
+    posArr[i] -= minY;
+  }
+  for (const it of flowerItems) it.py -= minY;
+  for (const it of berryItems) it.py -= minY;
+
+  const foliageGeo = new THREE.BufferGeometry();
+  foliageGeo.setAttribute('position', new THREE.BufferAttribute(posArr.subarray(0, vCursor * 3), 3));
+  foliageGeo.setAttribute('normal', new THREE.BufferAttribute(normArr.subarray(0, vCursor * 3), 3));
+  foliageGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr.subarray(0, vCursor * 2), 2));
+  foliageGeo.setAttribute('color', new THREE.BufferAttribute(colArr.subarray(0, vCursor * 3), 3));
+  foliageGeo.setAttribute('aHsvShift', new THREE.BufferAttribute(hsvArr.subarray(0, vCursor * 3), 3));
+  foliageGeo.setAttribute('aBotwSway', new THREE.BufferAttribute(swayArr.subarray(0, vCursor * 2), 2));
+  foliageGeo.computeBoundingSphere();
+  foliageGeo.computeBoundingBox();
+
+  // Shadow proxy: low-poly grounded squished cylinder
+  const shadowProxyGeo = new THREE.CylinderGeometry(
+    0.32 * bushScale,
+    0.46 * bushScale,
+    0.32 * bushScale,
+    8,
+    1,
+    false
+  );
+  shadowProxyGeo.translate(0, 0.16 * bushScale, 0);
+  shadowProxyGeo.computeBoundingSphere();
+  shadowProxyGeo.computeBoundingBox();
+
+  const result: MiniatureOakBushGeometries = {
+    foliageGeo,
+    shadowProxyGeo,
+  };
+
+  // Build prominent 5-petal buttercup star flowers with cream petals and golden stamen
+  if (variant === 'flowering' && flowerItems.length > 0) {
+    const fParts: THREE.BufferGeometry[] = [];
+    const nPetals = 5;
+
+    for (let fi = 0; fi < flowerItems.length; fi++) {
+      const fl = flowerItems[fi];
+      const sc = fl.scale * bushScale;
+
+      // 5 radiating petals
+      const petalVerts: number[] = [];
+      const petalNorms: number[] = [];
+      const petalUvs: number[] = [];
+      const petalCols: number[] = [];
+
+      const pLen = 0.038 * sc;
+      const pHalfW = 0.014 * sc;
+
+      for (let p = 0; p < nPetals; p++) {
+        const pAng = (p / nPetals) * Math.PI * 2;
+        const cosA = Math.cos(pAng);
+        const sinA = Math.sin(pAng);
+        const perpX = -sinA;
+        const perpY = cosA;
+
+        // Quad for petal (2 triangles)
+        const v0 = new THREE.Vector3(0, 0, 0.003 * sc);
+        const v1 = new THREE.Vector3(cosA * 0.015 * sc + perpX * pHalfW, sinA * 0.015 * sc + perpY * pHalfW, 0.005 * sc);
+        const v2 = new THREE.Vector3(cosA * pLen, sinA * pLen, 0.008 * sc);
+        const v3 = new THREE.Vector3(cosA * 0.015 * sc - perpX * pHalfW, sinA * 0.015 * sc - perpY * pHalfW, 0.005 * sc);
+
+        for (const [pa, pb, pc] of [[v0, v1, v2], [v0, v2, v3]]) {
+          for (const pv of [pa, pb, pc]) {
+            const worldV = pv.clone().applyQuaternion(fl.quat).add(new THREE.Vector3(fl.px, fl.py, fl.pz));
+            petalVerts.push(worldV.x, worldV.y, worldV.z);
+            petalNorms.push(fl.norm.x, fl.norm.y, fl.norm.z);
+            petalUvs.push(0.5, 0.5);
+            // Cream-white petal with gentle warmth
+            petalCols.push(1.0, 0.99, 0.94);
+          }
+        }
+      }
+
+      // Golden domed stamen center
+      const stamenR = 0.012 * sc;
+      const stamenSegs = 8;
+      const centerPt = new THREE.Vector3(0, 0, 0.012 * sc);
+      for (let s = 0; s < stamenSegs; s++) {
+        const a0 = (s / stamenSegs) * Math.PI * 2;
+        const a1 = ((s + 1) / stamenSegs) * Math.PI * 2;
+        const r0 = new THREE.Vector3(Math.cos(a0) * stamenR, Math.sin(a0) * stamenR, 0.005 * sc);
+        const r1 = new THREE.Vector3(Math.cos(a1) * stamenR, Math.sin(a1) * stamenR, 0.005 * sc);
+
+        for (const pv of [centerPt, r0, r1]) {
+          const worldV = pv.clone().applyQuaternion(fl.quat).add(new THREE.Vector3(fl.px, fl.py, fl.pz));
+          petalVerts.push(worldV.x, worldV.y, worldV.z);
+          petalNorms.push(fl.norm.x, fl.norm.y, fl.norm.z);
+          petalUvs.push(0.5, 0.5);
+          // Golden amber stamen
+          petalCols.push(0.96, 0.62, 0.05);
+        }
+      }
+
+      const flowerGeo = new THREE.BufferGeometry();
+      flowerGeo.setAttribute('position', new THREE.Float32BufferAttribute(petalVerts, 3));
+      flowerGeo.setAttribute('normal', new THREE.Float32BufferAttribute(petalNorms, 3));
+      flowerGeo.setAttribute('uv', new THREE.Float32BufferAttribute(petalUvs, 2));
+      flowerGeo.setAttribute('color', new THREE.Float32BufferAttribute(petalCols, 3));
+      fParts.push(flowerGeo);
+    }
+
+    const mergedFlowers = mergeAndOptimizeGeometries(fParts, { computeNormals: true, computeBounds: true });
+    if (mergedFlowers) {
+      result.flowerGeo = mergedFlowers;
+    }
+  }
+
+  // Build plump glossy wild berry clusters nestled on sunny shoulders
+  if (variant === 'berries' && berryItems.length > 0) {
+    const berryParts: THREE.BufferGeometry[] = [];
+
+    for (let bi = 0; bi < berryItems.length; bi++) {
+      const bItem = berryItems[bi];
+      const sc = bItem.scale * bushScale;
+      const norm = bItem.norm;
+
+      const upRef = Math.abs(norm.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+      const tanX = new THREE.Vector3().crossVectors(upRef, norm).normalize();
+      const tanY = new THREE.Vector3().crossVectors(norm, tanX).normalize();
+
+      // Cluster of 3 to 4 plump wild berries
+      const berryCount = 3 + (bi % 2);
+      const bRad = 0.038 * sc;
+      const bSpread = 0.030 * sc;
+
+      for (let b = 0; b < berryCount; b++) {
+        const bAng = (b / berryCount) * Math.PI * 2 + bi * 0.75;
+        const bOffset = new THREE.Vector3()
+          .copy(tanX)
+          .multiplyScalar(Math.cos(bAng) * bSpread)
+          .addScaledVector(tanY, Math.sin(bAng) * bSpread)
+          .addScaledVector(norm, (b === 0 ? 0.024 : 0.012) * sc);
+
+        const bPos = new THREE.Vector3(bItem.px, bItem.py, bItem.pz).add(bOffset);
+        const sphere = new THREE.SphereGeometry(bRad, 7, 5);
+        sphere.translate(bPos.x, bPos.y, bPos.z);
+        berryParts.push(sphere);
+      }
+    }
+
+    const mergedBerries = mergeAndOptimizeGeometries(berryParts, { computeNormals: true, computeBounds: true });
+    if (mergedBerries) {
+      result.berryGeo = mergedBerries;
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Backward compatibility alias for createBotanicalOakBushGeometry.
+ */
+export function createBotanicalOakBushGeometry(
+  seed = 1,
+  variant: 'foliage' | 'flowering' | 'berries' | 'spreading' = 'foliage'
+): BotanicalBushGeometries {
+  const mini = createMiniatureOakCanopyBush(seed, { variant });
+  return {
+    foliageGeo: mini.foliageGeo,
+    shadowProxyGeo: mini.shadowProxyGeo,
+    flowerPetalsGeo: mini.flowerGeo,
+    berryGeo: mini.berryGeo,
+  };
+}
+
+
+

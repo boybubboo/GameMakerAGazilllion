@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn,
+  abs,
   cameraPosition,
   cameraWorldMatrix,
   clamp,
@@ -14,7 +15,9 @@ import {
   max,
   mix,
   normalize,
+  normalView,
   positionLocal,
+  positionViewDirection,
   positionWorld,
   pow,
   sin,
@@ -229,13 +232,13 @@ export class VolumetricAtmosphereSystem {
     const mat = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       blending: THREE.AdditiveBlending,
       toneMapped: false,
     });
     mat.userData.skipBotwStyle = true;
 
-    mat.colorNode = (() => {
+    mat.colorNode = Fn(() => {
       const posW = positionWorld;
       const viewVec = posW.sub(cameraPosition);
       const distToCam = length(viewVec);
@@ -246,11 +249,13 @@ export class VolumetricAtmosphereSystem {
         .mul(1.55)
         .add(0.24);
 
-      const radDist = length(vec2(positionLocal.x, positionLocal.z));
-      const radFade = float(1.0).sub(smoothstep(float(0.06), float(0.98), radDist));
+      // True view-space Gaussian Fresnel silhouette dissolution eliminates hard geometric cone borders
+      const ndotv = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
+      const edgeFade = pow(smoothstep(float(0.0), float(0.92), ndotv), float(3.2));
 
-      const topFade = smoothstep(float(0.0), float(0.22), uv().y);
-      const btmFade = float(1.0).sub(smoothstep(float(0.78), float(1.0), uv().y));
+      // Cubic top & bottom vertical diffusion
+      const topFade = pow(smoothstep(float(0.0), float(0.22), uv().y), float(1.4));
+      const btmFade = pow(smoothstep(float(1.0), float(0.68), uv().y), float(1.6));
       const vertFade = topFade.mul(btmFade);
 
       // Crepuscular ray striations & drifting canopy light-shaft ribbons
@@ -263,14 +268,14 @@ export class VolumetricAtmosphereSystem {
       const shaftCol = mix(uHorizonColor, uSunColor, mieScatter.mul(0.68).add(0.32));
 
       const alpha = clamp(
-        radFade
+        edgeFade
           .mul(vertFade)
           .mul(mieScatter)
           .mul(turbulence)
           .mul(camFade)
           .mul(uGodRaysIntensity)
           .mul(uGodRaysEnabled)
-          .mul(0.34),
+          .mul(0.36),
         float(0.0),
         float(1.0)
       );
@@ -302,7 +307,7 @@ export class VolumetricAtmosphereSystem {
       const len = beamLengths[i % beamLengths.length] ?? 135;
       const angle = beamAngles[i % beamAngles.length] ?? (i * Math.PI * 2) / beamCount;
 
-      const geo = new THREE.CylinderGeometry(topR, btmR, len, 14, 4, true);
+      const geo = new THREE.CylinderGeometry(topR, btmR, len, 24, 6, true);
       geo.translate(0, -len * 0.5, 0);
 
       const mesh = new THREE.Mesh(geo, this.shaftMaterial);

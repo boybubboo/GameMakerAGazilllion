@@ -867,9 +867,9 @@ export function getVolumetricLightConeMaterial(useNightFactor = true): MeshBasic
     const phase = positionWorld.x.mul(1.3).add(positionWorld.z.mul(1.9));
     const nightScale = useNightFactor ? smoothstep(float(0.04), float(0.82), uVillageNightLampFactor) : float(1.0);
 
-    // Strong Fresnel silhouette dissolution erases any cone/cylinder edge from every angle
+    // Strong Gaussian Fresnel silhouette dissolution erases any cone/cylinder edge from every angle
     const ndotv = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
-    const edgeSoft = pow(ndotv, float(2.6));
+    const edgeSoft = pow(smoothstep(float(0.0), float(0.92), ndotv), float(3.2));
 
     // Smooth vertical melt: bright warm mist below lantern -> dissolves invisibly before ground
     const topFeather = smoothstep(float(1.0), float(0.82), v);
@@ -915,6 +915,7 @@ export function createStylizedLanternHaloMesh(
   mesh.renderOrder = 3;
   mesh.userData.noUvNormalize = true;
   mesh.userData.isLanternHalo = true;
+  mesh.userData.isStylizedVfx = true;
   return mesh;
 }
 
@@ -928,13 +929,14 @@ export function createSoftVolumetricLightPoolMesh(
   height = 2.35,
   useNightFactor = true
 ): THREE.Mesh {
-  const geo = new THREE.CylinderGeometry(topRadius, bottomRadius, height, 20, 1, true);
+  const geo = new THREE.CylinderGeometry(topRadius, bottomRadius, height, 24, 6, true);
   const mesh = new THREE.Mesh(geo, getVolumetricLightConeMaterial(useNightFactor));
   mesh.castShadow = false;
   mesh.receiveShadow = false;
   mesh.renderOrder = 2;
   mesh.userData.noUvNormalize = true;
   mesh.userData.isLanternHalo = true;
+  mesh.userData.isStylizedVfx = true;
   return mesh;
 }
 

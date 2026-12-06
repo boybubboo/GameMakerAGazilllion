@@ -430,32 +430,38 @@ export function buildWalkInBuildingMesh(entity: LevelEntity, spec: WalkInBuildin
   root.add(frontDoorPivot);
 
   // 4. Interior Wall Lanterns & Framed Wall Pictures (for ALL walk-in buildings)
-  const addWallLantern = (lx: number, ly: number, lz: number) => {
+  const addWallLantern = (lx: number, ly: number, lz: number, isInterior = true) => {
     const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.24), ironMat);
     bracket.position.set(lx, ly + 0.14, lz);
     const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.1, 0.28, 6), lanternGlowMat);
     lantern.position.set(lx, ly, lz);
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.12, 6), ironMat);
     cap.position.set(lx, ly + 0.18, lz);
-    const halo = createStylizedLanternHaloMesh(0.46, false);
+    const halo = createStylizedLanternHaloMesh(0.38, false);
     halo.position.set(lx, ly, lz);
-    const lightPool = createSoftVolumetricLightPoolMesh(0.18, 1.38, 2.15, false);
-    lightPool.position.set(lx, ly - 1.05, lz);
     bracket.userData.skipArchPick = true;
     lantern.userData.skipArchPick = true;
     cap.userData.skipArchPick = true;
     halo.userData.skipArchPick = true;
     halo.userData.noVertexWeathering = true;
-    lightPool.userData.skipArchPick = true;
-    lightPool.userData.noVertexWeathering = true;
-    root.add(bracket, lantern, cap, halo, lightPool);
+    root.add(bracket, lantern, cap, halo);
+
+    // Only outdoor front-door lanterns receive an exterior downward light pool;
+    // interior lanterns must never project wide volumetric cones through exterior plaster walls!
+    if (!isInterior) {
+      const lightPool = createSoftVolumetricLightPoolMesh(0.14, 0.72, 1.5, false);
+      lightPool.position.set(lx, ly - 0.75, lz + 0.14);
+      lightPool.userData.skipArchPick = true;
+      lightPool.userData.noVertexWeathering = true;
+      root.add(lightPool);
+    }
   };
-  addWallLantern(-halfW + 0.32, floorY + wallH * 0.68, -halfD * 0.45);
-  addWallLantern(-halfW + 0.32, floorY + wallH * 0.68, halfD * 0.45);
-  addWallLantern(halfW - 0.32, floorY + wallH * 0.68, -halfD * 0.45);
-  addWallLantern(halfW - 0.32, floorY + wallH * 0.68, halfD * 0.45);
-  addWallLantern(-doorHalfW - 0.45, floorY + 2.15, halfD + 0.28);
-  addWallLantern(doorHalfW + 0.45, floorY + 2.15, halfD + 0.28);
+  addWallLantern(-halfW + 0.32, floorY + wallH * 0.68, -halfD * 0.45, true);
+  addWallLantern(-halfW + 0.32, floorY + wallH * 0.68, halfD * 0.45, true);
+  addWallLantern(halfW - 0.32, floorY + wallH * 0.68, -halfD * 0.45, true);
+  addWallLantern(halfW - 0.32, floorY + wallH * 0.68, halfD * 0.45, true);
+  addWallLantern(-doorHalfW - 0.45, floorY + 2.15, halfD + 0.28, false);
+  addWallLantern(doorHalfW + 0.45, floorY + 2.15, halfD + 0.28, false);
 
   // Framed Wall Pictures / Paintings hanging on interior walls
   const pictureColors = ['#1D4ED8', '#15803D', '#B45309', '#7E22CE', '#BE123C'];

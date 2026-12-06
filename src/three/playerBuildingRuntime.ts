@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { BundleGroup } from 'three/webgpu';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type {
   BuildingMaterialId,
@@ -364,7 +363,7 @@ export class PlayerBuildingRuntime {
   private piecesGroup: THREE.Group;
   private surfaceDetailsGroup: THREE.Group;
   private staticBatchGroup: THREE.Group;
-  private staticOpaqueBundle: BundleGroup;
+  private staticOpaqueBundle: THREE.Group;
   private proxyGroup: THREE.Group;
   private residentsGroup: THREE.Group;
   private fxGroup: THREE.Group;
@@ -391,6 +390,7 @@ export class PlayerBuildingRuntime {
   private staticBatchDirty = true;
   private lastBatchedEditKey = '';
   private hiddenBatchedMeshes: THREE.Object3D[] = [];
+  private staticShadowBatches: Array<{ mesh: THREE.Mesh; cx: number; cz: number; r: number }> = [];
   private indexCachesDirty = true;
   private solidPiecesCache: PlayerBuiltPiece[] = [];
   private walkablePiecesCache: PlayerBuiltPiece[] = [];
@@ -588,7 +588,7 @@ export class PlayerBuildingRuntime {
     this.surfaceDetailsGroup.name = 'PlayerVillageSurfaceDetails';
     this.staticBatchGroup = new THREE.Group();
     this.staticBatchGroup.name = 'PlayerVillageStaticBatch';
-    this.staticOpaqueBundle = new BundleGroup();
+    this.staticOpaqueBundle = new THREE.Group();
     this.staticOpaqueBundle.name = 'PlayerVillageStaticOpaqueBundle';
     this.staticBatchGroup.add(this.staticOpaqueBundle);
     this.proxyGroup = new THREE.Group();
@@ -7824,12 +7824,12 @@ export class PlayerBuildingRuntime {
       this.hiddenBatchedMeshes[i].visible = true;
     }
     this.hiddenBatchedMeshes.length = 0;
+    this.staticShadowBatches.length = 0;
     for (let i = this.staticOpaqueBundle.children.length - 1; i >= 0; i--) {
       const ch = this.staticOpaqueBundle.children[i] as THREE.Mesh;
       if (ch.geometry) ch.geometry.dispose();
       this.staticOpaqueBundle.remove(ch);
     }
-    this.staticOpaqueBundle.needsUpdate = true;
     for (let i = this.staticBatchGroup.children.length - 1; i >= 0; i--) {
       const ch = this.staticBatchGroup.children[i];
       if (ch === this.staticOpaqueBundle) continue;
@@ -7919,6 +7919,18 @@ export class PlayerBuildingRuntime {
         return;
       }
 
+      const def = COTTAGE_PIECE_BY_ID[entry.piece.pieceId];
+      const isGroundFloorSlab = Boolean(def?.isFloor && def?.snapKind === 'foundation');
+      const isStructuralEntry = Boolean(
+        def?.isPerimeter ||
+          def?.isRoof ||
+          def?.category === 'structure' ||
+          def?.category === 'roofs' ||
+          def?.category === 'elements'
+      );
+      const cellX = Math.floor(entry.piece.worldPos[0] / 32);
+      const cellZ = Math.floor(entry.piece.worldPos[2] / 32);
+
       const protectedRoots = this.collectProtectedAnimatedRoots(entry);
       const batchWholeEntry = protectedRoots.size === 0;
       const isInsideProtected = (obj: THREE.Object3D): boolean => {
@@ -7962,6 +7974,27 @@ export class PlayerBuildingRuntime {
           }
           p.needsUpdate = true;
           g.deleteAttribute('normal');
+        }
+
+        // Filter out redundant micro-detail sub-meshes (shingles, cobble stones, window muntins,
+        // flower petals) and ground-flush floor slabs from shadow-map casting while keeping
+        // receiveShadow = true and preserving full silhouette shadow casters (walls, roof decks,
+        // gables, timber beams, chimneys, fences, pillars, trees).
+        let effectiveCastShadow = mesh.castShadow && !isGroundFloorSlab;
+        if (effectiveCastShadow) {
+          g.computeBoundingBox();
+          const bb = g.boundingBox;
+          if (bb) {
+            const maxExtent = Math.max(
+              bb.max.x - bb.min.x,
+              bb.max.y - bb.min.y,
+              bb.max.z - bb.min.z
+            );
+            const minShadowExtent = isStructuralEntry ? 0.72 : 0.42;
+            if (maxExtent < minShadowExtent) {
+              effectiveCastShadow = false;
+            }
+          }
         }
 
         const srcMat = mesh.material;
@@ -8036,14 +8069,15 @@ export class PlayerBuildingRuntime {
           g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vCount * 2), 2));
         }
 
-        const bKey = `${getVisualMatSignature(targetMat)}|${mesh.castShadow ? 1 : 0}|${
+        const spatialCellKey = effectiveCastShadow ? `${cellX},${cellZ}` : 'all';
+        const bKey = `${getVisualMatSignature(targetMat)}|${effectiveCastShadow ? 1 : 0}|${
           mesh.receiveShadow ? 1 : 0
-        }|${mesh.renderOrder || 0}|${hasColor ? 1 : 0}`;
+        }|${mesh.renderOrder || 0}|${hasColor ? 1 : 0}|${spatialCellKey}`;
         let bucket = buckets.get(bKey);
         if (!bucket) {
           bucket = {
             mat: targetMat,
-            castShadow: mesh.castShadow,
+            castShadow: effectiveCastShadow,
             receiveShadow: mesh.receiveShadow,
             renderOrder: mesh.renderOrder || 0,
             geos: [],
@@ -8069,13 +8103,20 @@ export class PlayerBuildingRuntime {
       batchMesh.renderOrder = bucket.renderOrder;
       batchMesh.matrixAutoUpdate = false;
       batchMesh.updateMatrix();
+      if (bucket.castShadow && merged.boundingSphere) {
+        this.staticShadowBatches.push({
+          mesh: batchMesh,
+          cx: merged.boundingSphere.center.x,
+          cz: merged.boundingSphere.center.z,
+          r: merged.boundingSphere.radius,
+        });
+      }
       if (bucket.mat.transparent) {
         this.staticBatchGroup.add(batchMesh);
       } else {
         this.staticOpaqueBundle.add(batchMesh);
       }
     });
-    this.staticOpaqueBundle.needsUpdate = true;
   }
 
   /**
@@ -8352,6 +8393,16 @@ export class PlayerBuildingRuntime {
     }
     if (this.staticBatchDirty) {
       this.rebuildStaticBatch();
+    }
+
+    // Distance-gate spatial shadow batches around the hero so distant village clusters
+    // outside the directional shadow frustum do not submit redundant shadow triangles.
+    for (let i = 0; i < this.staticShadowBatches.length; i++) {
+      const sb = this.staticShadowBatches[i];
+      const dx = heroX - sb.cx;
+      const dz = heroZ - sb.cz;
+      const reach = 56 + sb.r;
+      sb.mesh.castShadow = dx * dx + dz * dz <= reach * reach;
     }
 
     // Pulse paint selection outline gently

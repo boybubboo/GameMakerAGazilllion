@@ -305,16 +305,8 @@ function buildLevelColliderGrid(level: GameLevel): CachedLevelColliderGrid {
             maxY: y + rockHeightMul * size,
           });
         }
-      } else if (item.kind === 'bush') {
-        addCircleCollider(cells, item.x, item.z, 0.72 * size, {
-          minY: y - 0.3,
-          maxY: y + 1.25 * size,
-        });
-      } else if (item.kind === 'berryBush') {
-        addCircleCollider(cells, item.x, item.z, 0.64 * size, {
-          minY: y - 0.3,
-          maxY: y + 1.15 * size,
-        });
+      } else if (item.kind === 'bush' || item.kind === 'berryBush') {
+        // Bushes deleted per user request - no collider
       } else if (item.kind === 'custom') {
         addCircleCollider(cells, item.x, item.z, 0.72 * size, {
           minY: y - 0.4,

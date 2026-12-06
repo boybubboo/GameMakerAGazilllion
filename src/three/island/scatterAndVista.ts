@@ -82,6 +82,8 @@ import {
   createOrganicTrunkGeometry,
   createSculptedCanopyLobeGeometry,
   createShrubBerryClusterGeometry,
+  buildBotanicalFlowerClusterGeometry,
+  buildBotanicalBerryClusterGeometry,
 } from '../treeGeometry';
 import {
   buildSculptedRockGeometry,
@@ -97,6 +99,7 @@ import {
 import {
   buildProceduralCanopyForest,
   buildSingleCanopyTreeGroup,
+  type CanopyPuffTransform,
 } from '../canopyClusterBuilder';
 import {
   buildVistaRockFlatCardInstancedMesh,
@@ -106,6 +109,7 @@ import {
   resolveEffectiveVistaTreeConfig,
 } from '../../utils/defaultTreeStyles';
 import {
+  createDefaultSpeciesConfig,
   mergeTreeMossOverride,
   resolveSpeciesConfig,
 } from '../../data/canopyEnginePresets';
@@ -2122,171 +2126,7 @@ export function createScatterBuildPlan(
     });
   }
 
-  // 8. FULL MULTI-LOBE LEAF-TEXTURED WOODLAND BUSHES (single BatchedMesh for 3 lobes)
-  if (bushes.length > 0) {
-    batchSteps.push({
-      label: 'bushes',
-      run: () => {
-    const lobe1Geo = createSculptedCanopyLobeGeometry(0.62, 1.14, 0.84, 1.08, 1.7, 14, 10, 2.2, 1.6);
-    lobe1Geo.translate(0, 0.36, 0);
-    const lobe2Geo = createSculptedCanopyLobeGeometry(0.46, 1.08, 0.82, 1.04, 4.3, 12, 9, 2.0, 1.5);
-    lobe2Geo.translate(0.44, 0.27, 0.18);
-    const lobe3Geo = createSculptedCanopyLobeGeometry(0.42, 1.06, 0.8, 1.04, 7.9, 12, 9, 1.9, 1.4);
-    lobe3Geo.translate(-0.4, 0.25, -0.22);
-
-    const bushMat = makeBatchMat({
-      color: '#FFFFFF',
-      roughness: 0.8,
-      diffuseRoughness: 0.55,
-      map: atlas.oakLeaves,
-      bumpMap: atlas.oakLeavesBump,
-      bumpScale: 0.11,
-      slot: 'bushes',
-    });
-    const bushTintW = slotTintWeight('bushes', 0.25);
-    const entries: BatchInstanceSpec[] = [];
-
-    const bushPalette = [
-      new THREE.Color(biome.ground).lerp(new THREE.Color('#2E8A47'), 0.56),
-      new THREE.Color(biome.ground).lerp(new THREE.Color('#3F9848'), 0.54),
-      new THREE.Color(biome.ground).lerp(new THREE.Color('#4B8C3B'), 0.58),
-      new THREE.Color(biome.ground).lerp(new THREE.Color('#649E42'), 0.5),
-    ];
-    const bushHeights: number[] = [];
-    bushes.forEach((item, i) => {
-      const { y } = groundAt(item.x, item.z, 0.42 * item.size);
-      bushHeights.push(y);
-      dummy.position.set(item.x, y, item.z);
-      dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.set(item.size * (0.94 + (i % 3) * 0.08), item.size * (0.88 + ((i + 1) % 3) * 0.09), item.size);
-      dummy.updateMatrix();
-      const mat4 = dummy.matrix.clone();
-
-      col.copy(bushPalette[i % bushPalette.length]).offsetHSL(((i % 5) - 2) * 0.015, 0.02, ((i % 3) - 1) * 0.03);
-      entries.push(
-        { geoIndex: 0, matrix: mat4, color: blendInstColor(col, bushTintW) },
-        { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.015, 0.02, 0.045), bushTintW) },
-        { geoIndex: 2, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(-0.014, 0, -0.035), bushTintW) }
-      );
-    });
-    const bushBatch = buildBatchedGeometryInstances({
-      geometries: [lobe1Geo, lobe2Geo, lobe3Geo].map((g) => normalizeGeometryForBatch(g, 0.045, 0)),
-      material: bushMat,
-      entries,
-      castShadow: false,
-      receiveShadow: true,
-    });
-    addBatchMeshes(bushBatch.batchedMesh);
-    bushes.forEach((item, i) => {
-      harvestableScatter.push({
-        id: item.id,
-        scatterKind: 'bush',
-        x: item.x,
-        y: bushHeights[i] ?? 0,
-        z: item.z,
-        size: item.size,
-        collected: false,
-        hp: 3,
-        maxHp: 3,
-        batchedEntries: [
-          bushBatch.entryRefs[i * 3],
-          bushBatch.entryRefs[i * 3 + 1],
-          bushBatch.entryRefs[i * 3 + 2],
-        ],
-      });
-    });
-      },
-    });
-  }
-
-  // 8b. WILD BERRY & BLOSSOM SHRUBS (BatchedMesh foliage lobes + BatchedMesh berries)
-  if (berryBushes.length > 0) {
-    batchSteps.push({
-      label: 'berryBushes',
-      run: () => {
-    const mainLobeGeo = createSculptedCanopyLobeGeometry(0.56, 1.08, 0.84, 1.04, 2.3, 14, 10, 2.2, 1.6);
-    mainLobeGeo.translate(0, 0.4, 0);
-    const sideLobeGeo = createSculptedCanopyLobeGeometry(0.42, 1.04, 0.82, 1.02, 5.1, 12, 9, 1.9, 1.4);
-    sideLobeGeo.translate(0.34, 0.3, -0.14);
-    const berryGeo = createShrubBerryClusterGeometry();
-
-    const leafMat = makeBatchMat({
-      color: '#FFFFFF',
-      roughness: 0.78,
-      diffuseRoughness: 0.55,
-      map: atlas.oakLeaves,
-      bumpMap: atlas.oakLeavesBump,
-      bumpScale: 0.11,
-      slot: 'bushes',
-    });
-    const shrubLeafTintW = slotTintWeight('bushes', 0.25);
-    const berryMat = makeBatchMat({
-      color: '#FFFFFF',
-      roughness: 0.36,
-      diffuseRoughness: 0.2,
-      slot: 'fruit',
-    });
-    const berryTintW = slotTintWeight('fruit', 0.2);
-
-    const shrubLeafBase = new THREE.Color(biome.detail).lerp(new THREE.Color('#2B7B43'), 0.62);
-    const berryColors = ['#DC2626', '#4F46E5', '#F59E0B', '#EC4899', '#E11D48'];
-    const leafEntries: BatchInstanceSpec[] = [];
-    const berryEntries: BatchInstanceSpec[] = [];
-    const berryHeights: number[] = [];
-
-    berryBushes.forEach((item, i) => {
-      const { y } = groundAt(item.x, item.z, 0.38 * item.size);
-      berryHeights.push(y);
-      dummy.position.set(item.x, y, item.z);
-      dummy.rotation.set(0, item.rotation, 0);
-      dummy.scale.setScalar(item.size);
-      dummy.updateMatrix();
-      const mat4 = dummy.matrix.clone();
-
-      col.copy(shrubLeafBase).offsetHSL(((i % 4) - 1.5) * 0.016, 0.03, ((i % 3) - 1) * 0.035);
-      leafEntries.push(
-        { geoIndex: 0, matrix: mat4, color: blendInstColor(col, shrubLeafTintW) },
-        { geoIndex: 1, matrix: mat4, color: blendInstColor(col.clone().offsetHSL(0.012, 0.02, 0.04), shrubLeafTintW) }
-      );
-      berryEntries.push({
-        geoIndex: 0,
-        matrix: mat4,
-        color: blendInstColor(col.set(berryColors[i % berryColors.length]), berryTintW),
-      });
-    });
-
-    const leafBatch = buildBatchedGeometryInstances({
-      geometries: [mainLobeGeo, sideLobeGeo].map((g) => normalizeGeometryForBatch(g, 0.045, 0)),
-      material: leafMat,
-      entries: leafEntries,
-      castShadow: false,
-      receiveShadow: true,
-    });
-    const berryBatch = buildBatchedGeometryInstances({
-      geometries: [normalizeGeometryForBatch(berryGeo, 0.045, 0)],
-      material: berryMat,
-      entries: berryEntries,
-    });
-    addBatchMeshes(leafBatch.batchedMesh, berryBatch.batchedMesh);
-    berryBushes.forEach((item, i) => {
-      harvestableScatter.push({
-        id: item.id,
-        scatterKind: 'berryBush',
-        x: item.x,
-        y: berryHeights[i] ?? 0,
-        z: item.z,
-        size: item.size,
-        collected: false,
-        batchedEntries: [
-          leafBatch.entryRefs[i * 2],
-          leafBatch.entryRefs[i * 2 + 1],
-          berryBatch.entryRefs[i],
-        ],
-      });
-    });
-      },
-    });
-  }
+  // 8. BUSHES (Deleted per user request)
 
   // 8c. WOODLAND FERNS (BatchedMesh arching scalloped fronds)
   if (ferns.length > 0) {

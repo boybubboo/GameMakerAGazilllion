@@ -1,4 +1,27 @@
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  Fn,
+  abs,
+  clamp,
+  cos,
+  dot,
+  float,
+  length,
+  max,
+  mix,
+  normalView,
+  positionViewDirection,
+  pow,
+  sin,
+  smoothstep,
+  time,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4,
+} from 'three/tsl';
 import type {
   BuiltinMechanismTemplate,
   MechanismActionMode,
@@ -10,9 +33,11 @@ import { evaluateMotionEasing } from './proceduralRigAnimator';
 export interface TreasureChestAnimRig {
   lidPivot: THREE.Object3D | null;
   innerGlowMesh: THREE.Mesh;
-  innerGlowMat: THREE.MeshBasicMaterial;
+  innerGlowMat: THREE.Material;
   auraGroup: THREE.Group;
-  auraMats: THREE.MeshBasicMaterial[];
+  auraMats: THREE.Material[];
+  uChestGlowAlpha?: { value: number };
+  sparkleMotes?: THREE.Mesh[];
   glowLight: THREE.PointLight;
   openProgress: number;
   opening: boolean;
@@ -22,8 +47,9 @@ export interface TreasureChestAnimRig {
 }
 
 /**
- * Attaches an emissive golden interior glow plane, rising additive gold light beams,
- * and a dynamic PointLight inside any treasure chest mouth (no fixed coin/item meshes).
+ * Attaches a soft radial-feathered golden interior glow, edge-free 3D Fresnel golden bloom orbs,
+ * diffused rising mist plumes, and floating golden dust motes inside any treasure chest mouth
+ * (completely eliminating geometric yellow light cones and hard-edged planes).
  */
 export function attachChestGoldenGlow(
   parentGroup: THREE.Group,
@@ -33,14 +59,25 @@ export function attachChestGoldenGlow(
   lidPivot: THREE.Object3D | null,
   useMechController = false
 ): TreasureChestAnimRig {
-  const innerGlowMat = new THREE.MeshBasicMaterial({
-    color: '#FFE97D',
+  const uChestGlowAlpha = uniform(0.0);
+
+  // 1. Soft radial-Gaussian interior hoard glow plane (feathers smoothly at chest walls)
+  const innerGlowMat = new MeshBasicNodeMaterial({
     transparent: true,
-    opacity: 0,
+    depthWrite: false,
     side: THREE.DoubleSide,
     toneMapped: false,
   });
-  innerGlowMat.userData = { preserveGlowMat: true };
+  innerGlowMat.userData = { preserveGlowMat: true, skipBotwStyle: true };
+  innerGlowMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+    const r = length(p);
+    const radialSoft = pow(smoothstep(float(1.05), float(0.0), r), float(1.45));
+    const shimmer = float(0.92).add(sin(time.mul(4.8).sub(r.mul(3.5))).mul(0.08));
+    const col = mix(vec3(1.0, 0.72, 0.18), vec3(1.0, 0.96, 0.72), radialSoft);
+    return vec4(col, clamp(radialSoft.mul(shimmer).mul(uChestGlowAlpha), float(0.0), float(0.96)));
+  })();
+
   const innerGlowMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(innerW * 1.04, innerD * 1.04),
     innerGlowMat
@@ -58,66 +95,142 @@ export function attachChestGoldenGlow(
   auraGroup.visible = false;
   auraGroup.userData.ignoreInHierarchy = true;
 
-  const auraMats: THREE.MeshBasicMaterial[] = [];
+  const auraMats: THREE.Material[] = [];
 
-  // Expanding golden volumetric cone fanning upward from chest interior
-  const beamConeMat = new THREE.MeshBasicMaterial({
-    color: '#FFD24C',
-    transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-  });
-  beamConeMat.userData = { preserveGlowMat: true };
-  auraMats.push(beamConeMat);
-  const beamCone = new THREE.Mesh(
-    new THREE.CylinderGeometry(innerW * 0.78, innerW * 0.44, 1.05, 16, 1, true),
-    beamConeMat
-  );
-  beamCone.position.set(0, 0.52, 0);
-  beamCone.scale.set(1, 1, Math.max(0.68, innerD / Math.max(0.1, innerW)));
-  auraGroup.add(beamCone);
-
-  // Soft crossed rising gold rays
-  for (const ry of [0, Math.PI / 3, -Math.PI / 3]) {
-    const rayMat = new THREE.MeshBasicMaterial({
-      color: '#FFF2A6',
+  // 2. Edge-free 3D Fresnel-blurred golden bloom orbs (inner warm core + outer atmospheric diffusion)
+  const buildBloomOrbMat = (fresnelExp: number, alphaScale: number, coreWarmth: number) => {
+    const mat = new MeshBasicNodeMaterial({
       transparent: true,
-      opacity: 0,
-      blending: THREE.AdditiveBlending,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
       toneMapped: false,
     });
-    rayMat.userData = { preserveGlowMat: true };
-    auraMats.push(rayMat);
-    const ray = new THREE.Mesh(
-      new THREE.PlaneGeometry(innerW * 1.18, 1.15),
-      rayMat
-    );
-    ray.position.set(0, 0.56, 0);
-    ray.rotation.y = ry;
-    auraGroup.add(ray);
-  }
+    mat.userData = { preserveGlowMat: true, skipBotwStyle: true };
+    mat.colorNode = Fn(() => {
+      const ndotv = clamp(abs(dot(normalView, positionViewDirection)), float(0.0), float(1.0));
+      const fresnelSoft = pow(smoothstep(float(0.0), float(0.94), ndotv), float(fresnelExp));
+      const vFade = smoothstep(float(0.0), float(0.38), uv().y).mul(
+        smoothstep(float(1.0), float(0.18), uv().y)
+      );
+      const pulse = float(0.9).add(sin(time.mul(3.6)).mul(0.1));
+      const col = mix(
+        vec3(1.0, 0.68, 0.16),
+        vec3(1.0, 0.95, 0.68),
+        fresnelSoft.mul(float(coreWarmth))
+      );
+      const alpha = clamp(
+        fresnelSoft.mul(vFade).mul(pulse).mul(uChestGlowAlpha).mul(float(alphaScale)),
+        float(0.0),
+        float(0.65)
+      );
+      return vec4(col, alpha);
+    })();
+    auraMats.push(mat);
+    return mat;
+  };
 
-  // Radiant golden halo pool just above mouth
-  const haloMat = new THREE.MeshBasicMaterial({
-    color: '#FFBF2E',
+  const innerBloomOrb = new THREE.Mesh(
+    new THREE.SphereGeometry(innerW * 0.58, 18, 14),
+    buildBloomOrbMat(3.0, 0.48, 0.85)
+  );
+  innerBloomOrb.position.set(0, 0.16, 0);
+  innerBloomOrb.scale.set(1.05, 0.85, Math.max(0.72, innerD / Math.max(0.1, innerW)));
+  innerBloomOrb.renderOrder = 14;
+  auraGroup.add(innerBloomOrb);
+
+  const outerBloomOrb = new THREE.Mesh(
+    new THREE.SphereGeometry(innerW * 0.96, 18, 14),
+    buildBloomOrbMat(3.8, 0.28, 0.55)
+  );
+  outerBloomOrb.position.set(0, 0.28, 0);
+  outerBloomOrb.scale.set(1.12, 1.18, Math.max(0.78, innerD / Math.max(0.1, innerW)));
+  outerBloomOrb.renderOrder = 13;
+  auraGroup.add(outerBloomOrb);
+
+  // 3. Soft 2D Gaussian-feathered rising golden mist wisps (zero rectangular card edges!)
+  const mistPlumeMat = new MeshBasicNodeMaterial({
     transparent: true,
-    opacity: 0,
-    blending: THREE.AdditiveBlending,
     depthWrite: false,
+    blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     toneMapped: false,
   });
-  haloMat.userData = { preserveGlowMat: true };
-  auraMats.push(haloMat);
-  const halo = new THREE.Mesh(new THREE.CircleGeometry(innerW * 0.72, 20), haloMat);
-  halo.rotation.x = -Math.PI / 2;
-  halo.position.set(0, 0.06, 0);
-  auraGroup.add(halo);
+  mistPlumeMat.userData = { preserveGlowMat: true, skipBotwStyle: true };
+  mistPlumeMat.colorNode = Fn(() => {
+    const uCoord = uv().x.sub(0.5).mul(2.0); // -1..+1 across width
+    const vCoord = uv().y; // 0 = mouth, 1 = top of plume
+    const horizGaussian = pow(smoothstep(float(1.0), float(0.0), abs(uCoord)), float(3.2));
+    const vertGaussian = pow(
+      smoothstep(float(0.0), float(0.28), vCoord).mul(smoothstep(float(1.0), float(0.12), vCoord)),
+      float(1.85)
+    );
+    const wave = float(0.84).add(
+      sin(vCoord.mul(7.5).sub(time.mul(2.6)).add(uCoord.mul(3.1))).mul(0.16)
+    );
+    const col = mix(vec3(1.0, 0.72, 0.2), vec3(1.0, 0.94, 0.65), horizGaussian.mul(float(1.0).sub(vCoord.mul(0.5))));
+    const alpha = clamp(
+      horizGaussian.mul(vertGaussian).mul(wave).mul(uChestGlowAlpha).mul(0.32),
+      float(0.0),
+      float(0.45)
+    );
+    return vec4(col, alpha);
+  })();
+  auraMats.push(mistPlumeMat);
+
+  for (const ry of [0, Math.PI / 3, -Math.PI / 3]) {
+    const wisp = new THREE.Mesh(
+      new THREE.PlaneGeometry(innerW * 1.25, 0.95, 4, 6),
+      mistPlumeMat
+    );
+    wisp.position.set(0, 0.42, 0);
+    wisp.rotation.y = ry;
+    wisp.renderOrder = 15;
+    auraGroup.add(wisp);
+  }
+
+  // 4. Floating golden sparkle dust motes reacting inside the chest bloom
+  const moteMat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    toneMapped: false,
+  });
+  moteMat.userData = { preserveGlowMat: true, skipBotwStyle: true };
+  moteMat.colorNode = Fn(() => {
+    const p = uv().sub(vec2(0.5, 0.5)).mul(2.0);
+    const d = length(p);
+    const bokeh = pow(max(float(0.0), float(1.0).sub(d)), float(2.5));
+    const col = mix(vec3(1.0, 0.78, 0.25), vec3(1.0, 0.98, 0.85), bokeh);
+    return vec4(col, clamp(bokeh.mul(uChestGlowAlpha).mul(0.88), float(0.0), float(0.95)));
+  })();
+  auraMats.push(moteMat);
+
+  const sparkleMotes: THREE.Mesh[] = [];
+  const moteGeo = new THREE.PlaneGeometry(0.085, 0.085);
+  const moteCount = 14;
+  for (let i = 0; i < moteCount; i++) {
+    const mote = new THREE.Mesh(moteGeo, moteMat);
+    const ang = (i / moteCount) * Math.PI * 2 + i * 0.7;
+    const rad = (0.1 + ((i * 0.19) % 0.34)) * innerW;
+    const baseH = 0.06 + (i / moteCount) * 0.68;
+    mote.position.set(
+      Math.cos(ang) * rad,
+      baseH,
+      Math.sin(ang) * rad * (innerD / Math.max(0.1, innerW))
+    );
+    mote.userData = {
+      baseX: mote.position.x,
+      baseY: baseH,
+      baseZ: mote.position.z,
+      phase: i * 1.37,
+      speed: 0.24 + (i % 4) * 0.08,
+    };
+    mote.renderOrder = 16;
+    sparkleMotes.push(mote);
+    auraGroup.add(mote);
+  }
 
   parentGroup.add(auraGroup);
 
@@ -132,6 +245,8 @@ export function attachChestGoldenGlow(
     innerGlowMat,
     auraGroup,
     auraMats,
+    uChestGlowAlpha,
+    sparkleMotes,
     glowLight,
     openProgress: 0,
     opening: false,
@@ -190,42 +305,44 @@ export function updateTreasureChestRig(
     }
   }
 
-  // Interior pure bright gold glow (hides interior so no fixed contents are visible)
+  // Interior soft golden hoard radiance & diffused bloom
   const coreVisible = p > 0.04;
   rig.innerGlowMesh.visible = coreVisible;
-  if (coreVisible) {
-    const coreRamp = THREE.MathUtils.clamp((p - 0.04) / 0.24, 0, 1);
-    const shimmer = 0.94 + 0.06 * Math.sin(elapsedSec * 5.2);
-    rig.innerGlowMat.opacity = coreRamp * (hasRemainingLoot ? 1.0 : 0.72) * shimmer;
-  } else {
-    rig.innerGlowMat.opacity = 0;
-  }
-
-  // Rising golden aura beams & halo
-  const auraVisible = p > 0.08;
+  const auraVisible = p > 0.06;
   rig.auraGroup.visible = auraVisible;
-  if (auraVisible) {
-    const auraRamp = THREE.MathUtils.clamp((p - 0.08) / 0.32, 0, 1);
-    const burstBoost = rig.opening ? 1 + 0.45 * Math.sin(Math.min(1, p) * Math.PI) : 1;
-    const targetScaleY = auraRamp * (hasRemainingLoot ? 1.0 : 0.55) * burstBoost;
-    const pulse = 1 + 0.05 * Math.sin(elapsedSec * 4.4);
-    rig.auraGroup.scale.set(
-      (0.5 + 0.5 * auraRamp) * pulse,
-      Math.max(0.05, targetScaleY),
-      (0.5 + 0.5 * auraRamp) * pulse
-    );
-    rig.auraGroup.rotation.y += clampedDt * 0.55;
 
-    const lootMult = hasRemainingLoot ? 1.0 : 0.34;
-    const baseAlpha = auraRamp * lootMult * burstBoost;
-    const shimmer = 0.9 + 0.1 * Math.sin(elapsedSec * 6.1);
-    if (rig.auraMats[0]) rig.auraMats[0].opacity = Math.min(0.75, 0.42 * baseAlpha * shimmer);
-    for (let i = 1; i <= 3; i++) {
-      if (rig.auraMats[i]) rig.auraMats[i].opacity = Math.min(0.75, 0.38 * baseAlpha * shimmer);
+  if (coreVisible || auraVisible) {
+    const auraRamp = THREE.MathUtils.clamp((p - 0.04) / 0.3, 0, 1);
+    const burstBoost = rig.opening ? 1 + 0.38 * Math.sin(Math.min(1, p) * Math.PI) : 1;
+    const lootMult = hasRemainingLoot ? 1.0 : 0.38;
+    const pulse = 1 + 0.04 * Math.sin(elapsedSec * 3.8);
+
+    if (rig.uChestGlowAlpha) {
+      rig.uChestGlowAlpha.value = THREE.MathUtils.clamp(auraRamp * lootMult * burstBoost, 0, 1.25);
     }
-    if (rig.auraMats[4]) rig.auraMats[4].opacity = Math.min(0.85, 0.62 * baseAlpha * shimmer);
-  } else {
-    for (const m of rig.auraMats) m.opacity = 0;
+
+    rig.auraGroup.scale.set(
+      (0.65 + 0.35 * auraRamp) * pulse,
+      Math.max(0.1, (0.45 + 0.55 * auraRamp) * (hasRemainingLoot ? 1.0 : 0.65) * burstBoost),
+      (0.65 + 0.35 * auraRamp) * pulse
+    );
+    rig.auraGroup.rotation.y += clampedDt * 0.35;
+
+    if (rig.sparkleMotes) {
+      for (let i = 0; i < rig.sparkleMotes.length; i++) {
+        const m = rig.sparkleMotes[i];
+        const ud = m.userData;
+        const cycle = (elapsedSec * ud.speed + ud.phase) % 1;
+        const env = Math.sin(cycle * Math.PI);
+        m.position.y = 0.05 + cycle * 0.78;
+        m.position.x = ud.baseX + Math.sin(elapsedSec * 2.2 + ud.phase) * 0.06;
+        m.position.z = ud.baseZ + Math.cos(elapsedSec * 1.9 + ud.phase) * 0.06;
+        m.rotation.y = -rig.auraGroup.rotation.y + Math.sin(elapsedSec + ud.phase) * 0.3;
+        m.scale.setScalar(Math.max(0.01, env * (0.75 + 0.35 * Math.sin(elapsedSec * 5.5 + ud.phase))));
+      }
+    }
+  } else if (rig.uChestGlowAlpha) {
+    rig.uChestGlowAlpha.value = 0;
   }
 
   // Dynamic golden PointLight illuminating chest & hero

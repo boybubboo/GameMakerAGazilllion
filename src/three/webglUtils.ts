@@ -334,7 +334,46 @@ export function mergeAndOptimizeGeometries(
     return optimizeGeometryBuffers(single, optCfg);
   }
 
-  const merged = mergeGeometries(parts, false);
+  // Ensure all parts share the same indexing model (all indexed or all non-indexed)
+  // and have compatible normal and uv attributes as required by BufferGeometryUtils.mergeGeometries.
+  const anyIndexed = parts.some((p) => Boolean(p.index));
+  const anyUnindexed = parts.some((p) => !p.index);
+  const needsNormal = parts.some((p) => Boolean(p.attributes.normal));
+  const needsUv = parts.some((p) => Boolean(p.attributes.uv));
+
+  const intermediateDisposals: THREE.BufferGeometry[] = [];
+  let preparedParts = parts;
+
+  if (anyIndexed && anyUnindexed) {
+    preparedParts = preparedParts.map((p) => {
+      if (p.index) {
+        const nonIdx = p.toNonIndexed();
+        intermediateDisposals.push(nonIdx);
+        return nonIdx;
+      }
+      return p;
+    });
+  }
+
+  if (needsNormal || needsUv) {
+    preparedParts.forEach((p) => {
+      if (needsNormal && !p.attributes.normal) {
+        p.computeVertexNormals();
+      }
+      if (needsUv && !p.attributes.uv) {
+        const posAttr = p.attributes.position;
+        if (posAttr) {
+          const uvs = new Float32Array(posAttr.count * 2);
+          p.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+        }
+      }
+    });
+  }
+
+  const merged = mergeGeometries(preparedParts, false);
+  for (let i = 0; i < intermediateDisposals.length; i++) {
+    intermediateDisposals[i].dispose();
+  }
   if (disposeInputs) {
     for (let i = 0; i < parts.length; i++) {
       parts[i].dispose();

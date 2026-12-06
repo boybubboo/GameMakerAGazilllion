@@ -2729,7 +2729,7 @@ const _botwOpacityNodeCache = new Map<string, ReturnType<typeof float>>();
  * Supports `individualLeafScale` (0.35..1.5) while automatically scaling leaf counts
  * so smaller individual leaves (especially birch) stay lush & dense across every card.
  */
-function getBotwLeafClusterTexture(
+export function getBotwLeafClusterTexture(
   species: BotwLeafSpecies,
   individualLeafScale = 1.0
 ): THREE.CanvasTexture {
@@ -3102,7 +3102,7 @@ function getBotwLeafClusterTexture(
  * leaf-cluster tip flutter (`aBotwSway`), alpha cutout (`alphaTestNode`), world snow,
  * optional 3D vertex paint (`aPaintHsv`), and Breath of the Wild painterly rim/translucency!
  */
-function patchBotwLeafShellMaterial(
+export function patchBotwLeafShellMaterial(
   mat: THREE.Material,
   opts: {
     mapTex: THREE.Texture;

@@ -526,14 +526,14 @@ export function buildCarvedCaveTunnelGeometry(
     const u = i / numSteps;
     const distAlong = u * totalLength;
 
-    // Right ground-skirt vertex anchored deep into mountain slope (-1.35m below floor, flared +0.55m outward)
+    // Right ground-skirt vertex anchored deep into mountain slope (-2.1m below floor, flared +1.15m outward)
     wPos.push(
-      f.x + f.rx * (f.radius + 0.55),
-      f.y - 1.35,
-      f.z + f.rz * (f.radius + 0.55)
+      f.x + f.rx * (f.radius + 1.15),
+      f.y - 2.1,
+      f.z + f.rz * (f.radius + 1.15)
     );
-    wUv.push(distAlong * 0.2, -0.35);
-    wCol.push(0.45, 0.47, 0.5);
+    wUv.push(distAlong * 0.2, -0.45);
+    wCol.push(0.42, 0.44, 0.48);
 
     for (let a = 0; a <= rockArchSegs; a++) {
       const v = a / rockArchSegs;
@@ -541,9 +541,9 @@ export function buildCarvedCaveTunnelGeometry(
       const lat = Math.cos(theta);
       const vert = Math.sin(theta);
       // Slight organic cavern taper: wider shoulder, natural vaulted crown
-      const radScale = 1.0 + Math.sin(theta * 2) * 0.04;
+      const radScale = 1.0 + Math.sin(theta * 2) * 0.05;
       let vx = f.x + f.rx * (lat * f.radius * radScale);
-      let vy = f.y - 0.14 + Math.pow(vert, 0.84) * (f.height + 0.14);
+      let vy = f.y - 0.18 + Math.pow(vert, 0.82) * (f.height + 0.18);
       let vz = f.z + f.rz * (lat * f.radius * radScale);
 
       // Deterministic BotW-inspired chiseled rock cleavage & strata along tunnel walls & ceiling
@@ -553,7 +553,7 @@ export function buildCarvedCaveTunnelGeometry(
         Math.cos(vz * 0.8 - vy * 1.24) * 0.36 +
         Math.sin((vx - vz) * 1.65 + vy * 2.1) * 0.22;
       const chiseled = Math.sign(rawStrata) * Math.pow(Math.abs(rawStrata), 0.72);
-      const crag = chiseled * (0.32 + f.radius * 0.055) * edgeFade;
+      const crag = chiseled * (0.34 + f.radius * 0.055) * edgeFade;
       vx += f.rx * lat * crag;
       vy += vert * crag * 0.72;
       vz += f.rz * lat * crag;
@@ -574,12 +574,12 @@ export function buildCarvedCaveTunnelGeometry(
 
     // Left ground-skirt vertex anchored deep into mountain slope
     wPos.push(
-      f.x - f.rx * (f.radius + 0.55),
-      f.y - 1.35,
-      f.z - f.rz * (f.radius + 0.55)
+      f.x - f.rx * (f.radius + 1.15),
+      f.y - 2.1,
+      f.z - f.rz * (f.radius + 1.15)
     );
-    wUv.push(distAlong * 0.2, 2.75);
-    wCol.push(0.45, 0.47, 0.5);
+    wUv.push(distAlong * 0.2, 2.85);
+    wCol.push(0.42, 0.44, 0.48);
   }
 
   for (let i = 0; i < numSteps; i++) {
@@ -592,17 +592,21 @@ export function buildCarvedCaveTunnelGeometry(
     }
   }
 
-  // Sculpted portal collar arch at open mouths to seal gaps between the curved tube and 2m mountain slope triangles
+  // Sculpted 4-slice portal collar arch at open mouths to seal 100% of gaps between the curved tube and 2m mountain slope triangles
   const appendPortalCollar = (frameIdx: number, outwardSign: 1 | -1) => {
     const f = sampledFrames[frameIdx];
-    const collarSlices = 3; // inner lip -> forward crest -> deep hillside embed
+    const collarSlices = 4; // inner throat -> portal lip -> chiseled brow crest -> deep hillside embed
     const baseVertex = wPos.length / 3;
     const archVerts = rockArchSegs + 1;
+    const forwardDists = [-0.55, 0.25, 1.15, 2.05];
+    const radialAdds = [0.0, 0.55, 1.55, 2.85];
+    const heightAdds = [0.0, 0.45, 1.45, 2.25];
+    const footSinks = [0.18, 0.85, 1.65, 2.45];
     for (let s = 0; s < collarSlices; s++) {
-      const forwardDist = s === 0 ? -0.35 : s === 1 ? 0.85 : 1.35;
-      const radialAdd = s === 0 ? 0.0 : s === 1 ? 1.05 : 1.85;
-      const heightAdd = s === 0 ? 0.0 : s === 1 ? 1.15 : 1.45;
-      const footSink = s === 0 ? 0.14 : 1.45;
+      const forwardDist = forwardDists[s];
+      const radialAdd = radialAdds[s];
+      const heightAdd = heightAdds[s];
+      const footSink = footSinks[s];
       for (let a = 0; a < archVerts; a++) {
         const v = a / rockArchSegs;
         const theta = v * Math.PI;
@@ -613,18 +617,18 @@ export function buildCarvedCaveTunnelGeometry(
             ? 0
             : Math.sin((f.x + lat * 2.1) * 1.15 + s * 1.7) *
               Math.cos((f.z + vert * 1.9) * 1.05) *
-              0.32;
-        const rxOff = lat * (f.radius + radialAdd + crag * 0.65);
+              0.38;
+        const rxOff = lat * (f.radius + radialAdd + crag * 0.72);
         const vy =
-          vert < 0.05 && s > 0
+          vert < 0.08 && s > 0
             ? f.y - footSink
-            : f.y - 0.14 + Math.pow(vert, 0.84) * (f.height + heightAdd + 0.14 + crag * 0.45);
-        const fwd = outwardSign * (forwardDist + (s === 1 ? crag * 0.35 : 0));
+            : f.y - 0.18 + Math.pow(vert, 0.82) * (f.height + heightAdd + 0.18 + crag * 0.5);
+        const fwd = outwardSign * (forwardDist + (s === 1 || s === 2 ? crag * 0.35 : 0));
         const vx = f.x + f.rx * rxOff + f.tx * fwd;
         const vz = f.z + f.rz * rxOff + f.tz * fwd;
         wPos.push(vx, vy, vz);
         wUv.push(s * 0.85, v * 2.4);
-        const ao = s === 0 ? 0.68 : 0.62 + 0.32 * vert;
+        const ao = s === 0 ? 0.68 : 0.6 + 0.34 * vert;
         wCol.push(ao * 0.94, ao * 0.98, ao);
       }
     }
